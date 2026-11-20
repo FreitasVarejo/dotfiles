@@ -30,8 +30,14 @@ the repo declares; whatever the machine added stays.
 - `settings/claude.json`: keys only Claude Code reads (`skillOverrides`, `autoMode`, …),
   merged key by key into its `settings.json` (ADR 0028). `autoMode` holds no project
   fact: the classifier reads it only from user scope, so it reaches every repo.
-  `disableClaudeAiConnectors` stays on: an MCP reaches Claude Code only through `mcp/`,
-  never through the claude.ai account, so nothing touches the vault around the travas.
+  An MCP reaches Claude Code only through `mcp/` or through a claude.ai connector's
+  `serverUrl` entry in the fragment's `allowedMcpServers`; the setup generates the entries
+  for `mcp/` from its files, so none is written by hand. Everything else in the account
+  stays blocked by that list, and `disableClaudeAiConnectors` stays `false` written out
+  (a `true` in any source wins, and the merge never deletes a key). Obsidian, Gmail and
+  Cloudflare never get an entry: the vault stays outside the travas, e-mail is not for
+  an agent, Cloudflare goes only through `cf-write`. A write tool of an allowed connector
+  goes in `permissions.ask`.
 - `statusline/claude-statusline`: the command `settings/claude.json` sets as `statusLine`.
   It reads the JSON Claude Code pipes on stdin; never let it exit non-zero or hang.
 - `statusline/claude-subagent-statusline`: the command `settings/claude.json` sets as

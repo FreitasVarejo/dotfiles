@@ -323,7 +323,31 @@ def repo_settings(agent, fragment_path):
         raise repo_error("%s inválido (%s)" % (fragment_path, exc))
     if not isinstance(spec, dict) or not spec:
         raise repo_error("%s: esperado um objeto JSON não vazio" % fragment_path)
+    if "allowedMcpServers" in spec:
+        # Com a lista presente, só passa servidor que ela nomeia: o do mcp/ entra
+        # por aqui, para um arquivo novo lá não ser bloqueado em silêncio.
+        mcp_dir = os.path.join(os.path.dirname(fragment_path), os.pardir, "mcp")
+        entries = allowed_entries(repo_servers(mcp_dir))
+        entries += [e for e in spec["allowedMcpServers"] if e not in entries]
+        spec["allowedMcpServers"] = entries
     return spec
+
+
+def allowed_entries(servers):
+    """Uma entrada de `allowedMcpServers` por servidor do mcp/: `serverCommand` para
+    stdio (command + args), `serverUrl` para http e sse."""
+    entries = []
+    for name, spec in servers.items():
+        if isinstance(spec.get("command"), str):
+            args = spec.get("args", [])
+            if not isinstance(args, list):
+                raise repo_error("mcp/%s.json: 'args' não é lista" % name)
+            entries.append({"serverCommand": [spec["command"]] + args})
+        elif isinstance(spec.get("url"), str):
+            entries.append({"serverUrl": spec["url"]})
+        else:
+            raise repo_error("mcp/%s.json: sem 'command' nem 'url'" % name)
+    return entries
 
 
 def settings_diff(want, have, prefix=""):
