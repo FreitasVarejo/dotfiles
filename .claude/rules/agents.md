@@ -32,7 +32,8 @@ the repo declares; whatever the machine added stays.
   fact: the classifier reads it only from user scope, so it reaches every repo.
   An MCP reaches Claude Code only through `mcp/` or through a claude.ai connector's
   `serverUrl` entry in the fragment's `allowedMcpServers`; the setup generates the entries
-  for `mcp/` from its files, so none is written by hand. Everything else in the account
+  for `mcp/` from its files, so none is written by hand. A server a built-in plugin
+  registers (`easel`) enters by `serverName`. Everything else in the account
   stays blocked by that list, and `disableClaudeAiConnectors` stays `false` written out
   (a `true` in any source wins, and the merge never deletes a key). Obsidian, Gmail and
   Cloudflare never get an entry: the vault stays outside the travas, e-mail is not for

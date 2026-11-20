@@ -27,7 +27,10 @@
     ]
   },
   "disableClaudeAiConnectors": false,
-  "allowedMcpServers": [{ "serverUrl": "https://calendarmcp.googleapis.com/mcp/v1" }],
+  "allowedMcpServers": [
+    { "serverUrl": "https://calendarmcp.googleapis.com/mcp/v1" },
+    { "serverName": "easel" }
+  ],
   "tui": "fullscreen",
   "model": "opus",
   "effortLevel": "high",

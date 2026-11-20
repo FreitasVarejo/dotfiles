@@ -18,7 +18,7 @@ bash/**                                                 python3 -I -m unittest d
 - `nvim/**`: abrir o Neovim e exercitar o que mudou.
 - `tmux/**`: `tmux source-file ~/.config/tmux/tmux.conf` e o atalho que mudou.
 - `bash/**`: um terminal novo, e o comando ou atalho que mudou.
-- `agents/**`: rode `./setup.sh` e depois `./healthcheck.sh` (diagnóstico da
+- `agents/**`: rode `./setup.sh` (só de `~/dotfiles`, depois do merge) e depois `./healthcheck.sh` (diagnóstico da
   máquina, não portão); abra uma sessão nova do Claude Code e `/memory` ou a
   lista de skills, conforme o que mudou; uma trava se testa passando no stdin
   dela o JSON do evento que ela escuta.

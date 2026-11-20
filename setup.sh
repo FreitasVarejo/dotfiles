@@ -13,6 +13,14 @@ cd "$SCRIPT_DIR"
 # shellcheck source=lib/common.sh
 . "$SCRIPT_DIR/lib/common.sh"
 
+# Só roda do ~/dotfiles: de um worktree ou de outro clone, o stow trata os links
+# que apontam para ~/dotfiles como conflito e o backup leva embora arquivos do
+# próprio repo, e git/ssh/systemd passam a apontar para a cópia errada.
+if [[ "$(realpath -m "$SCRIPT_DIR")" != "$(realpath -m "$HOME/dotfiles")" ]]; then
+  log_error "setup.sh só roda de $HOME/dotfiles (rodando de $SCRIPT_DIR). Faça o merge e rode de lá."
+  exit 1
+fi
+
 BACKUP_DIR="$HOME/dotfiles_backup_$(date +%Y%m%d_%H%M%S)"
 HAS_BACKUP=false
 

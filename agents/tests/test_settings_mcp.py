@@ -92,10 +92,10 @@ class AllowedMcpServers(unittest.TestCase):
         self.assertEqual(out.returncode, 2)
         self.assertIn("a.json", out.stderr)
 
-    def test_fragmento_do_repo_libera_so_o_calendar_alem_do_mcp(self):
+    def test_fragmento_do_repo_libera_so_calendar_e_easel_alem_do_mcp(self):
         fragment = json.loads((PKG / "settings" / "claude.json").read_text(encoding="utf-8"))
         self.assertIs(fragment["disableClaudeAiConnectors"], False)
-        self.assertEqual(fragment["allowedMcpServers"], [CALENDAR])
+        self.assertEqual(fragment["allowedMcpServers"], [CALENDAR, {"serverName": "easel"}])
         ask = fragment["permissions"]["ask"]
         for tool in ("create_event", "update_event", "delete_event", "respond_to_event"):
             self.assertIn("mcp__claude_ai_Google_Calendar__" + tool, ask)

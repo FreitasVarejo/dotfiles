@@ -38,6 +38,9 @@ precommit.sh           # pre-commit gate over every shell/lua file git knows abo
 ./precommit.sh --list               # what it covers (derived from git, not from a glob)
 ```
 
+Run `./setup.sh` only from `~/dotfiles` itself, never from a worktree or another clone
+(the guard is at the top of `setup.sh`).
+
 **No formal tests** - config repo. `setup.sh` creates timestamped backup of conflicts
 at `$HOME/dotfiles_backup_TIMESTAMP/`. Validate each change matches expectations.
 
