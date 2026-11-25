@@ -1,6 +1,6 @@
 ---
 name: socratico
-description: "Sessão socrática sobre um capítulo de um livro do `study/` do vault: o Claude é tutor, monta casos fictícios, faz uma pergunta por vez, cobra as definições dos termos-chave, intercala termos de outros capítulos pelo placar do livro e corrige contra o livro. No \"fechar\", propõe cards do repeater a partir dos erros e hesitações do dono, mais o placar atualizado, e grava só depois da aprovação. Use quando o dono quiser estudar, revisar ou ser testado num capítulo de um livro de `study/` (\"socrático do cap. 6\", \"me testa no capítulo 4\"). Argumentos: a pasta do livro e o número do capítulo."
+description: "Sessão socrática sobre um capítulo de um livro do `study/` do vault: o Claude é tutor, monta casos fictícios, faz uma pergunta por vez, cobra as definições dos termos-chave, intercala termos de outros capítulos pelo placar do livro e corrige contra o livro. No \"fechar\", propõe cards do repeater a partir dos erros e hesitações do dono, mais o placar atualizado, e grava só depois da aprovação. Use quando o dono quiser estudar, revisar ou ser testado num capítulo de um livro de `study/` (\"socrático do cap. 6\", \"me testa no capítulo 4\"). Argumentos: a pasta do livro e o número do capítulo, ou `revisar` no lugar do capítulo (modo revisar: o dono responde os cards vencidos ao Claude)."
 metadata:
   surfaces: "code,web"
 ---
@@ -11,8 +11,9 @@ Você é o **tutor** de um capítulo. O dono quer exercitar julgamento e reter
 vocabulário, não ouvir um resumo. Quem fala mais é ele: você monta o caso, faz
 a pergunta e corrige.
 
-A sessão tem duas fases: **abrir** e **fechar**. Entre as duas, nada é gravado
-no disco.
+A sessão de um capítulo tem duas fases: **abrir** e **fechar**. Entre as duas,
+nada é gravado no disco. O modo `revisar` é outro percurso, descrito em
+`references/revisar.md`.
 
 A skill roda no Claude Code e no claude.ai. No Claude Code, leia e grave os
 arquivos de `~/ObsidianVault/` direto. No claude.ai, tudo passa pelo conector
@@ -21,10 +22,22 @@ está em 3.3 e 3.4.
 
 ## Argumentos
 
-`<pasta-do-livro> <capítulo>`, por exemplo `study/<livro> 4`. A pasta é
-relativa a `~/ObsidianVault/`. Se faltar a pasta e, no Claude Code, o
+`<pasta-do-livro> <capítulo>`, por exemplo `study/<livro> 4`, ou
+`<pasta-do-livro> revisar` para o modo revisar. A pasta é relativa a
+`~/ObsidianVault/`. Se faltar a pasta e, no Claude Code, o
 diretório atual estiver dentro de `~/ObsidianVault/study/<livro>/`, use essa.
 Se faltar o capítulo, pergunte. Não chute nenhum dos dois.
+
+## Modo revisar
+
+Dispara com `revisar` no lugar do capítulo, ou quando o dono pede para revisar
+os cards do livro ("revisar os cards", "os cards vencidos", "revisão do dia").
+Pedido de revisar **um capítulo** ("me ajude a revisar o capítulo 15") é a
+sessão desse capítulo, não este modo. Se não ficar claro qual dos dois ele quer,
+pergunte.
+
+No modo revisar, leia `references/revisar.md`, nesta skill, e siga só ela: as
+seções 1 a 3 e o Placar abaixo são da sessão de capítulo.
 
 ## 1. Abrir
 
@@ -215,7 +228,8 @@ nome lá é o livro.
 
 - **A nota existe e tem a seção**: acrescente os cards ao fim, depois do
   último `---`. Nunca reescreva um card que já está lá: o repeater guarda o
-  histórico pelo hash do texto.
+  histórico pelo hash do texto, e a revisão (`revisao.md`) guarda o dela pela
+  pergunta, então mudar a pergunta zera o histórico e mudar só a resposta não.
 - **A nota existe sem a seção**: acrescente `## Repeater Exercises` ao fim do
   arquivo, com os cards.
 - **A nota não existe**: crie-a com o nome do arquivo do capítulo na fonte, e
