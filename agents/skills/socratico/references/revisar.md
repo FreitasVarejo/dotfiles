@@ -50,7 +50,10 @@ de intervalo); aqui está só o que você precisa para conduzir a sessão.
    que o script não leu) e o número de `orfaos`, sem listá-los.
 5. Com a fila vazia, diga quando vence o próximo (`resumo.proximo_vencimento`)
    e encerre: não há nada a gravar.
-6. Faça a primeira pergunta.
+6. No Claude Code, confira a sugestão de prompt como manda o `SKILL.md` em 1.5
+   ("Confira a sugestão de prompt") e avise do mesmo jeito: aqui o texto
+   fantasma responderia o card no lugar do dono.
+7. Faça a primeira pergunta.
 
 ## 2. Durante a sessão
 
