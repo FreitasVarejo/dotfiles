@@ -232,5 +232,30 @@ class SemGramatica(FreitaskFalso):
             self.assertFalse((base / "toques-vault-sessao-teste").exists())
 
 
+_module_fake = {}
+
+
+def setUpModule():
+    """Um `freitask` falso na frente do PATH para o módulo todo: a trava lê o `help --json` dele, e
+    os testes não dependem do freitask que a máquina tem (nem de ela ter um)."""
+    tmp = tempfile.TemporaryDirectory()
+    payload = json.dumps(HELP_JSON).replace("'", "'\\''")
+    script = Path(tmp.name) / "freitask"
+    script.write_text(f"""#!/bin/sh
+if [ "$1" = help ] && [ "$2" = --json ]; then
+  printf '%s\\n' '{payload}'
+fi
+exit 0
+""")
+    script.chmod(0o755)
+    _module_fake.update(tmp=tmp, path=os.environ.get("PATH"))
+    os.environ["PATH"] = tmp.name + os.pathsep + os.environ.get("PATH", "")
+
+
+def tearDownModule():
+    os.environ["PATH"] = _module_fake["path"]
+    _module_fake["tmp"].cleanup()
+
+
 if __name__ == "__main__":
     unittest.main()
