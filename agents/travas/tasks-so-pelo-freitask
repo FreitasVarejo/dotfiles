@@ -2,9 +2,11 @@
 """Trava PreToolUse (Bash): task do vault só se move ou se apaga pelo freitask.
 
 Nega `mv`, `rm`, `rmdir`, `unlink`, `git mv` e `git rm` cujo alvo resolve para
-dentro de projects/<projeto>/tasks/ do vault, ou para um ancestral que a
-contém. O alvo é o reflexo do agente, não um adversário: `find -delete` ou um
-script passam por fora (ADR 0028). Sem vault na máquina, não faz nada.
+dentro de um `tasks/` sob projects/ do vault (o do projeto ativo e o de
+projects/_encerrados/<projeto>/), ou para uma pasta que contém um, lida do disco.
+A leitura do comando (redirecionamento, prefixos, `cd`) é do `comando.py`. O alvo é o reflexo
+do agente, não um adversário: `find -delete` ou um script passam por fora (ADR 0028). Sem vault
+na máquina, não faz nada.
 
 Entrada: o JSON do hook no stdin. Saída: nada (deixa seguir) ou o JSON de
 `permissionDecision: deny`, cujo motivo chega ao agente.
@@ -34,21 +36,28 @@ MOVE_OR_REMOVE = {"mv", "rm", "rmdir", "unlink"}
 GIT_MOVE_OR_REMOVE = {"mv", "rm"}
 
 REASON = (
-    "Task do vault não se move, renomeia, arquiva nem apaga à mão: use "
-    "`freitask archive|unarchive|rename|delete` (sintaxe em `freitask help`). "
-    "Mover à mão deixa backlink irreparável; as regras estão em ~/ObsidianVault/AGENTS.md."
+    "Task do vault não se move, renomeia, arquiva nem apaga à mão, e projeto não se encerra nem "
+    "se reabre à mão: use `freitask archive|unarchive|rename|delete|encerrar|reabrir` (sintaxe em "
+    "`freitask help`). Mover à mão deixa backlink irreparável; as regras estão em ~/ObsidianVault/AGENTS.md."
 )
 
 
+def holds_tasks(path):
+    """A pasta contém um `tasks/` em algum nível. No vault todo, só `projects/` conta."""
+    top = os.path.join(path, "projects") if path == VAULT else path
+    return any("tasks" in dirs for _, dirs, _ in os.walk(top))
+
+
 def guarded(path):
-    """O caminho é task, a pasta tasks/ ou algo que a contém (projeto, projects/, o vault)."""
+    """O caminho está dentro de um `tasks/` sob `projects/` (`projects/<p>/tasks/…`, a tasks/ em si,
+    `projects/_encerrados/<p>/tasks/…`), ou é uma pasta que contém um: projeto, `projects/`, o vault.
+    O que contém vem do disco (a regra do `~/ObsidianVault/AGENTS.md`: o que define um projeto é
+    ter um `tasks/`), não de um layout copiado aqui."""
     rel = os.path.relpath(path, VAULT)
-    if rel == os.curdir:
-        return True
-    parts = rel.split(os.sep)
-    if parts[0] != "projects":
+    parts = [] if rel == os.curdir else rel.split(os.sep)
+    if parts and parts[0] != "projects":
         return False
-    return len(parts) <= 2 or parts[2] == "tasks"
+    return "tasks" in parts[2:] or holds_tasks(path)
 
 
 def targets(words, cwd):
