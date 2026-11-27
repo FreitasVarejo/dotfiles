@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.dont_write_bytecode = True  # o script testado não ganha __pycache__ ao lado
 SCRIPT = Path(__file__).resolve().parents[1] / "travas" / "doctor-no-stop"
@@ -94,6 +95,141 @@ class Pendente(unittest.TestCase):
             subprocess.run([sys.executable, "-I", str(SCRIPT), "marca"], input=json.dumps(event),
                            text=True, env=env, check=True)
             self.assertEqual(pendente(), "vault\n")
+
+
+# O `freitask help --json` na forma que o freitask publica, o que a trava lê para saber quem escreve.
+HELP_JSON = {
+    "json": 1,
+    "subcommands": {
+        "archive": {"bool_flags": [], "positionals": ["ref", "tipo"], "value_flags": [], "writes": True},
+        "delete": {"bool_flags": [], "positionals": ["ref"], "value_flags": [], "writes": True},
+        "doctor": {"bool_flags": ["fix", "json", "quiet"], "positionals": [], "value_flags": [], "writes": False},
+        "encerrar": {"bool_flags": [], "positionals": ["projeto"], "value_flags": [], "writes": True},
+        "move": {"bool_flags": [], "positionals": ["ref", "projeto"], "value_flags": [], "writes": True},
+        "new": {"bool_flags": ["json"], "positionals": ["projeto", "id", "título"], "value_flags": ["desc"],
+                "writes": True},
+        "new-project": {"bool_flags": [], "positionals": ["nome"], "value_flags": [], "writes": True},
+        "rebuild": {"bool_flags": [], "positionals": [], "value_flags": [], "writes": True},
+        "rename": {"bool_flags": [], "positionals": ["ref", "novo-id"], "value_flags": [], "writes": True},
+        "set": {"bool_flags": [], "positionals": ["ref"],
+                "value_flags": ["status", "title", "desc", "volta-em", "prazo", "bloqueada-por"], "writes": True},
+        "show": {"bool_flags": ["json"], "positionals": ["ref"], "value_flags": [], "writes": False},
+    },
+}
+
+
+class FreitaskFalso(unittest.TestCase):
+    """Um `freitask` falso na frente do PATH, que responde ao `help --json` e anota cada chamada."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.calls = self.dir / "calls"
+
+    def fake(self, body):
+        script = self.dir / "freitask"
+        script.write_text(f"#!/bin/sh\necho \"$*\" >> '{self.calls}'\n{body}")
+        script.chmod(0o755)
+        return str(self.dir) + os.pathsep + os.environ["PATH"]
+
+    def fake_help(self, help_json=HELP_JSON):
+        payload = json.dumps(help_json).replace("'", "'\\''")
+        return self.fake(f"""if [ "$1" = help ] && [ "$2" = --json ]; then
+  printf '%s\\n' '{payload}'
+  exit 0
+fi
+exit 0
+""")
+
+    def asked(self):
+        return self.calls.read_text().splitlines() if self.calls.exists() else []
+
+    def written(self, command, path):
+        with mock.patch.dict(os.environ, {"PATH": path}):
+            return trava.written(bash(command))
+
+
+class GramaticaDoFreitask(FreitaskFalso):
+    def test_valor_de_opcao_nao_e_o_id(self):
+        path = self.fake_help()
+        self.assertEqual(self.written("freitask set --prazo 2026-12-01 t", path), ["task t"])
+        self.assertEqual(self.written("freitask set --bloqueada-por outra t", path), ["task t"])
+        self.assertEqual(self.written("freitask set t --volta-em 2026-12-01", path), ["task t"])
+        self.assertEqual(self.written("freitask set --status tip --title 'x y' --desc d t", path), ["task t"])
+
+    def test_opcao_nova_do_freitask_vale_sem_mexer_na_trava(self):
+        other = json.loads(json.dumps(HELP_JSON))
+        other["subcommands"]["set"]["value_flags"].append("inventada")
+        self.assertEqual(self.written("freitask set --inventada v t", self.fake_help(other)), ["task t"])
+
+    def test_os_ids_saem_dos_posicionais_ref_id_e_novo_id(self):
+        path = self.fake_help()
+        self.assertEqual(self.written("freitask move foo bar", path), ["task foo"])
+        self.assertEqual(self.written("freitask rename a b", path), ["task a", "task b"])
+        self.assertEqual(self.written("freitask new proj id-x 'T'", path), ["task id-x"])
+        self.assertEqual(self.written("freitask archive foo done", path), ["task foo"])
+        self.assertEqual(self.written("freitask delete projects/p/tasks/foo.md", path), ["task foo"])
+
+    def test_subcomando_que_escreve_sem_id_de_task_nao_anota(self):
+        path = self.fake_help()
+        for command in ("freitask encerrar proj", "freitask new-project nome", "freitask rebuild"):
+            with self.subTest(command=command):
+                self.assertEqual(self.written(command, path), [])
+
+    def test_subcomando_que_so_le_nao_anota(self):
+        path = self.fake_help()
+        self.assertEqual(self.written("freitask show foo", path), [])
+        self.assertEqual(self.written("freitask doctor --fix", path), [])
+        self.assertEqual(self.written("freitask inexistente foo", path), [])
+
+    def test_prefixo_redirecionamento_e_encadeado(self):
+        path = self.fake_help()
+        self.assertEqual(self.written("sudo freitask set --prazo 2026-12-01 t 2>&1", path), ["task t"])
+        self.assertEqual(self.written("2>/dev/null freitask set a; freitask delete b", path), ["task a", "task b"])
+        self.assertEqual(self.written("echo $(freitask set a)", path), ["task a"])
+
+    def test_so_pergunta_ao_freitask_quando_o_comando_tem_freitask(self):
+        path = self.fake_help()
+        self.assertEqual(self.written("ls -la; echo freitask", path), [])
+        self.assertEqual(self.asked(), [])
+        self.written("freitask set a; freitask delete b", path)
+        self.assertEqual(self.asked(), ["help --json"])  # uma vez por chamada, não por comando
+
+    def test_o_marca_grava_a_task_no_toques(self):
+        path = self.fake_help()
+        with tempfile.TemporaryDirectory() as vault, tempfile.TemporaryDirectory() as runtime:
+            env = {**os.environ, "TRAVAS_VAULT": vault, "XDG_RUNTIME_DIR": runtime, "PATH": path}
+            event = {"session_id": "sessao-teste", **bash("freitask set --prazo 2026-12-01 t")}
+            subprocess.run([sys.executable, "-I", str(SCRIPT), "marca"], input=json.dumps(event), text=True,
+                           env=env, check=True)
+            self.assertEqual((Path(runtime) / "claude-travas" / "toques-vault-sessao-teste").read_text(), "task t\n")
+
+
+class SemGramatica(FreitaskFalso):
+    def test_help_json_que_falha_nao_anota_nada(self):
+        path = self.fake("exit 1\n")
+        self.assertEqual(self.written("freitask set --prazo 2026-12-01 t", path), [])
+        self.assertEqual(self.written("freitask move foo bar", path), [])
+
+    def test_help_json_que_nao_e_json_ou_tem_outra_forma_nao_anota_nada(self):
+        for out in ("uso: freitask <cmd>", "[]", "{}", '{"subcommands": []}', '{"subcommands": {"set": 1}}', "null"):
+            with self.subTest(out=out):
+                path = self.fake(f"echo '{out}'\n")
+                self.assertEqual(self.written("freitask set --prazo 2026-12-01 t", path), [])
+
+    def test_sem_freitask_na_maquina_nao_anota_nada(self):
+        self.assertEqual(self.written("freitask set --prazo 2026-12-01 t", str(self.dir)), [])
+
+    def test_o_marca_sem_freitask_marca_a_sessao_e_nao_anota(self):
+        with tempfile.TemporaryDirectory() as vault, tempfile.TemporaryDirectory() as runtime:
+            env = {**os.environ, "TRAVAS_VAULT": vault, "XDG_RUNTIME_DIR": runtime, "PATH": str(self.dir)}
+            event = {"session_id": "sessao-teste", **bash("freitask set --prazo 2026-12-01 t")}
+            subprocess.run([sys.executable, "-I", str(SCRIPT), "marca"], input=json.dumps(event), text=True,
+                           env=env, check=True)
+            base = Path(runtime) / "claude-travas"
+            self.assertTrue((base / "vault-sessao-teste").exists())
+            self.assertFalse((base / "toques-vault-sessao-teste").exists())
 
 
 if __name__ == "__main__":
