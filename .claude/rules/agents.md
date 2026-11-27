@@ -27,7 +27,9 @@ the repo declares; whatever the machine added stays.
   The rule's text stays where it lives (the vault's `AGENTS.md` is the floor for
   channels without hooks). A trava with no tool to call does nothing (ADR 0027).
   OpenCode runs the same scripts through `plugins/travas/` (see below): never a second copy
-  of a trava for it.
+  of a trava for it. A trava that reads a Bash command's text takes the simple commands from
+  `~/dotfiles/agents/travas/comando.py`, loaded by path (`python3 -I` drops the script's
+  folder from `sys.path`); it is a shared reader, never a trava, so `travas.json` omits it.
 - `settings/claude.json`: keys only Claude Code reads (`skillOverrides`, `autoMode`, …),
   merged key by key into its `settings.json` (ADR 0028). `autoMode` holds no project
   fact: the classifier reads it only from user scope, so it reaches every repo.
