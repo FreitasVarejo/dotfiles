@@ -111,7 +111,11 @@ def segments(command):
 
 def simple_commands(command, cwd=None):
     """Cada comando simples de `command` como `Command`; `cwd` é a pasta de onde o texto roda."""
-    cwd = cwd or os.getcwd()
+    if not cwd:
+        try:
+            cwd = os.getcwd()
+        except OSError:  # a pasta do processo foi apagada
+            cwd = os.sep
     for words, redirects in segments(command):
         prefixes, words = strip_prefixes(words)
         yield Command(words, cwd, prefixes, redirects)

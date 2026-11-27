@@ -99,6 +99,13 @@ class Pede(Trava):
         self.asks("cat ~/.config/claude/k-api-key \"abc", "k-api-key")
         self.asks("ssh pi01 'echo \"x; cat ~/.config/claude/k-api-key'", "k-api-key")
 
+    def test_citacao_no_alvo_de_redirecionamento_e_com_aspas_no_meio_do_caminho(self):
+        # O leitor tira o redirecionamento das palavras do comando; o alvo continua na busca da citação.
+        self.asks("cat < ~/.config/claude/x-api-key", "~/.config/claude/x-api-key")
+        self.asks('cat < ~/.config/"claude"/x-api-key', "~/.config/claude/x-api-key")
+        self.asks('echo oi > ~/.config/"claude"/x-api-key', "~/.config/claude/x-api-key")
+        self.asks('cat ~/.config/"claude"/x-api-key', "~/.config/claude/x-api-key")
+
     def test_varios_arquivos_saem_no_motivo_sem_repetir(self):
         out = run(bash("cat ~/.config/claude/a-api-key ~/.config/claude/b-api-key ~/.config/claude/a-api-key"))
         reason = out["hookSpecificOutput"]["permissionDecisionReason"]
@@ -127,6 +134,12 @@ class PedeChaves(Trava):
         self.asks_chaves("echo ok && chaves jellyfin")
         self.asks_chaves("cd /tmp; chaves | tee log")
         self.asks_chaves("cd /tmp\nchaves")
+
+    def test_redirecionamento_antes_do_chaves(self):
+        self.asks_chaves("2>/dev/null chaves get x")
+        self.asks_chaves(">/dev/null chaves get x")
+        self.asks_chaves("2>&1 chaves get x")
+        self.asks_chaves("chaves get x 2>/dev/null")
 
     def test_substituicao_de_comando(self):
         self.asks_chaves("echo $(chaves jellyfin)")

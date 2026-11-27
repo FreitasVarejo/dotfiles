@@ -21,15 +21,29 @@ Leitura não entra, e escrita por outro comando escapa: na dúvida, a `fechar`
 deixa passar em vez de tomar a task de outra sessão.
 """
 
+import importlib.machinery
+import importlib.util
 import json
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 
+
+def load_comando():
+    """O leitor de comando das travas (`comando.py`, ao lado deste script), por caminho: o
+    `python3 -I` com que o hook roda tira a pasta do script do `sys.path`."""
+    sys.dont_write_bytecode = True
+    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "comando.py")
+    loader = importlib.machinery.SourceFileLoader("comando", path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("comando", loader))
+    loader.exec_module(module)
+    return module
+
+
+comando = load_comando()
 VAULT = os.path.realpath(os.path.expanduser(os.environ.get("TRAVAS_VAULT", "~/ObsidianVault")))
 FILE_TOOLS = {"Edit", "Write", "NotebookEdit", "MultiEdit"}
 # Subcomando do freitask que escreve → posições dos ids entre os posicionais dele.
@@ -38,7 +52,6 @@ FREITASK_WRITES = {"set": (0,), "archive": (0,), "unarchive": (0,), "delete": (0
 # Opções que levam o valor na palavra seguinte, por subcomando: espelha o
 # `freitask help --json`.
 FREITASK_VALUE_OPTS = {"set": {"status", "title", "desc"}, "new": {"desc"}}
-PREFIXES = {"sudo", "doas", "command", "builtin", "exec", "nice", "nohup", "time", "env"}
 
 
 def runtime_file(prefix, session_id):
@@ -65,51 +78,6 @@ def touched_vault(data):
         command = tool_input.get("command") or ""
         return inside_vault(data.get("cwd")) or "ObsidianVault" in command or re.search(r"\bfreitask\b", command)
     return False
-
-
-def simple_commands(command):
-    """Cada comando simples como lista de palavras (o da `tasks-so-pelo-freitask`),
-    sem o redirecionamento: o token com `<` ou `>` (`>`, `>>`, `>&`, `&>`, `<`), a
-    palavra seguinte e o dígito solto antes dele (o fd de `2>&1`). Exceção aceita:
-    id de task que seja só um dígito, logo antes de um `>`."""
-    lexer = shlex.shlex(command.replace("\n", " ; "), posix=True, punctuation_chars=True)
-    lexer.whitespace_split = True
-    words = []
-    redirect = False
-    try:
-        for tok in lexer:
-            if tok and set(tok) <= set(";&|()"):
-                redirect = False
-                if words:
-                    yield words
-                words = []
-            elif redirect:
-                redirect = False
-            elif re.fullmatch(r"[<>&|]*[<>][<>&|]*", tok):
-                redirect = True
-                if words and words[-1].isdigit():
-                    words.pop()
-            else:
-                words.append(tok)
-    except ValueError:
-        return
-    if words:
-        yield words
-
-
-def strip_prefixes(words):
-    i = 0
-    while i < len(words):
-        name, eq, _ = words[i].partition("=")
-        if eq and name.isidentifier():
-            i += 1
-        elif os.path.basename(words[i]) in PREFIXES:
-            i += 1
-            while i < len(words) and (words[i].startswith("-") or words[i].isdigit()):
-                i += 1
-        else:
-            break
-    return words[i:]
 
 
 def task_id(arg):
@@ -146,8 +114,8 @@ def written(data):
     if tool != "Bash":
         return []
     lines = []
-    for words in simple_commands(tool_input.get("command") or ""):
-        words = strip_prefixes(words)
+    for cmd in comando.simple_commands(tool_input.get("command") or ""):
+        words = cmd.words
         if len(words) < 3 or os.path.basename(words[0]) != "freitask" or words[1] not in FREITASK_WRITES:
             continue
         args = positionals(words[2:], FREITASK_VALUE_OPTS.get(words[1], set()))
