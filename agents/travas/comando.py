@@ -22,7 +22,12 @@ Limites aceitos, porque o `shlex` entrega a palavra sem dizer se tinha aspas: um
 argumento que seja só `;`, `>` ou `<` entre aspas é lido como operador, e um
 argumento que seja só um dígito, logo antes de um redirecionamento, é lido como o fd
 dele (`2>&1`). Aspas sem fechar: o shell recusaria o comando, então o trecho
-quebrado não rende comando (os de antes já saíram).
+quebrado não rende comando (os de antes já saíram). Outros limites, só documentados:
+
+- o corpo de um heredoc é lido como comandos, uma linha cada;
+- `\\` seguido de quebra de linha é lido como separador, e não como continuação;
+- `$(…)` e a crase dentro de aspas duplas não viram comandos separados: ficam na
+  palavra em que estão.
 """
 
 import os
