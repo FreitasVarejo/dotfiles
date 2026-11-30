@@ -78,11 +78,15 @@ class DenyAgent(unittest.TestCase):
         self.deny.write_text(json.dumps({**DENY, "agent": "general-purpose"}), encoding="utf-8")
         self.assertEqual(self.run_cfg("deny-plan", "claude").returncode, 2)
 
-    def test_o_deny_json_do_repo_bloqueia_o_general_purpose(self):
+    def test_o_deny_json_do_repo_bloqueia_o_general_purpose_e_o_claude(self):
         spec = json.loads(REAL_DENY.read_text(encoding="utf-8"))
         self.assertIn("general-purpose", spec["agent"])
+        self.assertIn("claude", spec["agent"])
         self.deny.write_text(REAL_DENY.read_text(encoding="utf-8"), encoding="utf-8")
-        self.assertIn("Agent(general-purpose)", self.plan("claude"))
+        plan = self.plan("claude")
+        self.assertIn("Agent(general-purpose)", plan)
+        self.assertIn("Agent(claude)", plan)
+        self.assertNotIn("Agent(fork)", plan)
 
     def test_cursor_traduz_o_prefixo_de_varias_palavras_com_a_base_certa(self):
         plan = self.plan("cursor")
