@@ -43,7 +43,7 @@ CLI = {
 CLI_LINES = {"cli.json:keybinds": "add", "cli.json:plugins": "add", "cli.json:tabs": "add"}
 DENY = {
     "read": ["~/.segredo", "~/dev/gmail/dados/**"],
-    "shell": ["env", "printenv:*", "gh auth token"],
+    "shell": ["env", "printenv:*", "gh auth token", "gh pr merge:*"],
     "edit": ["~/Vault/daily/**", "~/Vault/**/*.conflict-*"],
     "agent": ["general-purpose"],
 }
@@ -489,6 +489,7 @@ class DenyEmPolicies(Fixture):
         self.assertIn("shell:env", res)  # exato
         self.assertIn("shell:printenv *", res)  # prefixo, com e sem argumento
         self.assertIn("shell:gh auth token", res)
+        self.assertIn("shell:gh pr merge *", res)  # várias palavras: o ":" vira espaço
 
     def test_todas_sao_tool_use_deny_e_o_canario_do_fragmento_vem_por_ultimo(self):
         self.apply()

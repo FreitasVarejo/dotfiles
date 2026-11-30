@@ -220,7 +220,14 @@ def shell_rule(agent, entry):
     # Cursor casa `Shell(base)` pela primeira palavra e `Shell(base:args)` com
     # glob nos argumentos. "gh auth token" vira "gh:auth token"; um `Shell(gh)`
     # bloquearia o gh inteiro, que é bem mais do que se quer negar.
-    if ":" not in entry and " " in entry:
+    # "gh pr merge:*" (prefixo de várias palavras) vira "gh:pr merge*": a base é só a
+    # primeira palavra, e o "*" cola no fim para casar também o `gh pr merge` sem args.
+    if ":" in entry:
+        head, _, tail = entry.partition(":")
+        if " " in head:
+            base, _, rest = head.partition(" ")
+            entry = "%s:%s%s" % (base, rest, tail if tail == "*" else " " + tail)
+    elif " " in entry:
         base, _, args = entry.partition(" ")
         entry = "%s:%s" % (base, args)
     return "Shell(%s)" % entry

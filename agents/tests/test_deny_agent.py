@@ -1,6 +1,7 @@
-"""Testes da categoria `agent` do `agents/permissions/deny.json`: nomes de subagente
-que o Claude Code nega com `Agent(<nome>)`. No Cursor ela é pulada de propósito (o
-OpenCode tem o teste dele em `test_opencode.py`).
+"""Testes do `agents/permissions/deny.json`: a categoria `agent` (nomes de subagente
+que o Claude Code nega com `Agent(<nome>)`; no Cursor é pulada de propósito) e a
+tradução das entradas `shell` de várias palavras para o Cursor (o OpenCode tem o teste
+dele em `test_opencode.py`).
 
 O agent_config roda de verdade (CLI), contra um deny.json e um arquivo de config
 temporários."""
@@ -20,7 +21,7 @@ REAL_DENY = PKG / "permissions" / "deny.json"
 
 DENY = {
     "read": ["~/.segredo"],
-    "shell": ["env"],
+    "shell": ["env", "printenv:*", "gh auth token", "gh pr merge:*"],
     "edit": ["~/Vault/daily/**"],
     "agent": ["general-purpose"],
 }
@@ -82,6 +83,25 @@ class DenyAgent(unittest.TestCase):
         self.assertIn("general-purpose", spec["agent"])
         self.deny.write_text(REAL_DENY.read_text(encoding="utf-8"), encoding="utf-8")
         self.assertIn("Agent(general-purpose)", self.plan("claude"))
+
+    def test_cursor_traduz_o_prefixo_de_varias_palavras_com_a_base_certa(self):
+        plan = self.plan("cursor")
+        self.assertIn("Shell(gh:pr merge*)", plan)
+        self.assertNotIn("Shell(gh pr merge:*)", plan)
+
+    def test_cursor_mantem_as_formas_antigas(self):
+        plan = self.plan("cursor")
+        self.assertIn("Shell(env)", plan)
+        self.assertIn("Shell(printenv:*)", plan)
+        self.assertIn("Shell(gh:auth token)", plan)
+
+    def test_claude_mantem_a_gramatica_do_deny_json(self):
+        self.assertIn("Bash(gh pr merge:*)", self.plan("claude"))
+
+    def test_o_deny_json_do_repo_nega_o_merge_em_claude_e_cursor(self):
+        self.deny.write_text(REAL_DENY.read_text(encoding="utf-8"), encoding="utf-8")
+        self.assertIn("Bash(gh pr merge:*)", self.plan("claude"))
+        self.assertIn("Shell(gh:pr merge*)", self.plan("cursor"))
 
 
 if __name__ == "__main__":
