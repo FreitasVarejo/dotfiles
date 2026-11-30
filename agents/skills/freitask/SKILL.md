@@ -1,6 +1,6 @@
 ---
 name: freitask
-description: Abre uma task do freitask no vault do Obsidian a partir do que o dono descrever, escolhendo o projeto pelo escopo de cada um (o MOC), com a pasta e o repo da sessão só como pista. Use quando o dono pedir para abrir, criar, anotar ou registrar uma task, uma frente de trabalho ou "uma coisa para fazer depois" — mesmo sem dizer "freitask". Abre task nova, ou acrescenta o pedido a uma task sem código do mesmo assunto quando o dono aceita; mudar fase, arquivar, renomear ou mover de projeto continua sendo a CLI direto.
+description: Abre uma task do freitask no vault do Obsidian a partir do que o dono descrever, escolhendo o projeto pelo escopo de cada um (o MOC), com a pasta e o repo da sessão só como pista. Use quando o dono pedir para abrir, criar, anotar ou registrar uma task, uma frente de trabalho ou "uma coisa para fazer depois" — mesmo sem dizer "freitask". Abre task nova, ou acrescenta o pedido a uma task sem código do mesmo assunto quando o dono aceita. Abre em lote, com `bloqueada-por`, as tasks que a `to-tickets` fatiou (`references/fatias.md`). Mudar fase, arquivar, renomear ou mover de projeto continua sendo a CLI direto.
 argument-hint: "<o que a task é, em uma ou duas frases>"
 model: claude-sonnet-5-5
 effort: high
@@ -11,6 +11,7 @@ allowed-tools:
 - Bash(freitask kebab *)
 - Bash(freitask list *)
 - Bash(freitask set *)
+- Bash(freitask archive *)
 - Bash(freitask doctor *)
 - Read(~/ObsidianVault/**)
 - Edit(~/ObsidianVault/projects/**)
@@ -64,6 +65,10 @@ parecer familiar. Não use `freitask list | grep`: o pipe tira o comando da
 permissão da skill.
 
 ## 2. Perguntar ou criar direto
+
+**Lote da `to-tickets`**: quando o pedido é a frente já fatiada e aprovada por ela,
+o quiz decidiu o projeto, o corpo e a duplicata. Não pergunte, e siga
+`references/fatias.md` no lugar dos §§3 a 5.
 
 **Crie direto** quando o projeto está resolvido e a descrição diz o que é a
 task. Cada pergunta custa: o modelo desta skill vale só no turno em que ela foi
@@ -145,7 +150,9 @@ Responda curto:
 
 - Escrever o arquivo da task à mão onde o `freitask` roda: lá o caminho é o
   `freitask new`.
-- `mv`, `rm`, renomear, arquivar ou `freitask delete`.
+- `mv`, `rm`, renomear, arquivar ou `freitask delete`. A exceção é o
+  `freitask archive <origem> dropped` de `references/juntar.md` e de
+  `references/fatias.md`.
 - `freitask current`, `freitask tui` ou `freitask` sem argumentos: abrem uma tela
   e travam a sessão.
 - Editar o `CURRENT.md`: o `freitask new` já o regenera.
