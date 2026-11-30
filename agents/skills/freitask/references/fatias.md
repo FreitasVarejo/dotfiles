@@ -41,8 +41,14 @@ freitask set <id> --status tip --bloqueada-por "<a>,<b>"
 `--bloqueada-por` substitui a lista inteira, e a bloqueadora pode ser de outro
 projeto: o id basta.
 
-A fatia que o quiz mandou juntar numa task ativa X não vira task: ela entra na
-X como "Pedido novo" de `references/juntar.md`, e quem depende dela cita a X.
+A fatia que o quiz mandou juntar numa task X não vira task. Antes, a fase da X:
+com código (Em implementação em diante), não escreva nela, que o contrato dela
+está congelado (`~/ObsidianVault/AGENTS.md`, "Fase"); pare e diga ao dono. Sem
+código, ela entra na X como a task B de `references/juntar.md`: a seção
+`## Veio de uma fatia da to-tickets (fundida em DD/MM)`, com o corpo que veio,
+e os `- [ ]` dela contam na X. A fase da X não muda: o quiz já refinou a fatia.
+Depois, `freitask set <X> --desc "DD/MM: ganhou a fatia <título>"`, e quem
+depende dela cita a X no `--bloqueada-por`.
 
 ## 3. A origem
 

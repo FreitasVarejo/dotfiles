@@ -59,7 +59,7 @@ Present the proposed breakdown as a numbered list. For each ticket, show:
 - **Blocked by**: which other tickets (if any) must complete first
 - **What it delivers**: the end-to-end behaviour this ticket makes work
 
-For each task, show its items and its criterion (`## Pronto quando` in dotfiles, `## Aceite` in bjju-vision, as the destination repo's contract says). Write each body here, ready to be recorded as is. A slice that resembles an active task of the backlog appears as "merge into X?".
+For each task, show its items and its criterion (`## Pronto quando` in dotfiles, `## Aceite` in bjju-vision, as the destination repo's contract says). Write each body here, ready to be recorded as is. A slice that resembles an active task with no code yet (Não iniciada, Refinando or Refinada) appears as "merge into X?". One that resembles a task with code (Em implementação onward) cannot merge, because its contract is frozen: name X, and the slice stays its own task, blocked by X when it depends on it.
 
 Say where the source goes: when a slice lands in the same project and repo as the source task, the source becomes that slice and keeps its id; otherwise it leaves as `dropped`, described as sliced into the new tasks; when everything fits in one task, the source is that task and gains the items.
 
