@@ -11,7 +11,6 @@ allowed-tools:
 - Bash(freitask kebab *)
 - Bash(freitask list *)
 - Bash(freitask set *)
-- Bash(freitask archive *)
 - Bash(freitask doctor *)
 - Read(~/ObsidianVault/**)
 - Edit(~/ObsidianVault/projects/**)
