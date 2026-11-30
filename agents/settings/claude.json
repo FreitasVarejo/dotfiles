@@ -46,7 +46,7 @@
   },
   "permissions": {
     "allow": ["Bash(cf *)"],
-    "ask": ["Bash(cf-write *)"]
+    "ask": ["Bash(cf-write *)", "Bash(git push*)", "Bash(gh pr create*)"]
   },
   "statusLine": {
     "type": "command",
