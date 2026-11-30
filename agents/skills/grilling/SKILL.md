@@ -44,4 +44,4 @@ Finding _facts_ is your job, never the user's. When a frontier question needs a 
 
 The session is done when the frontier is empty: every branch of the design tree visited, nothing left silently assumed. Do not act on it until the user confirms you have reached a shared understanding.
 
-If the shared understanding is work still to be done, offer to record it as a task (Skill tool with "freitask"). Open it only after the user says yes.
+If the shared understanding is work still to be done, offer to record it as a task (Skill tool with "freitask"). When the result passes 5 checklist items or crosses repos, and only in Claude Code, offer to slice it with to-tickets instead (Skill tool with "to-tickets"). Open either only after the user says yes.
