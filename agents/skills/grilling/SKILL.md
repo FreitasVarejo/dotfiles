@@ -13,7 +13,7 @@ Interview the user relentlessly until you reach a shared understanding. Map this
 
 Work the tree in **rounds**. The **frontier** is every decision whose prerequisites are already settled: the questions you can ask _now_ without guessing at answers you haven't heard yet. A round asks at most **five** questions: number each one and give your recommended answer. When the frontier holds more than five, ask the five that unblock the most decisions downstream, and close the round saying how many open questions stay on the frontier (assumed decisions are settled and not counted). Then wait for the user's answers before the next round.
 
-A frontier decision that is cheap to reverse and has a clear recommendation takes no question. List it after the questions under **Assumo, salvo veto**, one line each with what you assume, and treat it as settled unless the user vetoes it. It does not count toward the five.
+A frontier decision that is cheap to reverse and has a clear recommendation takes no question. List it after the questions under **Assuming unless vetoed**, one line each with what you assume, and treat it as settled unless the user vetoes it. It does not count toward the five.
 
 Format a round like so (drop the last two parts when they are empty):
 
@@ -30,10 +30,10 @@ Format a round like so (drop the last two parts when they are empty):
 
 ---
 
-**Assumo, salvo veto:**
+**Assuming unless vetoed:**
 - <what you assume, one line>
 
-<N> decisões seguem na fronteira.
+<N> decisions stay on the frontier.
 ```
 
 Word each question so "yes" accepts your recommended answer.
