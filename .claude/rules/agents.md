@@ -94,3 +94,5 @@ the repo declares; whatever the machine added stays.
   `--help`). `metadata.surfaces` (`code`, `web`, `code,web`) says where a skill runs;
   `agents/hooks/build-web-zip.sh` zips the `web` ones for manual upload to claude.ai.
   Don't rewrite a vendored skill in the vendoring commit.
+  A vendored skill stays in the upstream's language, adaptations included; an own skill is
+  in Portuguese; no file mixes the two. The why: a vendored skill is updated by the upstream's diff.
