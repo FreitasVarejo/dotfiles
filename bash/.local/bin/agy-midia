@@ -1,0 +1,312 @@
+#!/usr/bin/env python3
+"""agy-midia: manda o Antigravity CLI (`agy`) ler um áudio, vídeo ou imagem.
+
+O Claude Code não lê áudio nem vídeo; o `read_file` do `agy` lê. Este wrapper
+isola o arquivo numa pasta temporária, chama o `agy` com as escritas, comandos,
+URLs e MCPs negados e devolve só a resposta dele. Só biblioteca padrão.
+
+O modo `--valida-hook` é o hook PreToolUse do subagente `perceptor`: só deixa
+passar uma chamada simples deste mesmo wrapper.
+"""
+
+import argparse
+import glob
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+
+NOME = "agy-midia"
+FORMA = f'{NOME} [--video] <arquivo-ou-URL> "<pergunta>"'
+NEGADOS = ["write_file(*)", "command(*)", "execute_url(*)", "mcp(*)"]
+CONFIG_AGY = json.dumps({"permissions": {"deny": NEGADOS}}, separators=(",", ":"))
+FORMATO_AUDIO = "bestaudio[ext=m4a]/bestaudio"
+FORMATO_VIDEO = "bv*[height<=360]+ba/b[height<=360]"
+EXTENSOES = {
+    ".mp3", ".m4a", ".wav", ".ogg", ".opus", ".flac", ".aac",  # áudio
+    ".mp4", ".mov", ".webm", ".mkv", ".avi",  # vídeo
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp",  # imagem
+}
+LISTA_EXTENSOES = ", ".join(sorted(EXTENSOES))
+OPERADORES = set(";&|<>()")
+FOLGA_SUBPROCESSO = 30
+LIMITE_DOWNLOAD = 900
+
+PREAMBULO = (
+    "Abra o arquivo `{nome}` desta pasta com `read_file` e responda ao pedido "
+    "abaixo só com o que você viu ou ouviu nele. Se não conseguir abrir ou "
+    'entender o arquivo, responda "não consegui" e copie o erro. Não rode '
+    "comando, não escreva arquivo, não agende nada e não crie subagente. "
+    "Minutagem é aproximada: diga que é aproximada.\n\nPedido: {pergunta}"
+)
+
+AJUDA = f"""\
+{NOME}: manda o Antigravity CLI (agy) ler um áudio, vídeo ou imagem e devolve
+a transcrição ou descrição. A mídia é enviada ao Google.
+
+Uso:
+  {NOME} [--video] [--timeout 5m] <arquivo-ou-URL> "<pergunta>"
+  {NOME} --valida-hook
+
+Modo normal: o alvo é URL se começa com http:// ou https://; senão é um
+arquivo local, que precisa existir. Só mídia é aceita: a extensão do arquivo
+(a do real, se for symlink) precisa ser uma destas:
+  {LISTA_EXTENSOES}
+O que o yt-dlp baixa passa pela mesma checagem; fora dela o agy nem é chamado.
+O arquivo local é ligado por symlink a uma
+pasta temporária (o agy só lê dentro da pasta de trabalho); a URL é baixada
+nela com yt-dlp, só o áudio, ou com --video o vídeo em até 360p (com arquivo
+local, --video não muda nada). A pasta some ao fim, em qualquer saída. O agy
+roda com escrita, comando, execute_url e MCP negados. Sai com código diferente
+de 0 se o agy falhar, se a saída não for JSON, se o status não for SUCCESS ou
+se a resposta vier vazia. No sucesso imprime a resposta e, por último, uma linha
+com os tokens e a duração. Cada chamada paga o prompt de sistema do agy; a
+minutagem que ele devolve é aproximada.
+
+--timeout: limite do agy (ex.: 90s, 5m, 1h); padrão 5m.
+
+Modo --valida-hook: hook PreToolUse do Claude Code. Lê o evento JSON no stdin;
+exit 0 libera, exit 2 bloqueia (a mensagem vai ao stderr). Só libera um
+comando que seja UMA chamada de {NOME}: sem operador de shell fora de aspas,
+sem quebra de linha, sem $ nem crase, sem --valida-hook entre os argumentos.
+"""
+
+
+class Falha(Exception):
+    pass
+
+
+def erro(msg):
+    print(f"{NOME}: {msg}", file=sys.stderr)
+
+
+# --- validador do hook ---------------------------------------------------
+
+
+def operador_fora_de_aspas(texto):
+    """Devolve o primeiro operador de shell fora de aspas, ou None.
+
+    Levanta ValueError em aspas desbalanceadas ou barra no fim."""
+    aspa = None
+    i = 0
+    while i < len(texto):
+        c = texto[i]
+        if aspa == "'":
+            if c == "'":
+                aspa = None
+        elif aspa == '"':
+            if c == "\\":
+                i += 1
+            elif c == '"':
+                aspa = None
+        elif c == "\\":
+            i += 1
+        elif c in ("'", '"'):
+            aspa = c
+        elif c in OPERADORES:
+            return c
+        i += 1
+    if aspa or i > len(texto):
+        raise ValueError("aspas ou barra sem fechar")
+    return None
+
+
+def motivo_do_bloqueio(comando):
+    """None se o comando é uma chamada simples do wrapper; senão o motivo."""
+    if "\n" in comando or "\r" in comando:
+        return "quebra de linha no comando"
+    if "$" in comando or "`" in comando:
+        return "$ e crase não são aceitos, nem dentro de aspas"
+    texto = comando.strip()
+    if not re.match(rf"{re.escape(NOME)}(\s|$)", texto):
+        return f"o comando precisa começar com {NOME}"
+    try:
+        op = operador_fora_de_aspas(texto)
+        tokens = shlex.split(texto)
+    except ValueError:
+        return "aspas desbalanceadas"
+    if op:
+        return f"operador de shell fora de aspas: {op}"
+    if tokens[0] != NOME:
+        return f"o primeiro token precisa ser exatamente {NOME}"
+    if "--valida-hook" in tokens[1:]:
+        return "--valida-hook não é argumento aceito"
+    return None
+
+
+def valida_hook(entrada):
+    try:
+        evento = json.loads(entrada)
+        if not isinstance(evento, dict):
+            raise ValueError
+    except ValueError:
+        erro(f"evento ilegível; só é aceito {FORMA}")
+        return 2
+    if evento.get("tool_name") != "Bash":
+        return 0
+    ti = evento.get("tool_input")
+    comando = ti.get("command") if isinstance(ti, dict) else None
+    if not isinstance(comando, str):
+        erro(f"comando ausente no evento; só é aceito {FORMA}")
+        return 2
+    motivo = motivo_do_bloqueio(comando)
+    if motivo:
+        erro(f"comando bloqueado ({motivo}). Forma aceita: {FORMA}")
+        return 2
+    return 0
+
+
+# --- modo normal ---------------------------------------------------------
+
+
+def segundos(duracao):
+    m = re.fullmatch(r"(\d+)([smh])", duracao)
+    if not m or int(m.group(1)) == 0:
+        raise Falha(f"--timeout inválido: {duracao!r} (use 90s, 5m, 1h; zero não é aceito)")
+    return int(m.group(1)) * {"s": 1, "m": 60, "h": 3600}[m.group(2)]
+
+
+def extensao_de_midia(caminho):
+    """Extensão em minúsculas se for de mídia aceita; senão levanta Falha."""
+    ext = os.path.splitext(caminho)[1].lower()
+    if ext not in EXTENSOES:
+        raise Falha(f"extensão recusada: {ext or '(sem extensão)'} em "
+                    f"{os.path.basename(caminho)}. Só mídia é aceita: {LISTA_EXTENSOES}")
+    return ext
+
+
+def prepara_local(alvo, pasta):
+    if not os.path.exists(alvo):
+        raise Falha(f"arquivo não existe: {alvo}")
+    real = os.path.realpath(alvo)
+    if not os.path.isfile(real):
+        raise Falha(f"não é um arquivo regular: {alvo}")
+    nome = f"midia{extensao_de_midia(real)}"
+    os.symlink(real, os.path.join(pasta, nome))
+    return nome
+
+
+def baixa(url, video, pasta):
+    if not shutil.which("yt-dlp"):
+        raise Falha("yt-dlp não está no PATH (uv tool install yt-dlp)")
+    cmd = ["yt-dlp", "--no-playlist", "-q"]
+    if shutil.which("node"):
+        cmd += ["--js-runtimes", "node"]
+    if video:
+        cmd += ["-f", FORMATO_VIDEO, "--merge-output-format", "mp4"]
+    else:
+        cmd += ["-f", FORMATO_AUDIO]
+    cmd += ["-o", os.path.join(pasta, "midia.%(ext)s"), url]
+    try:
+        r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True,
+                           text=True, timeout=LIMITE_DOWNLOAD)
+    except subprocess.TimeoutExpired:
+        raise Falha(f"yt-dlp passou de {LIMITE_DOWNLOAD}s e foi interrompido")
+    if r.returncode != 0:
+        raise Falha(f"yt-dlp falhou (exit {r.returncode}):\n{r.stderr.strip()}")
+    baixados = [p for p in glob.glob(os.path.join(pasta, "midia.*"))
+                if not p.endswith((".part", ".ytdl"))]
+    if not baixados:
+        raise Falha(f"yt-dlp não deixou arquivo em {pasta}:\n{r.stderr.strip()}")
+    baixado = max(baixados, key=os.path.getsize)
+    extensao_de_midia(baixado)
+    return os.path.basename(baixado)
+
+
+def chama_agy(nome, pergunta, pasta, timeout):
+    if not shutil.which("agy"):
+        raise Falha("agy não está no PATH (instalador: https://antigravity.google/cli/install.sh)")
+    pedido = PREAMBULO.format(nome=nome, pergunta=pergunta)
+    cmd = ["agy", "-p", pedido, "--settings", CONFIG_AGY,
+           "--output-format", "json", "--print-timeout", timeout]
+    try:
+        r = subprocess.run(cmd, cwd=pasta, stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True,
+                           timeout=segundos(timeout) + FOLGA_SUBPROCESSO)
+    except subprocess.TimeoutExpired:
+        raise Falha(f"o agy não terminou em {timeout} e foi interrompido")
+    stderr = r.stderr.strip()
+    try:
+        dados = json.loads(r.stdout)
+        if not isinstance(dados, dict):
+            raise ValueError
+    except ValueError:
+        raise Falha(f"saída do agy não é JSON (exit {r.returncode}).\n"
+                    f"stdout: {r.stdout.strip()[:2000]}\nstderr: {stderr}")
+    detalhe = f"stderr do agy: {stderr}" if stderr else ""
+    if dados.get("error"):
+        detalhe += f"\nerror: {dados['error']}"
+    if r.returncode != 0:
+        raise Falha(f"o agy saiu com código {r.returncode}.\n{detalhe}".rstrip())
+    if dados.get("status") != "SUCCESS":
+        raise Falha(f"status {dados.get('status')!r} em vez de SUCCESS.\n{detalhe}".rstrip())
+    resposta = dados.get("response")
+    if not isinstance(resposta, str) or not resposta.strip():
+        raise Falha(f"o agy respondeu com sucesso mas sem texto.\n{detalhe}".rstrip())
+    return dados
+
+
+def linha_de_tokens(dados):
+    u = dados.get("usage") or {}
+    dur = dados.get("duration_seconds")
+    if isinstance(dur, (int, float)):
+        dur = round(dur, 1)
+    return (f"[agy] tokens: total {u.get('total_tokens', '?')} "
+            f"(entrada {u.get('input_tokens', '?')}, saída {u.get('output_tokens', '?')}, "
+            f"raciocínio {u.get('thinking_tokens', '?')}, cache {u.get('cache_read_tokens', '?')}); "
+            f"duração {dur if dur is not None else '?'}s")
+
+
+def executa(args):
+    if not args.alvo or args.pergunta is None:
+        raise Falha(f"faltou argumento. Uso: {FORMA}")
+    segundos(args.timeout)
+    pasta = tempfile.mkdtemp(prefix="agy-midia-")
+    try:
+        if re.match(r"https?://", args.alvo):
+            nome = baixa(args.alvo, args.video, pasta)
+        else:
+            nome = prepara_local(args.alvo, pasta)
+        dados = chama_agy(nome, args.pergunta, pasta, args.timeout)
+    finally:
+        shutil.rmtree(pasta, ignore_errors=True)
+    print(dados["response"])
+    print(linha_de_tokens(dados))
+
+
+def main(argv):
+    p = argparse.ArgumentParser(prog=NOME, usage=argparse.SUPPRESS, add_help=False,
+                                allow_abbrev=False)
+    p.add_argument("-h", "--help", action="store_true")
+    p.add_argument("--video", action="store_true")
+    p.add_argument("--timeout", default="5m")
+    p.add_argument("--valida-hook", action="store_true")
+    p.add_argument("alvo", nargs="?")
+    p.add_argument("pergunta", nargs="?")
+    try:
+        args = p.parse_args(argv)
+    except SystemExit:
+        erro(f"argumentos inválidos. Uso: {FORMA}")
+        return 2
+    if args.help:
+        print(AJUDA, end="")
+        return 0
+    if args.valida_hook:
+        if args.alvo or args.pergunta or args.video:
+            erro("--valida-hook não leva outros argumentos")
+            return 2
+        return valida_hook(sys.stdin.read())
+    try:
+        executa(args)
+    except Falha as e:
+        erro(str(e))
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

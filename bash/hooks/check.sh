@@ -19,6 +19,8 @@ log_info "--- Ferramentas CLI ---"
 check_cmd "rg" "$PM_INSTALL ripgrep"
 check_cmd "python3" "$PM_INSTALL python3 (>= 3.9; o claude-uso usa só a biblioteca padrão)" "optional"
 check_cmd "gh" "$PM_INSTALL gh (o claude-uso conta os PRs mergeados com ele)" "optional"
+check_cmd "agy" "curl -fsSL https://antigravity.google/cli/install.sh | bash (o login é interativo: rode agy uma vez no terminal); o agy-midia depende dele" "optional"
+check_cmd "yt-dlp" "uv tool install yt-dlp (ou $PM_INSTALL yt-dlp); o agy-midia baixa URL com ele" "optional"
 
 # fd com checagem de versão (Snacks picker exige >= 8.4 para novas sintaxes).
 if command -v fd &>/dev/null; then
