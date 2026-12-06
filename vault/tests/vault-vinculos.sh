@@ -166,6 +166,40 @@ confere "repo: fora de git não responde nada" "" "$(vv repo "$D/nao-git")"
 vv repo "$FIX/nao-existe" >/dev/null
 confere "repo: pasta que não existe sai 0" 0 $?
 
+# --- Contrato ----------------------------------------------------------------
+# Fora das raízes dos repos, para não entrar na lista do `repos`.
+novo_repo "$FIX/solto" AGENTS.md 'do time' CLAUDE.md 'claude do time' docs/agents/domain.md 'porquê' \
+  docs/agents/verificacao.md 'portões' docs/outro.md 'fora do contrato'
+confere "contrato: AGENTS.md, CLAUDE.md e docs/agents/*.md da raiz, nessa ordem" "$(
+  echo "$FIX/solto/AGENTS.md"
+  echo "$FIX/solto/CLAUDE.md"
+  echo "$FIX/solto/docs/agents/domain.md"
+  echo "$FIX/solto/docs/agents/verificacao.md"
+)" "$(vv contrato "$FIX/solto")"
+confere "contrato: CLAUDE.local.md da raiz do clone entra, entre o CLAUDE.md e o docs/agents" "$(
+  echo "$D/local-com-tasks/AGENTS.md"
+  echo "$D/local-com-tasks/CLAUDE.local.md"
+)" "$(vv contrato "$D/local-com-tasks")"
+confere "contrato: o CLAUDE.local.md fora do git entra no contrato do time" "$D/empresa/AGENTS.md
+$D/empresa/CLAUDE.local.md" "$(vv contrato "$D/empresa")"
+confere "contrato: worktree não tem o CLAUDE.local.md, e o contrato dela é o dela" \
+  "$D/empresa-wt1/AGENTS.md" "$(vv contrato "$D/empresa-wt1")"
+confere "contrato: o AGENTS.md editado na worktree é o que sai dela" "$D/principal-wt1/AGENTS.md" \
+  "$(vv contrato "$D/principal-wt1")"
+confere "contrato: raiz dada com barra no fim dá o mesmo" "$(vv contrato "$D/empresa")" \
+  "$(vv contrato "$D/empresa/")"
+ln -s "$D/empresa" "$FIX/link-empresa"
+confere "contrato: raiz dada por symlink do clone principal ainda é o principal" "$FIX/link-empresa/AGENTS.md
+$FIX/link-empresa/CLAUDE.local.md" "$(vv contrato "$FIX/link-empresa")"
+confere "contrato: raiz fora de git é o próprio clone" "$D/nao-git/AGENTS.md" "$(vv contrato "$D/nao-git")"
+confere "contrato: contrato aninhado não conta" "" "$(vv contrato "$D/monorepo")"
+confere "contrato: CLAUDE.local.md aninhado não conta" "" "$(vv contrato "$D/local-aninhado")"
+confere "contrato: subpasta do clone não é a raiz" "" "$(vv contrato "$D/empresa/docs")"
+confere "contrato: pasta que não existe dá resposta vazia" "" "$(vv contrato "$FIX/nao-existe")"
+vv contrato "$FIX/nao-existe" >/dev/null
+confere "contrato: pasta que não existe sai 0" 0 $?
+confere "contrato: não consulta o freitask" "" "$(rm -f "$FIX/freitask-chamado"; vv contrato "$D/empresa" >/dev/null; cat "$FIX/freitask-chamado" 2>/dev/null)"
+
 # --- Repos -------------------------------------------------------------------
 confere "repos: todo diretório das raízes, com clone vazio fora de git" "$(
   linha "$HOME/dotfiles" "$HOME/dotfiles" "alfa gama"
@@ -278,6 +312,13 @@ done
 vv repo "" >/dev/null 2>&1
 confere "uso: repo com diretório vazio sai 2" 2 $?
 confere "uso: --help mostra as regras" 1 "$(vv --help | grep -c '^- Repo vinculado:')"
+confere "uso: --help mostra o contrato" 1 "$(vv --help | grep -c '^- Contrato de uma raiz:')"
+vv contrato >/dev/null 2>&1
+confere "uso: contrato sem diretório sai 2" 2 $?
+vv contrato "" >/dev/null 2>&1
+confere "uso: contrato com diretório vazio sai 2" 2 $?
+vv contrato a b >/dev/null 2>&1
+confere "uso: contrato com dois diretórios sai 2" 2 $?
 
 printf '\n%d caso(s), %d falha(s)\n' "$CASOS" "$FALHAS"
 ((FALHAS == 0))

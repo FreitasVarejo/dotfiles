@@ -50,6 +50,12 @@ if ! REPOS=$(vault-vinculos repos); then
   echo "vault-lint: o vault-vinculos não respondeu (o ~/dotfiles/setup.sh o põe no PATH)" >&2
   exit 2
 fi
+# Um vault-vinculos antigo, sem o `contrato`, mandaria o lint ler só os arquivos
+# das raízes que o vault tem e dizer "limpo".
+if ! vault-vinculos contrato "$VAULT" >/dev/null 2>&1; then
+  echo "vault-lint: o vault-vinculos não conhece o subcomando contrato (atualize o ~/dotfiles)" >&2
+  exit 2
+fi
 
 # --- Coleta de achados ------------------------------------------------------
 # Um achado por linha em FINDINGS: check<TAB>arquivo<TAB>linha<TAB>detalhe
@@ -61,20 +67,21 @@ FINDINGS=()
 finding() { FINDINGS+=("$1"$'\t'"$2"$'\t'"$3"$'\t'"$4"$'\t'"${5:-1}"); }
 
 # --- Check 1: caminho citado em contrato que não existe ---------------------
-# Contrato é AGENTS.md / CLAUDE.md e o que está em docs/agents/ — o AGENTS.md
-# dos dotfiles trata os dois como o mesmo gênero. As instruções de usuário
-# (agents/instructions/, que viram ~/.claude/CLAUDE.md e ~/.claude/rules/) são
-# contrato também, e carregam em toda sessão (ADR 0026). Contrato por escopo de
+# Contrato é o que o vault-vinculos diz que é da raiz (AGENTS.md, CLAUDE.md,
+# CLAUDE.local.md e o que está em docs/agents/; `vault-vinculos --help`) — o
+# AGENTS.md dos dotfiles trata os dois como o mesmo gênero. As instruções de
+# usuário (agents/instructions/, que viram ~/.claude/CLAUDE.md e
+# ~/.claude/rules/) são contrato também, e carregam em toda sessão (ADR 0026). Contrato por escopo de
 # carga (ADR 0029) também é contrato: AGENTS.md/CLAUDE.md aninhados, as regras
 # por caminho em .claude/rules/ e os subagents em .claude/agents/.
 contract_files() {
-  local root=$1 f
-  for f in "$root/AGENTS.md" "$root/CLAUDE.md"; do
-    [[ -f "$f" ]] && printf '%s\n' "$f"
-  done
-  if [[ -d "$root/docs/agents" ]]; then
-    find "$root/docs/agents" -maxdepth 1 -name '*.md' -type f 2>/dev/null | sort
-  fi
+  local root=$1
+  # Quais arquivos da raiz são contrato, e que o CLAUDE.local.md só vale na
+  # raiz do clone principal, é regra do vault-vinculos: o de um worktree não
+  # existe, e o lint não o procura lá. O que sobra aqui é o contrato que só o
+  # lint lê, por escopo de carga (ADR 0029): o vault-vinculos o deixa de fora
+  # de propósito.
+  vault-vinculos contrato "$root"
   if [[ -d "$root/agents/instructions" ]]; then
     find "$root/agents/instructions" -maxdepth 2 -name '*.md' -type f 2>/dev/null | sort
   fi
@@ -115,7 +122,7 @@ lint_roots() {
   while IFS=$'\t' read -r dir clone; do
     [[ -n "$dir" ]] || continue
     # Monorepo com contrato só por app (apps/web/AGENTS.md) também é raiz.
-    [[ -f "$dir/AGENTS.md" || -f "$dir/CLAUDE.md" || -d "$dir/.claude/rules" ]] \
+    [[ -n "$(vault-vinculos contrato "$dir" | head -1)" || -d "$dir/.claude/rules" ]] \
       || [[ -n "$(nested_contracts "$dir" 3 | head -1)" ]] || continue
     # -ef e não ==: o git resolve symlink no caminho do clone, e o glob não.
     printf '%s\t%s\t%s\n' "$dir" "${clone:-$dir}" "$([[ -z "$clone" || "$dir" -ef "$clone" ]] && echo 1 || echo 0)"
