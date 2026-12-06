@@ -3,6 +3,7 @@ name: verificar
 description: Verifica uma mudança de código antes de ela ser dada por pronta — roda os portões do repo (docs/agents/verificacao.md), lê o diff atrás de teste apagado ou afrouxado e de supressão nova, e relata com evidência e com o roteiro para testar à mão. Use ao terminar uma mudança, antes de dizer que está pronto, de commitar ou de abrir PR, e sempre que a trava do Stop pedir.
 context: fork
 background: false
+model: opus
 allowed-tools:
   - Bash(~/.claude/skills/verificar/scripts/portoes)
   - Bash(git diff *)
