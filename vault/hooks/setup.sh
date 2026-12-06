@@ -155,7 +155,16 @@ pull_freitask() {
     log_warn "freitask: a branch '$branch' não tem upstream; sem pull"
   elif GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=5" \
     timeout 60 git -C "$repo" pull --ff-only --quiet 2>/dev/null; then
-    log_success "freitask em dia com o origin ($(git -C "$repo" rev-parse --short HEAD))"
+    local hash ahead
+    hash=$(git -C "$repo" rev-parse --short HEAD)
+    # O pull só traz commit do origin; o que o clone tem a mais não passa por ele.
+    ahead=$(git -C "$repo" rev-list --count '@{u}..HEAD' 2>/dev/null) || ahead=0
+    if ((ahead > 0)); then
+      log_warn "freitask: $ahead commit(s) à frente do origin, ainda sem push ($hash)"
+      echo "    -> Veja com: git -C \"$repo\" log '@{u}..'"
+    else
+      log_success "freitask em dia com o origin ($hash)"
+    fi
   else
     log_warn "freitask: git pull --ff-only falhou"
     echo "    -> Rode à mão para ver o erro: git -C \"$repo\" pull --ff-only"
