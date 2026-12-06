@@ -16,19 +16,6 @@ DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=./lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-# points_into_repo <symlink> — o link aponta (mesmo pendurado) para o diretório
-# de skills deste repo ou para algo dentro dele, no caminho atual ou no do
-# antigo pacote 'claude'? O próprio diretório conta: é o "dobrado" do stow. Só
-# links assim são do setup; qualquer outro é de alguém e não se mexe nele.
-points_into_repo() {
-  local target base
-  target=$(link_target "$1")
-  for base in "$AGENTS_SKILLS_DIR" "$AGENTS_LEGACY_SKILLS_DIR"; do
-    [[ "$target" == "$base" || "$target" == "$base"/* ]] && return 0
-  done
-  return 1
-}
-
 # unfold_skills_dir <dir> — resto do tempo do stow: o diretório inteiro era um
 # symlink para o repo, e o claude.ai sincronizava synced/ lá dentro. O link sai,
 # o diretório nasce de verdade, e o synced/ volta para onde o Claude Code o lê.
