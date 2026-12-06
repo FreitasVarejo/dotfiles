@@ -1,11 +1,12 @@
-"""O plugin `claude-ui` do OpenCode (agents/opencode/plugins/claude-ui/): a lógica do rodapé (`rodape.ts`) e a dos
-diálogos (`dialogos.ts`).
+"""O plugin `claude-ui` do OpenCode (agents/opencode/plugins/claude-ui/): a lógica do rodapé (`rodape.ts`), a dos
+diálogos (`dialogos.ts`) e a da hora da resposta (`resposta.ts`).
 
 O OpenCode só carrega o plugin de verdade na partida do TUI; aqui a lógica roda no Node, que apaga os tipos do
 TypeScript, contra as travas de verdade (`agents/travas/`) num repo, vault e runtime temporários. A cola
 (`tui.tsx`) é JSX do OpenCode e não roda no Node: o teste confere só que ela importa o que os módulos exportam.
 Cada teste monta HOME e estado temporários: nada do $HOME real entra na conta."""
 
+import datetime
 import json
 import os
 import re
@@ -385,6 +386,47 @@ class Aprovacoes(Base):
         out = self.js("dialogos.ts", "console.log(JSON.stringify(m.confirmacaoDeRemocao(%s)))" % json.dumps(self.SALVAS[0]))
         self.assertIn('"shell ls *"', out)
         self.assertIn("volta a perguntar", out)
+
+
+class HoraDaResposta(Base):
+    """A linha acima do prompt: `respondeu às HH:MM`, da última mensagem do agente que terminou."""
+
+    def linha(self, mensagens, rodando=False):
+        return self.js("resposta.ts", "console.log(JSON.stringify(m.linhaDaResposta(%s, %s) ?? null))"
+                       % (json.dumps(mensagens), json.dumps(rodando)), env={**self.env, "TZ": "UTC"})
+
+    @staticmethod
+    def agente(hora, minuto):
+        # 2026-11-18 em UTC (o teste fixa TZ=UTC), em ms de época como o OpenCode grava
+        quando = datetime.datetime(2026, 11, 18, hora, minuto, tzinfo=datetime.timezone.utc)
+        return {"type": "assistant", "time": {"created": 1, "completed": int(quando.timestamp() * 1000)}}
+
+    def test_a_hora_da_ultima_resposta_concluida(self):
+        self.assertEqual(self.linha([self.agente(9, 5), {"type": "user"}, self.agente(14, 32)]), "respondeu às 14:32")
+
+    def test_mensagem_de_outro_tipo_depois_da_resposta_nao_atrapalha(self):
+        self.assertEqual(self.linha([self.agente(14, 32), {"type": "user"}, {"type": "idle"}]), "respondeu às 14:32")
+
+    def test_so_mensagem_do_agente_conta(self):
+        self.assertIsNone(self.linha([{"type": "user", "time": {"created": 1, "completed": 2}}]))
+
+    def test_mensagem_do_agente_sem_fim_nao_conta(self):
+        rodando = {"type": "assistant", "time": {"created": 1}}
+        self.assertEqual(self.linha([self.agente(9, 5), rodando]), "respondeu às 09:05")
+
+    def test_sessao_sem_resposta_concluida_nao_tem_linha(self):
+        self.assertIsNone(self.linha([]))
+        self.assertIsNone(self.linha([{"type": "user"}, {"type": "assistant", "time": {"created": 1}}]))
+
+    def test_enquanto_o_agente_responde_nao_tem_linha(self):
+        self.assertIsNone(self.linha([self.agente(14, 32)], rodando=True))
+
+    def test_hora_local_com_dois_digitos(self):
+        out = self.js("resposta.ts", "console.log(JSON.stringify([m.horaDoFim(Date.UTC(2026, 10, 18, 0, 7)), m.horaDoFim(Date.UTC(2026, 10, 18, 23, 59))]))",
+                      env={**self.env, "TZ": "UTC"})
+        self.assertEqual(out, ["00:07", "23:59"])
+        fuso = self.js("resposta.ts", "console.log(JSON.stringify(m.horaDoFim(Date.UTC(2026, 10, 18, 14, 32))))", env={**self.env, "TZ": "America/Sao_Paulo"})
+        self.assertEqual(fuso, "11:32")
 
 
 class Cola(unittest.TestCase):

@@ -73,9 +73,10 @@ the repo declares; whatever the machine added stays.
   `~/dotfiles/agents/tests/test_opencode_travas.py`. It also turns `${CLAUDE_SESSION_ID}`
   in skills into the shell variable OpenCode sets, so a skill keeps one text for both
   agents. `plugins/claude-ui/` is the TUI plugin with the footer (the trava strip),
-  `/permissions` and `ctrl+r` history search over its own dated history file (its header
-  says what and why `ctrl+r` only reaches it in INSERT); `rodape.ts`, `historico.ts` and
-  `dialogos.ts` stay free of the OpenCode package,
+  the line above the prompt with the time the last answer ended, `/permissions` and `ctrl+r`
+  history search over its own dated history file (its header says what and why `ctrl+r` only
+  reaches it in INSERT); `rodape.ts`, `historico.ts`, `dialogos.ts` and `resposta.ts` stay
+  free of the OpenCode package,
   tests in `~/dotfiles/agents/tests/test_opencode_claude_ui.py`. The memory
   directory `~/.claude/projects/<slug>/memory/` is shared with Claude Code on purpose
   (ADR 0046); the writing rules for it live in `instructions.md`.
