@@ -1,0 +1,1087 @@
+#!/usr/bin/env python3
+"""Biblioteca de formas do Excalidraw no estilo dos diagramas de Mark Richards e Neal Ford.
+
+Fonte única: as formas, o exemplo e o catálogo saem das mesmas funções. Só stdlib.
+Rode com `python3 -I gerador.py`; os arquivos saem ao lado deste.
+
+  richards-ford.excalidrawlib  a biblioteca (menu da biblioteca > Abrir)
+  exemplo.excalidraw           microsserviços, só a topologia
+  exemplo-estados.excalidraw   estado, estado inicial, decisão, parada, host, volume e relação
+  catalogo.excalidraw          todas as formas, montado a partir das entradas da biblioteca
+
+Os PNGs não são feitos aqui: use o CLI (`excalidraw render <cena> --out x.png --scale 2`).
+
+COMO UM AGENTE USA (resumo; o LEIAME.md tem o resto)
+
+  import importlib.util, sys
+  spec = importlib.util.spec_from_file_location("rf", "gerador.py")
+  rf = importlib.util.module_from_spec(spec); sys.modules["rf"] = rf; spec.loader.exec_module(rf)
+  d = rf.Doc()
+  rf.titulo(d, 0, 0, "Meu sistema")
+  a = rf.servico(d, 0, 80, rotulo="Pedidos")
+  b = rf.banco(d, 300, 80, rotulo="Banco")
+  rf.sincrono(d, a, b, rotulo="síncrono\\nREST")
+  rf.legenda(d, 0, 260)
+  rf.salvar_cena(d, "meu.excalidraw")
+
+Toda forma recebe `d, x, y, ...`, desenha no documento e devolve o elemento em que a seta
+se prende; os conectores recebem dois desses elementos. A ordem das chamadas é a ordem de
+empilhamento: desenhe primeiro o que fica atrás (host, quantum).
+"""
+
+import copy
+import json
+import math
+import sys
+from collections import namedtuple
+from contextlib import contextmanager
+from pathlib import Path
+
+AQUI = Path(__file__).resolve().parent
+
+# ---------------------------------------------------------------- paleta (a mesma do draw.io)
+AZUL = "#B2D4EB"         # serviço
+PRETO = "#000000"        # contorno
+AZUL_BANCO = "#0071BC"   # corpo do banco, canal
+AZUL_TAMPA = "#4D9CD0"   # tampa do banco
+VERDE = "#009245"        # evento iniciador / derivado
+VERDE_CLARO = "#B2DEC7"  # lib compartilhada
+CINZA = "#BFBFBF"        # serviço dentro do container
+LARANJA = "#F7931E"      # API gateway, setas de acesso
+VERMELHO = "#C1272D"     # alerta
+AMARELO = "#FFDE00"      # estrela
+CINZA_SETA = "#7F7F7F"   # seta do canal, relação, host, contorno do sistema externo
+CINZA_CLARO = "#EDEDED"  # corpo do sistema externo
+VERMELHO_ESCURO = "#8B1A1F"  # contorno da parada
+BRANCO = "#FFFFFF"
+PONTA_CANAL = "#EAF4FB"
+TEXTO_NOTA = "#4D4D4D"   # anotação: o Excalidraw não tem itálico, então vai em cinza-escuro
+
+FONTE = 6                # Nunito, a fonte "Normal" do seletor do Excalidraw
+PROFUNDIDADE = 10        # extrusão da caixa 3D (fixa: não escala com a largura)
+TRACO = 2                # contorno das formas
+TRACO_LINHA = 3          # conectores
+ALTURA_LINHA = 1.25      # lineHeight do Excalidraw
+FOLGA = 4                # distância entre a ponta da seta e a forma
+
+# Largura de avanço da Nunito (Medium, 1000 por em) dos caracteres 32..255, extraída da fonte
+# que o próprio Excalidraw embute. Serve para dimensionar o texto sem navegador.
+_LARG = [
+    261, 233, 405, 600, 600, 933, 701, 226, 326, 326, 451, 600, 233, 427, 233, 290,
+    600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 233, 233, 600, 600, 600, 447,
+    947, 733, 679, 675, 747, 586, 551, 729, 764, 262, 331, 634, 548, 858, 741, 771,
+    637, 771, 673, 618, 607, 731, 694, 1104, 655, 601, 593, 324, 290, 324, 600, 500,
+    361, 533, 587, 465, 587, 534, 340, 590, 572, 237, 241, 508, 301, 861, 572, 560,
+    587, 587, 365, 483, 358, 565, 518, 844, 530, 517, 466, 361, 270, 361, 600, 600,
+    600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600,
+    600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600,
+    261, 233, 600, 600, 600, 600, 270, 551, 478, 815, 330, 453, 600, 427, 815, 507,
+    373, 600, 380, 380, 361, 600, 596, 233, 407, 380, 342, 453, 898, 942, 898, 447,
+    733, 733, 733, 733, 733, 733, 984, 675, 586, 586, 586, 586, 262, 262, 262, 262,
+    747, 741, 771, 771, 771, 771, 771, 600, 771, 731, 731, 731, 731, 601, 639, 624,
+    533, 533, 533, 533, 533, 533, 862, 465, 534, 534, 534, 534, 237, 237, 237, 237,
+    565, 572, 560, 560, 560, 560, 560, 600, 560, 565, 565, 565, 565, 517, 587, 517,
+]
+
+
+def largura(texto, tam=16):
+    """Largura em px de um texto na Nunito, com o tamanho de fonte `tam` (a linha mais larga)."""
+    def uma(linha):
+        return sum(_LARG[ord(c) - 32] if 32 <= ord(c) < 256 else 700 for c in linha)
+    return max(uma(l) for l in texto.split("\n")) * tam / 1000
+
+
+def altura(texto, tam=16):
+    """Altura em px de um texto de `tam`, uma entrada por linha."""
+    return len(texto.split("\n")) * tam * ALTURA_LINHA
+
+
+def quebrar(texto, tam, max_larg):
+    """Quebra o texto em linhas (por palavras) que cabem em `max_larg` px."""
+    linhas, atual = [], ""
+    for p in texto.split():
+        t = (atual + " " + p).strip()
+        if atual and largura(t, tam) > max_larg:
+            linhas.append(atual)
+            atual = p
+        else:
+            atual = t
+    linhas.append(atual)
+    return "\n".join(linhas)
+
+
+# ---------------------------------------------------------------- documento
+
+BINDAVEIS = ("rectangle", "diamond", "ellipse", "text")
+POS_ROTULO = ("baixo", "cima", "esq", "dir")   # onde o rótulo de uma forma pequena fica em relação a ela
+
+
+class Doc:
+    """Acumula elementos do Excalidraw na ordem de empilhamento (o primeiro fica atrás)."""
+
+    def __init__(self, prefixo="e"):
+        self.prefixo = prefixo
+        self.n = 0
+        self.ng = 0
+        self.els = []
+        self.meta = {}      # id -> folga extra por lado (profundidade 3D, cópias empilhadas)
+        self._pilha = []
+
+    def _id(self):
+        self.n += 1
+        return f"{self.prefixo}{self.n}"
+
+    @contextmanager
+    def grupo(self, ativo=True):
+        """Tudo que for desenhado dentro vai para o mesmo grupo (grupos aninham)."""
+        if not ativo:
+            yield None
+            return
+        self.ng += 1
+        gid = f"{self.prefixo}g{self.ng}"
+        self._pilha.append(gid)
+        try:
+            yield gid
+        finally:
+            self._pilha.pop()
+
+    def novo(self, tipo, x, y, w, h, **kw):
+        n = self.n + 1
+        e = dict(
+            id=self._id(), type=tipo, x=round(x, 2), y=round(y, 2), width=round(w, 2), height=round(h, 2),
+            angle=0, strokeColor=PRETO, backgroundColor="transparent", fillStyle="solid",
+            strokeWidth=TRACO, strokeStyle="solid", roughness=0, opacity=100,
+            groupIds=list(reversed(self._pilha)), frameId=None, roundness=None,
+            seed=1000 + n * 37, version=1, versionNonce=2000 + n * 53, isDeleted=False,
+            boundElements=[], updated=1, link=None, locked=False,
+        )
+        e.update(kw)
+        self.els.append(e)
+        return e
+
+    # -- primitivas
+    def retangulo(self, x, y, w, h, fundo="transparent", cor=PRETO, traco=TRACO, raio=None, estilo="solid"):
+        rd = None if raio is None else {"type": 3, "value": raio}
+        return self.novo("rectangle", x, y, w, h, backgroundColor=fundo, strokeColor=cor, strokeWidth=traco,
+                         roundness=rd, strokeStyle=estilo)
+
+    def elipse(self, x, y, w, h, fundo="transparent", cor=PRETO, traco=TRACO, estilo="solid"):
+        return self.novo("ellipse", x, y, w, h, backgroundColor=fundo, strokeColor=cor, strokeWidth=traco,
+                         strokeStyle=estilo)
+
+    def losango(self, x, y, w, h, fundo=BRANCO, cor=PRETO, traco=TRACO):
+        return self.novo("diamond", x, y, w, h, backgroundColor=fundo, strokeColor=cor, strokeWidth=traco,
+                         roundness={"type": 2})
+
+    def linha(self, pts, cor=PRETO, traco=TRACO, estilo="solid", fundo="transparent", fechada=False):
+        """Linha de pontos absolutos; `fechada` repete o primeiro ponto e liga polygon (com preenchimento)."""
+        pts = [(float(a), float(b)) for a, b in pts]
+        if fechada:
+            pts = pts + [pts[0]]
+        x0, y0 = pts[0]
+        rel = [[round(a - x0, 2), round(b - y0, 2)] for a, b in pts]
+        xs, ys = [p[0] for p in rel], [p[1] for p in rel]
+        return self.novo(
+            "line", x0, y0, max(xs) - min(xs), max(ys) - min(ys), points=rel, strokeColor=cor,
+            strokeWidth=traco, strokeStyle=estilo, backgroundColor=fundo, polygon=fechada,
+            lastCommittedPoint=None, startBinding=None, endBinding=None, startArrowhead=None, endArrowhead=None,
+        )
+
+    def poligono(self, pts, fundo, cor=PRETO, traco=TRACO, estilo="solid"):
+        return self.linha(pts, cor=cor, traco=traco, fundo=fundo, fechada=True, estilo=estilo)
+
+    def texto(self, x, y, s, tam=16, cor=PRETO, align="left", va="top", cont=None, largura_=None):
+        """Texto solto em (x, y) = canto superior esquerdo; `cont` o prende a um contêiner."""
+        w = largura_ if largura_ is not None else largura(s, tam)
+        return self.novo(
+            "text", x, y, w, altura(s, tam), text=s, originalText=s, fontSize=tam, fontFamily=FONTE,
+            textAlign=align, verticalAlign=va, containerId=cont, lineHeight=ALTURA_LINHA, autoResize=True,
+            strokeColor=cor,
+        )
+
+    def rotular(self, cont, s, tam=16, cor=PRETO, va="middle", align="center", margem=12):
+        """Texto preso à forma `cont` (containerId + boundElements). Vazio não cria nada."""
+        if not s:
+            return None
+        tw, th = largura(s, tam), altura(s, tam)
+        cx, cy, cw, ch = cont["x"], cont["y"], cont["width"], cont["height"]
+        if align == "center":
+            tx = cx + (cw - tw) / 2
+        elif align == "left":
+            tx = cx + margem + 4
+        else:
+            tx = cx + cw - tw - margem - 4
+        ty = {"top": cy + margem, "middle": cy + (ch - th) / 2, "bottom": cy + ch - th - margem}[va]
+        t = self.texto(tx, ty, s, tam, cor, align, va, cont=cont["id"])
+        cont["boundElements"].append({"type": "text", "id": t["id"]})
+        return t
+
+    def rotulo_fora(self, ref, s, tam=14, cor=PRETO, folga=6, pos="baixo", caixa=None):
+        """Texto fora da forma `ref` (para formas pequenas demais para o rótulo dentro). `pos` escolhe o lado:
+        "baixo" (padrão), "cima", "esq" ou "dir"; nos lados, o texto fica centrado na vertical. `caixa`
+        = (x, y, w, h) mede por outra caixa que não a de `ref` (a pasta do volume tem aba acima do corpo)."""
+        if not s:
+            return None
+        if pos not in POS_ROTULO:
+            raise ValueError(f"pos_rotulo desconhecida: {pos!r} (use um de {POS_ROTULO})")
+        bx, by, bw, bh = caixa or (ref["x"], ref["y"], ref["width"], ref["height"])
+        tw, th = largura(s, tam), altura(s, tam)
+        if pos == "baixo":
+            return self.texto(bx + (bw - tw) / 2, by + bh + folga, s, tam, cor, "center")
+        if pos == "cima":
+            return self.texto(bx + (bw - tw) / 2, by - folga - th, s, tam, cor, "center")
+        if pos == "esq":
+            return self.texto(bx - folga - tw, by + (bh - th) / 2, s, tam, cor, "right")
+        return self.texto(bx + bw + folga, by + (bh - th) / 2, s, tam, cor, "left")
+
+    def ancora(self, x, y, w, h):
+        """Retângulo invisível por cima de uma forma que o Excalidraw não deixa a seta prender (linha, polígono)."""
+        return self.retangulo(x, y, w, h, fundo="transparent", cor="transparent")
+
+
+# ---------------------------------------------------------------- formas
+
+P = PROFUNDIDADE
+RAIO = 12
+
+
+def _caixa3d(d, x, y, w, h, fundo, rotulo, prof=P, traco=TRACO, tam=16, raiz_branca=False, cor=PRETO, estilo="solid"):
+    """Caixa 3D. (x, y, w, h) inclui a profundidade; a frente fica embaixo e à esquerda. Devolve a frente."""
+    fx, fy, fw, fh = x, y + prof, w - prof, h - prof
+    d.poligono([(fx, fy), (fx + prof, y), (fx + fw + prof, y), (fx + fw, fy)], BRANCO, cor=cor, traco=traco, estilo=estilo)
+    d.poligono([(fx + fw, fy), (fx + fw + prof, y), (fx + fw + prof, y + fh), (fx + fw, fy + fh)], BRANCO,
+               cor=cor, traco=traco, estilo=estilo)
+    frente = d.retangulo(fx, fy, fw, fh, fundo=fundo, cor=cor, traco=traco, estilo=estilo)
+    d.rotular(frente, rotulo, tam=tam, va="top")
+    d.meta[frente["id"]] = {"n": prof, "e": prof}
+    return frente
+
+
+def servico(d, x, y, w=120, h=90, rotulo="Serviço", cor=AZUL, prof=P, traco=TRACO):
+    """Serviço: caixa 3D azul. (x, y, w, h) inclui a profundidade. Devolve a frente (onde a seta se prende)."""
+    with d.grupo():
+        return _caixa3d(d, x, y, w, h, cor, rotulo, prof, traco)
+
+
+def sistema_externo(d, x, y, w=160, h=90, rotulo="Sistema externo"):
+    """Sistema externo (fora do que o diagrama descreve): a mesma caixa 3D do serviço, mas cinza-clara
+    e de contorno cinza tracejado, o que a distingue do serviço interno (azul, contínua) também em preto
+    e branco. (x, y, w, h) inclui a profundidade. Devolve a frente (onde a seta se prende)."""
+    with d.grupo():
+        return _caixa3d(d, x, y, w, h, CINZA_CLARO, rotulo, cor=CINZA_SETA, estilo="dashed")
+
+
+def servico_empilhado(d, x, y, w=120, h=90, rotulo="Serviço", copias=2, passo=12, cor=AZUL):
+    """Serviço com instâncias: cópias brancas atrás, deslocadas para baixo e para a direita. Devolve a frente."""
+    with d.grupo():
+        for k in range(copias, 0, -1):
+            _caixa3d(d, x + k * passo, y + k * passo, w, h, BRANCO, "")
+        frente = _caixa3d(d, x, y, w, h, cor, rotulo)
+    m = d.meta[frente["id"]]
+    m["e"] += copias * passo
+    m["s"] = copias * passo
+    return frente
+
+
+def camada_larga(d, x, y, w=480, h=70, rotulo="Interface do usuário", cor=AZUL):
+    """Camada larga 3D (interface do usuário; cor=LARANJA para API gateway ou proxy), com caixa branca de rótulo. Devolve a frente."""
+    with d.grupo():
+        frente = _caixa3d(d, x, y, w, h, cor, "")
+        rot = d.retangulo(frente["x"] + 10, frente["y"] + 10, frente["width"] - 20, frente["height"] - 20,
+                          fundo=BRANCO, raio=RAIO)
+        d.rotular(rot, rotulo, tam=20)
+    return frente
+
+
+def camada_api(d, x, y, w=520, h=120, n=5, rotulo="Camada de API", pw=84, ph=32, alinhar="center", xs=None):
+    """Camada de API: caixa 3D branca com `n` paralelogramos azuis. Devolve (frente, [âncoras dos paralelogramos])."""
+    with d.grupo():
+        frente = _caixa3d(d, x, y, w, h, BRANCO, "")
+        d.rotular(frente, rotulo, tam=20, va="top", align=alinhar)
+        fw = frente["width"]
+        folga = (fw - n * pw) / (n + 1)
+        xs = xs or [round(folga + i * (pw + folga), 1) for i in range(n)]
+        ancoras = []
+        py = frente["y"] + frente["height"] - ph - 14
+        for px in xs:
+            ax = x + px
+            d.poligono([(ax, py + ph), (ax + 14, py), (ax + pw, py), (ax + pw - 14, py + ph)], AZUL)
+            ancoras.append(d.ancora(ax, py, pw, ph))
+    return frente, ancoras
+
+
+Completo = namedtuple("Completo", "frente cinza banco seta")
+
+
+def servico_completo(d, x, y, nome="Serviço", w=170, h=256, instancias=False):
+    """Serviço completo: caixa 3D com o serviço cinza (2 módulos) e o banco, ligados por seta bidirecional.
+    Devolve Completo(frente, cinza, banco, seta); a frente é o primeiro item."""
+    with d.grupo():
+        if instancias:
+            for k in (2, 1):
+                _caixa3d(d, x + k * 12, y + k * 12, w, h, BRANCO, "")
+        frente = _caixa3d(d, x, y, w, h, AZUL, "")
+        if instancias:
+            d.meta[frente["id"]]["e"] += 24
+            d.meta[frente["id"]]["s"] = 24
+        fx, fy, fw = frente["x"], frente["y"], frente["width"]
+        cw = fw - 24
+        with d.grupo():
+            cinza = d.retangulo(fx + 12, fy + 12, cw, 112, fundo=CINZA, raio=RAIO)
+            d.rotular(cinza, nome, va="top", margem=6)
+            for k in range(2):
+                m = d.retangulo(fx + 22, fy + 12 + 34 + k * 36, cw - 20, 30, fundo=BRANCO, raio=8)
+                d.rotular(m, "Módulo", tam=14)
+        bw, bh = 96, 66
+        bd = banco(d, fx + (fw - bw) / 2, fy + 12 + 112 + 46, bw, bh, "Banco")
+        seta = bidirecional(d, cinza, bd)
+    return Completo(frente, cinza, bd, seta)
+
+
+def componente(d, x, y, w=120, h=36, rotulo="Componente", cor=BRANCO):
+    """Componente ou módulo: caixa arredondada branca."""
+    r = d.retangulo(x, y, w, h, fundo=cor, raio=RAIO)
+    d.rotular(r, rotulo)
+    return r
+
+
+def biblioteca_compartilhada(d, x, y, w=160, h=36, rotulo="nome_lib"):
+    """Biblioteca compartilhada: caixa arredondada verde-clara."""
+    return componente(d, x, y, w, h, rotulo, VERDE_CLARO)
+
+
+def servico_interno(d, x, y, w=150, h=120, rotulo="Serviço", modulos=2):
+    """Serviço dentro de um contêiner: caixa cinza com `modulos` módulos brancos."""
+    with d.grupo():
+        c = d.retangulo(x, y, w, h, fundo=CINZA, raio=RAIO)
+        d.rotular(c, rotulo, va="top", margem=6)
+        mh, passo = 30, 36
+        for k in range(modulos):
+            m = d.retangulo(x + 10, y + 34 + k * passo, w - 20, mh, fundo=BRANCO, raio=8)
+            d.rotular(m, "Módulo", tam=14)
+    return c
+
+
+def servico_plano(d, x, y, w=140, h=70, rotulo="Serviço"):
+    """Serviço plano (diagramas de eventos): caixa arredondada azul."""
+    r = d.retangulo(x, y, w, h, fundo=AZUL, raio=RAIO)
+    d.rotular(r, rotulo)
+    return r
+
+
+def evento(d, x, y, w=130, h=50, rotulo="Evento", traco=TRACO):
+    """Evento: caixa arredondada branca."""
+    r = d.retangulo(x, y, w, h, fundo=BRANCO, raio=RAIO, traco=traco)
+    d.rotular(r, rotulo)
+    return r
+
+
+def evento_iniciador(d, x, y, w=160, h=50, rotulo="Evento iniciador"):
+    """Evento iniciador ou derivado: caixa arredondada verde com texto branco."""
+    r = d.retangulo(x, y, w, h, fundo=VERDE, raio=RAIO)
+    d.rotular(r, rotulo, cor=BRANCO)
+    return r
+
+
+def _cilindro(d, x, y, w, h, rotulo, corpo, tampa, cor_texto, traco, estilo="solid", tam=16):
+    eh = round(h * 0.28, 2)
+    with d.grupo():
+        d.elipse(x, y + h - eh, w, eh, fundo=corpo, traco=traco, estilo=estilo)
+        d.retangulo(x, y + eh / 2, w, h - eh, fundo=corpo, cor="transparent")
+        d.linha([(x, y + eh / 2), (x, y + h - eh / 2)], traco=traco, estilo=estilo)
+        d.linha([(x + w, y + eh / 2), (x + w, y + h - eh / 2)], traco=traco, estilo=estilo)
+        d.elipse(x, y, w, eh, fundo=tampa, traco=traco, estilo=estilo)
+        anc = d.ancora(x, y, w, h)
+        d.rotular(anc, rotulo, tam=tam, cor=cor_texto)
+    return anc
+
+
+def banco(d, x, y, w=140, h=90, rotulo="Banco de dados", traco=TRACO, tam=16):
+    """Banco de dados: cilindro azul de duas cores. Devolve o retângulo invisível que cobre a forma."""
+    return _cilindro(d, x, y, w, h, rotulo, AZUL_BANCO, AZUL_TAMPA, BRANCO, traco, tam=tam)
+
+
+def schema(d, x, y, w=110, h=80, rotulo="Schema"):
+    """Schema: cilindro tracejado branco com texto vermelho."""
+    return _cilindro(d, x, y, w, h, rotulo, BRANCO, BRANCO, VERMELHO, TRACO, estilo="dashed")
+
+
+def canal(d, x, y, w=110, h=44, rotulo="", traco=TRACO):
+    """Canal de eventos: tubo azul com a ponta direita clara e a seta cinza fina acima. Devolve o tubo."""
+    th = round(h * 0.5)
+    ty = y + h - th
+    with d.grupo():
+        tubo = d.retangulo(x, ty, w, th, fundo=AZUL_BANCO, raio=th, traco=traco)
+        d.elipse(x + w - th * 0.65, ty, th * 0.65, th, fundo=PONTA_CANAL, traco=traco)
+        d.novo(
+            "arrow", x + 4, y + (h - th) * 0.35, w - 8, 0, points=[[0, 0], [w - 8, 0]], strokeColor=CINZA_SETA,
+            strokeWidth=2, startArrowhead=None, endArrowhead="triangle", startBinding=None, endBinding=None,
+            lastCommittedPoint=None, elbowed=False,
+        )
+        d.rotulo_fora(tubo, rotulo)
+    return tubo
+
+
+def canal_em_caixa(d, x, y, w=170, h=76):
+    """Canal de eventos dentro de uma caixa branca. Devolve (caixa, tubo); a seta se prende à caixa."""
+    with d.grupo():
+        c = d.retangulo(x, y, w, h, fundo=BRANCO, raio=6)
+        ci = canal(d, x + 20, y + 10, w - 40, 56)
+    return c, ci
+
+
+def triangulo(d, x, y, w=30, h=27):
+    """Triângulo vermelho (mudança ou risco). Devolve a âncora invisível, onde a seta se prende."""
+    with d.grupo():
+        d.poligono([(x, y + h), (x + w / 2, y), (x + w, y + h)], VERMELHO)
+        return d.ancora(x, y, w, h)
+
+
+def anotacao(d, x, y, texto="Anotação", w=None):
+    """Anotação: texto em cinza-escuro (o Excalidraw não tem itálico), quebrado em `w` px se vier. Devolve o texto."""
+    if w:
+        texto = quebrar(texto, 16, w)
+    return d.texto(x, y, texto, 16, TEXTO_NOTA, "center")
+
+
+def titulo(d, x, y, texto, subtitulo=""):
+    """Título do diagrama (texto grande) e, se vier, um subtítulo em cinza. Devolve o título."""
+    t = d.texto(x, y, texto, 28)
+    if subtitulo:
+        d.texto(x, y + altura(texto, 28) + 4, subtitulo, 16, CINZA_SETA)
+    return t
+
+
+def documento(d, x, y, w=44, h=54, rotulo=""):
+    """Documento ou payload: página com canto dobrado e linhas de texto."""
+    c = min(w, h) * 0.32
+    with d.grupo():
+        d.poligono([(x, y), (x + w - c, y), (x + w, y + c), (x + w, y + h), (x, y + h)], BRANCO)
+        d.linha([(x + w - c, y), (x + w - c, y + c), (x + w, y + c)])
+        for k in range(4):
+            yy = y + h * (0.46 + k * 0.14)
+            d.linha([(x + w * 0.2, yy), (x + w * 0.8, yy)], traco=1.5)
+        anc = d.ancora(x, y, w, h)
+        d.rotulo_fora(anc, rotulo)
+    return anc
+
+
+def tabela(d, x, y, w=90, h=66, rotulo="", pos_rotulo="baixo"):
+    """Tabela (Hard Parts): grade branca com cabeçalho azul. `pos_rotulo`: "baixo" (padrão), "cima", "esq" ou "dir"."""
+    hh = h * 0.22
+    with d.grupo():
+        d.retangulo(x, y, w, h, fundo=BRANCO, cor=AZUL_BANCO, traco=1.5)
+        d.retangulo(x, y, w, hh, fundo=AZUL_BANCO, cor=AZUL_BANCO, traco=1.5)
+        for k in (1, 2):
+            d.linha([(x + w * k / 3, y + hh), (x + w * k / 3, y + h)], cor=AZUL_BANCO, traco=1.5)
+        for k in (1, 2):
+            yy = y + hh + (h - hh) * k / 3
+            d.linha([(x, yy), (x + w, yy)], cor=AZUL_BANCO, traco=1.5)
+        anc = d.ancora(x, y, w, h)
+        d.rotulo_fora(anc, rotulo, pos=pos_rotulo)
+    return anc
+
+
+def pessoa(d, x, y, w=72, h=72, rotulo=""):
+    """Pessoa ou ator, com laptop, dentro de um quadrado branco arredondado. Devolve o quadrado."""
+    s = w / 70
+    X = lambda v: x + v * s  # noqa: E731
+    Y = lambda v: y + v * s  # noqa: E731
+    with d.grupo():
+        q = d.retangulo(x, y, w, h, fundo=BRANCO, raio=10)
+        d.elipse(X(9), Y(12), 26 * s, 28 * s, fundo="#4A2E22", traco=1.5)
+        d.elipse(X(13), Y(18), 18 * s, 20 * s, fundo="#A56A47", traco=1.5)
+        ombros = [(X(5), Y(68)), (X(5), Y(56))]
+        for k in range(1, 13):  # arco dos ombros
+            a = math.pi + k * math.pi / 12
+            ombros.append((X(22) + 17 * s * math.cos(a), Y(56) + 14 * s * math.sin(a)))
+        ombros += [(X(39), Y(68))]
+        d.poligono(ombros, "#3A3A46", traco=1.5)
+        lap = d.retangulo(X(26), Y(36), 38 * s, 22 * s, fundo=AZUL_BANCO, raio=3, traco=1.5)
+        d.retangulo(X(30), Y(40), 30 * s, 14 * s, fundo=AZUL, cor=AZUL, traco=1)
+        d.poligono([(X(22), Y(60)), (X(68), Y(60)), (X(66), Y(64)), (X(24), Y(64))], AZUL_BANCO, traco=1.5)
+        d.linha([(X(39), Y(43)), (X(35), Y(47)), (X(39), Y(51))], traco=1.5)
+        d.linha([(X(51), Y(43)), (X(55), Y(47)), (X(51), Y(51))], traco=1.5)
+        d.linha([(X(47), Y(42)), (X(43), Y(52))], traco=1.5)
+        del lap
+        d.rotulo_fora(q, rotulo)
+    return q
+
+
+def _estrela(cx, cy, r, ri):
+    return [
+        (cx + (r if i % 2 == 0 else ri) * math.cos(-math.pi / 2 + i * math.pi / 5),
+         cy + (r if i % 2 == 0 else ri) * math.sin(-math.pi / 2 + i * math.pi / 5))
+        for i in range(10)
+    ]
+
+
+def estrela(d, x, y, tam=36):
+    """Estrela amarela (nota, de 1 a 5 estrelas). Não aceita seta."""
+    return d.poligono(_estrela(x + tam / 2, y + tam * 0.55, tam / 2, tam * 0.21), AMARELO)
+
+
+def marcador_falha(d, x, y, tam=30):
+    """Marcador ✗ vermelho (falha). Não aceita seta."""
+    p = [(0, 18), (18, 0), (50, 32), (82, 0), (100, 18), (68, 50), (100, 82), (82, 100), (50, 68), (18, 100), (0, 82), (32, 50)]
+    return d.poligono([(x + a * tam / 100, y + b * tam / 100) for a, b in p], VERMELHO, cor="transparent", traco=0)
+
+
+def marcador_ok(d, x, y, tam=36):
+    """Marcador ✓ verde (ok). Não aceita seta."""
+    p = [(2, 58), (20, 41), (38, 60), (78, 6), (97, 22), (38, 96)]
+    return d.poligono([(x + a * tam / 100, y + b * tam / 100) for a, b in p], VERDE, cor="transparent", traco=0)
+
+
+def marcador_exclamacao(d, x, y, tam=44):
+    """Marcador ! vermelho (texto)."""
+    return d.texto(x, y, "!", tam, VERMELHO, "center")
+
+
+def marcador_interrogacao(d, x, y, tam=44):
+    """Marcador ? vermelho (texto)."""
+    return d.texto(x, y, "?", tam, VERMELHO, "center")
+
+
+def quantum(d, x, y, w=280, h=150, rotulo="Quantum"):
+    """Fronteira de quantum ou contexto: moldura TRACEJADA fina, sem preenchimento, rótulo no topo.
+    Não confundir com host (moldura cinza contínua)."""
+    r = d.retangulo(x, y, w, h, raio=RAIO + 2, traco=2, estilo="dashed")
+    d.rotular(r, rotulo, va="top")
+    return r
+
+
+def host(d, x, y, w=300, h=180, rotulo="Host"):
+    """Host (máquina, VM, nó): moldura CINZA de traço contínuo e grosso, rótulo no topo. Desenhe antes do conteúdo.
+    Não confundir com quantum (tracejado preto)."""
+    r = d.retangulo(x, y, w, h, cor=CINZA_SETA, traco=4, raio=RAIO)
+    d.rotular(r, rotulo, cor=TEXTO_NOTA, va="top")
+    return r
+
+
+def volume(d, x, y, w=64, h=50, rotulo="", pos_rotulo="baixo"):
+    """Volume ou pasta: ícone de pasta (aba no canto superior esquerdo). Devolve o corpo da pasta.
+    `pos_rotulo`: "baixo" (padrão), "cima", "esq" ou "dir"; escolha o lado por onde nenhuma seta passa."""
+    th = h * 0.22
+    with d.grupo():
+        d.poligono([(x, y + th), (x, y), (x + w * 0.38, y), (x + w * 0.48, y + th)], BRANCO)
+        corpo = d.retangulo(x, y + th, w, h - th, fundo=BRANCO, raio=4)
+        d.rotulo_fora(corpo, rotulo, pos=pos_rotulo, caixa=(x, y, w, h))
+    return corpo
+
+
+def estado(d, x, y, w=130, h=46, rotulo="Estado"):
+    """Estado: caixa arredondada branca."""
+    r = d.retangulo(x, y, w, h, fundo=BRANCO, raio=RAIO)
+    d.rotular(r, rotulo)
+    return r
+
+
+def parada(d, x, y, w=150, h=50, rotulo="Parada"):
+    """Parada: estado terminal de falha, onde o fluxo morre sem completar. Um retângulo só, de cantos retos
+    (todo o resto é arredondado), vermelho, contorno grosso e texto branco; a seta se prende a ele."""
+    r = d.retangulo(x, y, w, h, fundo=VERMELHO, cor=VERMELHO_ESCURO, traco=4)
+    d.rotular(r, rotulo, cor=BRANCO)
+    return r
+
+
+def estado_inicial(d, x, y, tam=26):
+    """Estado inicial: círculo preto cheio."""
+    return d.elipse(x, y, tam, tam, fundo=PRETO)
+
+
+def estado_final(d, x, y, tam=34):
+    """Estado final em 'alvo': círculo com anel. Devolve o círculo externo."""
+    with d.grupo():
+        e = d.elipse(x, y, tam, tam, fundo=BRANCO)
+        k = tam * 0.26
+        d.elipse(x + k, y + k, tam - 2 * k, tam - 2 * k, fundo=PRETO)
+    return e
+
+
+def decisao(d, x, y, w=150, h=90, rotulo="Decisão?"):
+    """Decisão ou portão: losango branco."""
+    r = d.losango(x, y, w, h)
+    d.rotular(r, rotulo)
+    return r
+
+
+# ---------------------------------------------------------------- legenda
+
+ITENS_LEGENDA = [
+    ("sincrono", "Chamada síncrona"),
+    ("assincrono", "Chamada assíncrona"),
+    ("servico", "Serviço"),
+    ("banco", "Banco de dados"),
+    ("evento", "Evento"),
+    ("canal", "Canal de eventos"),
+]
+TIPOS_LEGENDA = (
+    "sincrono assincrono bidirecional acesso_banco relacao servico banco evento evento_iniciador canal "
+    "componente biblioteca estado estado_inicial estado_final decisao host volume documento pessoa "
+    "triangulo quantum servico_plano sistema_externo parada"
+).split()
+
+
+def _amostra(d, tipo, x, y):
+    """Desenha a miniatura de `tipo` na caixa 56x30 que começa em (x, y)."""
+    cy = y + 15
+    if tipo in ("sincrono", "assincrono", "bidirecional", "acesso_banco", "relacao"):
+        e = {
+            "sincrono": dict(), "assincrono": dict(estilo="dotted"), "bidirecional": dict(ini="triangle"),
+            "acesso_banco": dict(cor=LARANJA, largura=6), "relacao": dict(cor=CINZA_SETA, largura=1, fim=None, estilo="dashed"),
+        }[tipo]
+        _seta(d, [(x, cy), (x + 54, cy)], **e)
+    elif tipo == "servico":
+        servico(d, x + 2, y + 1, 48, 34, "", prof=7, traco=1.5)
+    elif tipo == "sistema_externo":
+        _caixa3d(d, x + 2, y + 1, 48, 34, CINZA_CLARO, "", prof=7, traco=1.5, cor=CINZA_SETA, estilo="dashed")
+    elif tipo == "parada":
+        d.retangulo(x, y + 3, 54, 24, fundo=VERMELHO, cor=VERMELHO_ESCURO, traco=3)
+    elif tipo == "banco":
+        banco(d, x + 12, y - 1, 30, 34, "", traco=1.5)
+    elif tipo == "evento":
+        evento(d, x, y + 3, 54, 24, "", traco=1.5)
+    elif tipo == "evento_iniciador":
+        r = d.retangulo(x, y + 3, 54, 24, fundo=VERDE, raio=RAIO, traco=1.5)
+        del r
+    elif tipo == "canal":
+        canal(d, x, y - 4, 54, 36, "", traco=1.5)
+    elif tipo == "componente":
+        d.retangulo(x, y + 3, 54, 24, fundo=BRANCO, raio=RAIO, traco=1.5)
+    elif tipo == "biblioteca":
+        d.retangulo(x, y + 3, 54, 24, fundo=VERDE_CLARO, raio=RAIO, traco=1.5)
+    elif tipo == "servico_plano":
+        d.retangulo(x, y + 3, 54, 24, fundo=AZUL, raio=RAIO, traco=1.5)
+    elif tipo == "estado":
+        d.retangulo(x, y + 3, 54, 24, fundo=BRANCO, raio=RAIO, traco=1.5)
+    elif tipo == "estado_inicial":
+        estado_inicial(d, x + 16, y + 2, 26)
+    elif tipo == "estado_final":
+        estado_final(d, x + 12, y - 1, 32)
+    elif tipo == "decisao":
+        d.losango(x + 6, y, 44, 30, traco=1.5)
+    elif tipo == "host":
+        d.retangulo(x, y + 1, 54, 28, cor=CINZA_SETA, traco=3, raio=6)
+    elif tipo == "quantum":
+        d.retangulo(x, y + 1, 54, 28, raio=6, traco=1.5, estilo="dashed")
+    elif tipo == "volume":
+        volume(d, x + 12, y + 1, 36, 28)
+    elif tipo == "documento":
+        documento(d, x + 14, y, 26, 32)
+    elif tipo == "pessoa":
+        pessoa(d, x + 10, y - 2, 34, 34)
+    elif tipo == "triangulo":
+        triangulo(d, x + 14, y + 3, 26, 24)
+    else:
+        raise ValueError(f"tipo de legenda desconhecido: {tipo!r} (use um de {TIPOS_LEGENDA})")
+
+
+def legenda(d, x, y, itens=None, titulo="Legenda"):
+    """Legenda (o livro manda pôr em todo diagrama ambíguo). `itens` é uma lista de (tipo, texto); sem ela,
+    vale o padrão (síncrona, assíncrona, serviço, banco, evento, canal). Tipos aceitos: ver TIPOS_LEGENDA."""
+    itens = itens or ITENS_LEGENDA
+    passo = 38
+    wt = max(largura(t, 16) for _, t in itens)
+    w = max(round(16 + 56 + 14 + wt + 18), largura(titulo, 20) + 40)
+    h = 52 + passo * len(itens) - 4
+    with d.grupo():
+        caixa = d.retangulo(x, y, w, h, fundo=BRANCO, raio=10)
+        d.rotular(caixa, titulo, tam=20, va="top")
+        for k, (tipo, txt) in enumerate(itens):
+            yy = y + 52 + k * passo
+            _amostra(d, tipo, x + 16, yy - 3)
+            d.texto(x + 16 + 56 + 14, yy + 12 - altura(txt, 16) / 2, txt, 16)
+    return caixa
+
+
+# ---------------------------------------------------------------- conectores
+
+OPOSTO = {"n": "s", "s": "n", "e": "w", "w": "e"}
+
+
+def _lado_e_fracao(v):
+    if v is None:
+        return None, None
+    if isinstance(v, (tuple, list)):
+        return v[0], v[1]
+    return v, None
+
+
+def _ponto(el, lado, frac, folga):
+    x, y, w, h = el["x"], el["y"], el["width"], el["height"]
+    f = 0.5 if frac is None else frac
+    return {
+        "n": (x + w * f, y - folga), "s": (x + w * f, y + h + folga),
+        "e": (x + w + folga, y + h * f), "w": (x - folga, y + h * f),
+    }[lado]
+
+
+def _fp(lado, f):
+    return {"n": [f, 0], "s": [f, 1], "e": [1, f], "w": [0, f]}[lado]
+
+
+def _seta(d, pts, cor=PRETO, largura=TRACO_LINHA, estilo="solid", ini=None, fim="triangle", rotulo="",
+          a=None, b=None, lado_a=None, lado_b=None, fa=None, fb=None, tam_rotulo=14, curva=False):
+    """Cria a seta pelos pontos absolutos `pts`, presa a `a` e `b` se vierem, com rótulo preso a ela.
+    Os cotovelos saem retos; `curva=True` os arredonda (o Excalidraw então desenha a curva pelos pontos)."""
+    x0, y0 = pts[0]
+    rel = [[round(px - x0, 2), round(py - y0, 2)] for px, py in pts]
+    xs, ys = [p[0] for p in rel], [p[1] for p in rel]
+
+    def bind(el, lado, f):
+        if el is None:
+            return None
+        gap = FOLGA + d.meta.get(el["id"], {}).get(lado, 0)
+        return {"elementId": el["id"], "focus": 0, "gap": gap, "fixedPoint": _fp(lado, 0.5 if f is None else f),
+                "mode": "orbit"}
+
+    s = d.novo(
+        "arrow", x0, y0, max(xs) - min(xs), max(ys) - min(ys), points=rel, strokeColor=cor, strokeWidth=largura,
+        strokeStyle=estilo, roundness={"type": 2} if curva and len(pts) > 2 else None, startArrowhead=ini, endArrowhead=fim,
+        startBinding=bind(a, lado_a, fa), endBinding=bind(b, lado_b, fb), lastCommittedPoint=None, elbowed=False,
+    )
+    for el in (a, b):
+        if el is not None:
+            el["boundElements"].append({"type": "arrow", "id": s["id"]})
+    if rotulo:
+        n = len(pts)
+        if n % 2:
+            mx, my = pts[n // 2]
+        else:
+            (p, q) = pts[n // 2 - 1], pts[n // 2]
+            mx, my = (p[0] + q[0]) / 2, (p[1] + q[1]) / 2
+        tw, th = largura_(rotulo, tam_rotulo), altura(rotulo, tam_rotulo)
+        t = d.texto(mx - tw / 2, my - th / 2, rotulo, tam_rotulo, cor=PRETO if cor != LARANJA else PRETO,
+                    align="center", va="middle", cont=s["id"])
+        s["boundElements"].append({"type": "text", "id": t["id"]})
+    return s
+
+
+largura_ = largura  # a seta tem um parâmetro chamado `largura`
+
+
+def _conector(d, a, b, rotulo="", de=None, para=None, via=(), reta=False, **estilo):
+    for el in (a, b):
+        if el["type"] not in BINDAVEIS:
+            raise ValueError(
+                f"a seta não se prende a um elemento do tipo {el['type']!r}: passe o que a forma devolve "
+                "(frente, corpo, âncora)"
+            )
+    la, fa = _lado_e_fracao(de)
+    lb, fb = _lado_e_fracao(para)
+    ca = (a["x"] + a["width"] / 2, a["y"] + a["height"] / 2)
+    cb = (b["x"] + b["width"] / 2, b["y"] + b["height"] / 2)
+    if la is None and lb is None:
+        dx, dy = cb[0] - ca[0], cb[1] - ca[1]
+        sobrepoe_x = min(a["x"] + a["width"], b["x"] + b["width"]) > max(a["x"], b["x"])
+        sobrepoe_y = min(a["y"] + a["height"], b["y"] + b["height"]) > max(a["y"], b["y"])
+        if sobrepoe_x and not sobrepoe_y:
+            vertical = True
+        elif sobrepoe_y and not sobrepoe_x:
+            vertical = False
+        else:
+            vertical = abs(dx) < abs(dy)
+        if vertical:
+            la, lb = ("s", "n") if dy >= 0 else ("n", "s")
+        else:
+            la, lb = ("e", "w") if dx >= 0 else ("w", "e")
+    elif la is None:
+        la = OPOSTO[lb]
+    elif lb is None:
+        lb = OPOSTO[la]
+    # lados que se enfrentam e se sobrepõem: a seta sai reta pelo meio da sobreposição
+    # (losango e elipse só têm vértice no meio do lado, então ficam de fora)
+    alinhavel = a["type"] not in ("diamond", "ellipse") and b["type"] not in ("diamond", "ellipse")
+    if OPOSTO[la] == lb and fa is None and fb is None and alinhavel:
+        horiz = la in "ns"
+        i0 = "x" if horiz else "y"
+        t0 = "width" if horiz else "height"
+        lo = max(a[i0], b[i0])
+        hi = min(a[i0] + a[t0], b[i0] + b[t0])
+        if hi > lo:
+            m = (lo + hi) / 2
+            fa = (m - a[i0]) / a[t0]
+            fb = (m - b[i0]) / b[t0]
+    ga = FOLGA + d.meta.get(a["id"], {}).get(la, 0)
+    gb = FOLGA + d.meta.get(b["id"], {}).get(lb, 0)
+    p0 = _ponto(a, la, fa, ga)
+    p1 = _ponto(b, lb, fb, gb)
+    if via:
+        pts = [p0, *via, p1]
+    elif reta:
+        pts = [p0, p1]
+    else:
+        pts = [p0, p1]
+        vertical_a, vertical_b = la in "ns", lb in "ns"
+        if vertical_a != vertical_b:  # lados perpendiculares: um cotovelo
+            cot = (p0[0], p1[1]) if vertical_a else (p1[0], p0[1])
+            # o Excalidraw põe o rótulo no meio do segmento central; com 3 pontos cairia no cotovelo
+            longo_primeiro = math.dist(p0, cot) >= math.dist(cot, p1)
+            if longo_primeiro:
+                pts = [p0, ((p0[0] + cot[0]) / 2, (p0[1] + cot[1]) / 2), cot, p1]
+            else:
+                pts = [p0, cot, ((cot[0] + p1[0]) / 2, (cot[1] + p1[1]) / 2), p1]
+        elif abs(p0[0] - p1[0]) > 0.5 and abs(p0[1] - p1[1]) > 0.5 and OPOSTO[la] == lb:  # degrau em Z
+            if vertical_a:
+                m = (p0[1] + p1[1]) / 2
+                pts = [p0, (p0[0], m), (p1[0], m), p1]
+            else:
+                m = (p0[0] + p1[0]) / 2
+                pts = [p0, (m, p0[1]), (m, p1[1]), p1]
+    return _seta(d, pts, rotulo=rotulo, a=a, b=b, lado_a=la, lado_b=lb, fa=fa, fb=fb, **estilo)
+
+
+def sincrono(d, a, b, rotulo="", de=None, para=None, via=(), curva=False):
+    """Chamada síncrona: linha cheia preta com ponta. `de`/`para` = lado "n","s","e","w" (ou (lado, fração));
+    `via` = pontos intermediários (cotovelos retos; `curva=True` os arredonda). Prende a seta a `a` e `b`;
+    `rotulo` fica preso à seta."""
+    return _conector(d, a, b, rotulo, de, para, via, curva=curva)
+
+
+def assincrono(d, a, b, rotulo="", de=None, para=None, via=(), curva=False):
+    """Chamada assíncrona: linha pontilhada preta com ponta. Mesmos parâmetros de `sincrono`."""
+    return _conector(d, a, b, rotulo, de, para, via, curva=curva, estilo="dotted")
+
+
+def bidirecional(d, a, b, rotulo="", de=None, para=None, via=(), curva=False):
+    """Chamada síncrona nos dois sentidos: linha cheia com ponta nas duas extremidades."""
+    return _conector(d, a, b, rotulo, de, para, via, curva=curva, ini="triangle")
+
+
+def anotacao_seta(d, a, b, rotulo="", de=None, para=None, via=(), curva=False):
+    """Seta fina de anotação (da anotação para o que ela comenta): reta, na diagonal se preciso."""
+    return _conector(d, a, b, rotulo, de, para, via, curva=curva, reta=True, largura=1.5)
+
+
+def acesso_banco(d, a, b, rotulo="", de=None, para=None, via=(), curva=False):
+    """Acesso ao banco: seta laranja grossa."""
+    return _conector(d, a, b, rotulo, de, para, via, curva=curva, cor=LARANJA, largura=8)
+
+
+def relacao(d, a, b, rotulo="", de=None, para=None, via=(), curva=False):
+    """Relação que não é chamada (montagem, dependência opcional): linha cinza fina tracejada, sem ponta.
+    O pontilhado preto continua sendo assíncrono."""
+    return _conector(d, a, b, rotulo, de, para, via, curva=curva, cor=CINZA_SETA, largura=1, estilo="dashed", fim=None)
+
+
+# ---------------------------------------------------------------- biblioteca
+
+
+def _entradas():
+    """Lista de (nome, função que desenha em um Doc novo) de todas as formas da biblioteca."""
+    def seta_livre(**kw):
+        return lambda d: _seta(d, [(0, 0), (110, 0)], **kw)
+
+    E = [
+        ("Serviço (caixa 3D)", lambda d: servico(d, 0, 0)),
+        ("Serviço com instâncias empilhadas", lambda d: servico_empilhado(d, 0, 0)),
+        ("Sistema externo (caixa 3D cinza tracejada)", lambda d: sistema_externo(d, 0, 0)),
+        ("Camada larga 3D (interface do usuário)", lambda d: camada_larga(d, 0, 0)),
+        ("Camada larga 3D laranja (API gateway ou proxy)",
+         lambda d: camada_larga(d, 0, 0, 480, 70, "Camada de API (proxy ou gateway)", LARANJA)),
+        ("Camada de API (paralelogramos)", lambda d: camada_api(d, 0, 0)),
+        ("Serviço completo (3D, módulos e banco)", lambda d: servico_completo(d, 0, 0)),
+        ("Serviço completo com instâncias empilhadas", lambda d: servico_completo(d, 0, 0, instancias=True)),
+        ("Componente / módulo", lambda d: componente(d, 0, 0)),
+        ("Biblioteca compartilhada (lib)", lambda d: biblioteca_compartilhada(d, 0, 0)),
+        ("Serviço em contêiner (cinza com 2 módulos)", lambda d: servico_interno(d, 0, 0)),
+        ("Serviço plano (eventos)", lambda d: servico_plano(d, 0, 0)),
+        ("Evento", lambda d: evento(d, 0, 0)),
+        ("Evento iniciador / derivado", lambda d: evento_iniciador(d, 0, 0)),
+        ("Banco de dados", lambda d: banco(d, 0, 0)),
+        ("Schema (tracejado)", lambda d: schema(d, 0, 0)),
+        ("Canal de eventos (fila)", lambda d: canal(d, 0, 0)),
+        ("Canal de eventos em caixa", lambda d: canal_em_caixa(d, 0, 0)),
+        ("Documento / payload", lambda d: documento(d, 0, 0)),
+        ("Tabela", lambda d: tabela(d, 0, 0)),
+        ("Fronteira de quantum / contexto (tracejada)", lambda d: quantum(d, 0, 0)),
+        ("Pessoa / ator", lambda d: pessoa(d, 0, 0)),
+        ("Triângulo vermelho (mudança ou risco)", lambda d: triangulo(d, 0, 0)),
+        ("Marcador ✗ (falha)", lambda d: marcador_falha(d, 0, 0)),
+        ("Marcador ✓ (ok)", lambda d: marcador_ok(d, 0, 0)),
+        ("Marcador !", lambda d: marcador_exclamacao(d, 0, 0)),
+        ("Marcador ?", lambda d: marcador_interrogacao(d, 0, 0)),
+        ("Estrela", lambda d: estrela(d, 0, 0)),
+        ("Estado", lambda d: estado(d, 0, 0)),
+        ("Parada (falha, termina o fluxo)", lambda d: parada(d, 0, 0)),
+        ("Estado inicial", lambda d: estado_inicial(d, 0, 0)),
+        ("Estado final (alvo)", lambda d: estado_final(d, 0, 0)),
+        ("Decisão / portão (losango)", lambda d: decisao(d, 0, 0)),
+        ("Host (moldura cinza contínua)", lambda d: host(d, 0, 0)),
+        ("Volume / pasta", lambda d: volume(d, 0, 0)),
+        ("Conector síncrono", seta_livre()),
+        ("Conector assíncrono", seta_livre(estilo="dotted")),
+        ("Conector bidirecional", seta_livre(ini="triangle")),
+        ("Conector de anotação", lambda d: _seta(d, [(0, 0), (80, 0)], largura=1.5)),
+        ("Acesso ao banco (seta laranja)", seta_livre(cor=LARANJA, largura=8)),
+        ("Relação (tracejada cinza, sem ponta)", seta_livre(cor=CINZA_SETA, largura=1, estilo="dashed", fim=None)),
+        ("Anotação (texto cinza-escuro)", lambda d: anotacao(d, 0, 0, "Anotação")),
+        ("Título", lambda d: titulo(d, 0, 0, "Título do diagrama")),
+        ("Legenda (key)", lambda d: legenda(d, 0, 0)),
+    ]
+    return E
+
+
+def entradas():
+    """Itens da biblioteca: [{"id","status","created","name","elements"}]."""
+    itens = []
+    for k, (nome, fn) in enumerate(_entradas()):
+        d = Doc(f"i{k}_")
+        fn(d)
+        itens.append({
+            "id": f"richards-ford-{k:02d}", "status": "unpublished", "created": 1765440000000 + k,
+            "name": nome, "elements": d.els,
+        })
+    return itens
+
+
+def escrever_biblioteca(itens, caminho=None):
+    caminho = caminho or AQUI / "richards-ford.excalidrawlib"
+    doc = {"type": "excalidrawlib", "version": 2, "source": "https://excalidraw.com", "libraryItems": itens}
+    Path(caminho).write_text(json.dumps(doc, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+
+
+def salvar_cena(d, caminho):
+    """Grava um Doc como cena .excalidraw (aceita também uma lista de elementos)."""
+    els = d.els if isinstance(d, Doc) else d
+    cena = {
+        "type": "excalidraw", "version": 2, "source": "https://excalidraw.com", "elements": els,
+        "appState": {"viewBackgroundColor": "#ffffff", "gridSize": None}, "files": {},
+    }
+    Path(caminho).write_text(json.dumps(cena, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+
+
+# ---------------------------------------------------------------- catálogo (a partir da biblioteca)
+
+
+def _caixa_de(e):
+    if e.get("points"):
+        xs = [e["x"] + p[0] for p in e["points"]]
+        ys = [e["y"] + p[1] for p in e["points"]]
+        return min(xs), min(ys), max(xs), max(ys)
+    x, y, w, h = e["x"], e["y"], e.get("width", 0), e.get("height", 0)
+    return min(x, x + w), min(y, y + h), max(x, x + w), max(y, y + h)
+
+
+def instanciar(item, dx, dy, sufixo):
+    """Cópia dos elementos de um item da biblioteca, transladada para (dx, dy), com ids e groupIds trocados."""
+    els = copy.deepcopy(item["elements"])
+    ids = {e["id"]: f"{sufixo}{e['id']}" for e in els}
+    for e in els:
+        e["id"] = ids[e["id"]]
+        e["x"] = round(e["x"] + dx, 2)
+        e["y"] = round(e["y"] + dy, 2)
+        e["groupIds"] = [f"{sufixo}{g}" for g in e.get("groupIds", [])]
+        if e.get("containerId"):
+            e["containerId"] = ids.get(e["containerId"])
+        if e.get("boundElements"):
+            e["boundElements"] = [{**b, "id": ids[b["id"]]} for b in e["boundElements"] if b["id"] in ids]
+        for k in ("startBinding", "endBinding"):
+            if e.get(k):
+                e[k] = {**e[k], "elementId": ids[e[k]["elementId"]]} if e[k]["elementId"] in ids else None
+    return els
+
+
+def catalogo(itens, larg_max=1700, vao=56):
+    """Cena com cada item da biblioteca instanciado e o nome sob ele."""
+    d = Doc("n")
+    x = y = alt_linha = 0
+    for k, item in enumerate(itens):
+        cx0, cy0, cx1, cy1 = (lambda bs: (min(b[0] for b in bs), min(b[1] for b in bs),
+                                           max(b[2] for b in bs), max(b[3] for b in bs)))(
+            [_caixa_de(e) for e in item["elements"]])
+        w, h = cx1 - cx0, cy1 - cy0
+        cw = max(w, 170)
+        if x and x + cw > larg_max:
+            x, y, alt_linha = 0, y + alt_linha + vao, 0
+        d.els += instanciar(item, x + (cw - w) / 2 - cx0, y - cy0, f"c{k}_")
+        nome = quebrar(item["name"], 14, cw)
+        d.texto(x + (cw - largura(nome, 14)) / 2, y + h + 14, nome, 14, CINZA_SETA, "center")
+        alt_linha = max(alt_linha, h + 14 + altura(nome, 14))
+        x += cw + vao
+    return d
+
+
+# ---------------------------------------------------------------- exemplos
+
+
+def exemplo():
+    """Microsserviços, só a topologia: UI, camada de API, 3 serviços com banco (o primeiro com instâncias),
+    canal assíncrono, sistema externo, triângulo com anotação, título e legenda."""
+    d = Doc("x")
+    titulo(d, 40, 20, "Sistema de pedidos", "Microsserviços: topologia")
+    ui = camada_larga(d, 40, 100, 940, 70, "Interface do usuário")
+    xs = [120, 430, 740]
+    api, par = camada_api(d, 40, 250, 940, 120, n=3, pw=170, ph=36, alinhar="left", xs=xs)
+    centros = [40 + x + 85 for x in xs]
+    servs = []
+    for k, nome in enumerate(["Pedidos", "Estoque", "Pagamento"]):
+        servs.append(servico_completo(d, centros[k] - 80, 470, nome, instancias=(k == 0)))
+    for k in range(3):
+        sincrono(d, ui, par[k])
+        bidirecional(d, par[k], servs[k].frente, rotulo="síncrono")
+    # canal assíncrono: Pedidos -> canal -> Estoque
+    caixa, _ = canal_em_caixa(d, 320, 830, 190, 76)
+    assincrono(d, servs[0].frente, caixa, rotulo="assíncrono", de="s", para="w")
+    assincrono(d, caixa, servs[1].frente, rotulo="assíncrono", de="e", para="s")
+    # alerta e anotação
+    fr = servs[2].frente
+    tri = triangulo(d, fr["x"] + fr["width"] - 22, fr["y"] - 10, 30, 27)
+    nota = anotacao(d, 1030, 500, "Mudar o contrato do Pagamento obriga a mudar quem o consome", 200)
+    anotacao_seta(d, nota, tri)
+    # sistema externo: o Pagamento chama um gateway que não é nosso
+    gw = sistema_externo(d, 1130, 640, 160, 90, "Gateway\nde cartão")
+    sincrono(d, fr, gw, rotulo="síncrono", de="e", para="w")
+    legenda(d, 760, 760, ITENS_LEGENDA + [("sistema_externo", "Sistema externo")])
+    return d
+
+
+def exemplo_estados():
+    """Estados de um pedido e o host que o processa: estado, estado inicial, decisão, parada, host, volume e relação."""
+    d = Doc("s")
+    titulo(d, 40, 20, "Ciclo de vida do pedido", "Estados, decisão, host e volume")
+    ini = estado_inicial(d, 40, 140)
+    criado = estado(d, 120, 130, 130, 46, "Criado")
+    dec = decisao(d, 320, 108, 170, 90, "Pagamento\naprovado?")
+    pago = estado(d, 590, 130, 130, 46, "Pago")
+    enviado = estado(d, 790, 130, 130, 46, "Enviado")
+    fim = estado_final(d, 990, 136, 34)
+    cancel = estado(d, 340, 290, 130, 46, "Cancelado")
+    sem_estoque = parada(d, 100, 290, 170, 50, "Sem estoque")
+    fim2 = estado_final(d, 388, 400, 34)
+    sincrono(d, ini, criado)
+    sincrono(d, criado, dec)
+    sincrono(d, dec, pago, rotulo="sim")
+    sincrono(d, pago, enviado)
+    sincrono(d, enviado, fim)
+    sincrono(d, dec, cancel, rotulo="não")
+    sincrono(d, cancel, fim2)
+    sincrono(d, criado, sem_estoque, rotulo="reserva falhou")
+    # host com o serviço e o volume montado
+    h = host(d, 540, 290, 500, 190, "Host app-01")
+    proc = servico_plano(d, 570, 350, 170, 76, "Processador\nde pedidos")
+    vol = volume(d, 930, 355, 70, 56, "/dados/pedidos")
+    relacao(d, proc, vol, rotulo="monta")
+    assincrono(d, pago, proc, de="s", para="n", rotulo="evento")
+    del h
+    legenda(d, 40, 480, [
+        ("sincrono", "Transição"), ("assincrono", "Evento"), ("relacao", "Montagem (não é chamada)"),
+        ("estado", "Estado"), ("estado_inicial", "Estado inicial"), ("estado_final", "Estado final"),
+        ("parada", "Parada (falha)"),
+        ("decisao", "Decisão"), ("host", "Host"), ("volume", "Volume"),
+    ])
+    return d
+
+
+def main():
+    itens = entradas()
+    escrever_biblioteca(itens)
+    salvar_cena(exemplo(), AQUI / "exemplo.excalidraw")
+    salvar_cena(exemplo_estados(), AQUI / "exemplo-estados.excalidraw")
+    salvar_cena(catalogo(itens), AQUI / "catalogo.excalidraw")
+    print(f"{len(itens)} formas em richards-ford.excalidrawlib; exemplo, exemplo-estados e catalogo escritos em {AQUI}")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

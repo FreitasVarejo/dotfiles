@@ -7,8 +7,8 @@
 # ~/.claude/skills), espelho das skills `web` no claude.ai, MCP servers de mcp/, o deny de
 # permissions/deny.json em cada agente presente, o settings/claude.json, as
 # travas de travas/, as instruções de usuário de instructions/ e os subagentes
-# de subagents/ no Claude Code, e o alvo opencode (opencode.json, arquivos gerados,
-# comandos e plugins linkados) onde há OpenCode 2.x.
+# de subagents/ no Claude Code, o `excalidraw` no PATH (aviso), e o alvo opencode
+# (opencode.json, arquivos gerados, comandos e plugins linkados) onde há OpenCode 2.x.
 
 DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=../../lib/common.sh
@@ -176,6 +176,18 @@ if [[ -n "${GITHUB_TOKEN:-}" ]]; then
   log_warn "GITHUB_TOKEN está no ambiente e SOMBREIA a credencial do gh."
   echo "    -> Segredo exportado é herdado por todo processo filho, inclusive agentes."
   echo "    -> Remova o export de ~/.bashrc.local e abra um terminal novo."
+fi
+
+# 4b. CLI do Excalidraw ----------------------------------------------------------
+# A skill diagrama-de-arquitetura renderiza e confere as cenas com o `excalidraw`
+# (pacote @excalidraw/cli, medido na 1.3.0). Faltar é aviso: só essa skill o usa.
+echo ""
+log_info "--- CLI do Excalidraw (skill diagrama-de-arquitetura) ---"
+if command -v excalidraw &>/dev/null; then
+  log_success "excalidraw encontrado: $(excalidraw --version 2>&1 | head -n1) ($(command -v excalidraw))"
+else
+  log_warn "excalidraw não está no PATH: a skill diagrama-de-arquitetura não renderiza nem confere cenas."
+  echo "    -> Instalar: npm install --global @excalidraw/cli"
 fi
 
 # 5. Deny de permissões ---------------------------------------------------------
