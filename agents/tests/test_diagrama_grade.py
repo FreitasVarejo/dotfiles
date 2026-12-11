@@ -1,0 +1,308 @@
+"""A camada de grade do gerador da skill diagrama-de-arquitetura: o agente declara raia e coluna, o
+gerador calcula as coordenadas. Cobre as medidas de coluna e raia, o span, a rota pelos vãos e as
+fronteiras por membros (inclusive o erro de peça intrusa)."""
+
+import importlib.util
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+GERADOR = Path(__file__).resolve().parents[1] / "skills" / "diagrama-de-arquitetura" / "gerador.py"
+spec = importlib.util.spec_from_file_location("gerador_diagrama", GERADOR)
+rf = importlib.util.module_from_spec(spec)
+sys.modules["gerador_diagrama"] = rf
+spec.loader.exec_module(rf)
+
+
+def nova(**kw):
+    d = rf.Doc()
+    return d, rf.Grade(d, **kw)
+
+
+def retos(pts):
+    """Todo segmento da polilinha é horizontal ou vertical."""
+    return all(abs(a[0] - b[0]) < 0.01 or abs(a[1] - b[1]) < 0.01 for a, b in zip(pts, pts[1:]))
+
+
+def pontos(seta):
+    return [(seta["x"] + px, seta["y"] + py) for px, py in seta["points"]]
+
+
+class TamanhoDaGrade(unittest.TestCase):
+    def test_coluna_tem_a_largura_da_maior_peca(self):
+        d, g = nova(vao_col=100)
+        pequena = g.peca(rf.componente, 1, 1, rotulo="a", w=80, h=40)
+        grande = g.peca(rf.componente, 2, 1, rotulo="b", w=200, h=40)
+        vizinha = g.peca(rf.componente, 1, 2, rotulo="c", w=80, h=40)
+        g.montar()
+        self.assertEqual(g.larg[0], 200)
+        # as duas da coluna 1 ficam centradas nela; a coluna 2 começa depois do vão
+        self.assertAlmostEqual(pequena.caixa[0] + 40, grande.caixa[0] + 100)
+        self.assertAlmostEqual(vizinha.caixa[0], g.x + 200 + 100)
+
+    def test_raia_tem_a_altura_da_maior_peca(self):
+        d, g = nova(vao_raia=70)
+        g.peca(rf.componente, 1, 1, rotulo="a", w=80, h=40)
+        alta = g.peca(rf.componente, 1, 2, rotulo="b", w=80, h=120)
+        baixa = g.peca(rf.componente, 2, 1, rotulo="c", w=80, h=40)
+        g.montar()
+        self.assertEqual(g.alt[0], 120)
+        self.assertAlmostEqual(baixa.caixa[1], alta.caixa[1] + 120 + 70)
+
+    def test_span_estica_a_peca_e_nao_conta_para_a_coluna(self):
+        d, g = nova(vao_col=100)
+        a = g.peca(rf.componente, 2, 1, rotulo="a", w=100, h=40)
+        b = g.peca(rf.componente, 2, 2, rotulo="b", w=100, h=40)
+        larga = g.peca(rf.servico, 1, 1, span=2, rotulo="larga", w=150)
+        g.montar()
+        self.assertEqual(g.larg, [100, 100])      # a larga não conta: nem os 150 dela alargaram as colunas
+        self.assertAlmostEqual(larga.caixa[2], 100 + 100 + 100)  # cobre as duas colunas e o vão
+        self.assertAlmostEqual(larga.caixa[0], a.caixa[0])
+        self.assertAlmostEqual(larga.caixa[0] + larga.caixa[2], b.caixa[0] + b.caixa[2])
+
+    def test_span_que_nao_cabe_alarga_a_ultima_coluna_em_vez_de_invadir_a_vizinha(self):
+        d, g = nova(vao_col=100)
+        g.peca(rf.componente, 2, 1, rotulo="a", w=100, h=40)
+        g.peca(rf.componente, 2, 2, rotulo="b", w=100, h=40)
+        g.peca(rf.componente, 2, 3, rotulo="c", w=100, h=40)
+        larga = g.peca(rf.servico, 1, 1, span=2, rotulo="larga", w=500)
+        g.montar()
+        self.assertEqual(g.larg, [100, 300, 100])
+        self.assertAlmostEqual(larga.caixa[2], 500)
+
+    def test_peca_sem_span_fica_centrada_com_o_tamanho_padrao(self):
+        d, g = nova()
+        g.peca(rf.componente, 1, 1, rotulo="larga", w=300, h=60)
+        p = g.peca(rf.estado_inicial, 2, 1)
+        g.montar()
+        self.assertEqual(p.caixa[2:], (26, 26))
+        self.assertAlmostEqual(p.caixa[0] + 13, g.x + 150)
+
+    def test_rotulo_grande_faz_a_peca_crescer_so_ate_caber(self):
+        d, g = nova()
+        p = g.peca(rf.servico, 1, 1, rotulo="um rótulo bem comprido para caber (~/docker/network)")
+        q = g.peca(rf.servico, 2, 1, rotulo="x")
+        g.montar()
+        self.assertGreater(p.caixa[2], 120)
+        self.assertEqual(q.caixa[2], 120)
+
+    def test_anotacao_ocupa_celula_e_quebra_no_span(self):
+        d, g = nova()
+        a = g.peca(rf.componente, 2, 1, rotulo="a", w=100, h=40)
+        g.peca(rf.componente, 2, 2, rotulo="b", w=100, h=40)
+        nota = g.peca(rf.anotacao, 1, 1, span=2, texto="palavra " * 40)
+        g.montar()
+        self.assertLessEqual(nota.caixa[2], g.larg[0] + g.vao_col + g.larg[1])
+        self.assertGreater(nota.caixa[3], 20)  # quebrou em várias linhas
+        self.assertLess(nota.caixa[1], a.caixa[1])
+
+    def test_celula_repetida_e_erro_com_os_nomes(self):
+        d, g = nova()
+        g.peca(rf.componente, 1, 1, rotulo="um")
+        g.peca(rf.componente, 1, 1, rotulo="dois")
+        with self.assertRaisesRegex(ValueError, "'um' e 'dois'"):
+            g.montar()
+
+    def test_salvar_sem_montar_e_erro(self):
+        d, g = nova()
+        g.peca(rf.componente, 1, 1, rotulo="a")
+        with tempfile.TemporaryDirectory() as t, self.assertRaisesRegex(ValueError, "montar"):
+            rf.salvar_cena(d, Path(t) / "x.excalidraw")
+
+    def test_titulo_fica_fora_e_acima_da_grade_e_a_legenda_abaixo(self):
+        d, g = nova()
+        g.titulo("T", "sub")
+        p = g.peca(rf.componente, 1, 1, rotulo="a")
+        g.legenda([("sincrono", "Chamada")], pos="baixo-dir")
+        g.montar()
+        textos = {e["text"]: e for e in d.els if e["type"] == "text" and not e["containerId"]}
+        self.assertLess(textos["T"]["y"] + textos["T"]["height"], p.caixa[1])
+        caixa_legenda = [e for e in d.els if e["type"] == "rectangle" and e["roundness"] and e["width"] > 100][-1]
+        self.assertGreater(caixa_legenda["y"], p.caixa[1] + p.caixa[3])
+
+
+class RotaPelosVaos(unittest.TestCase):
+    def test_vao_vira_cotovelos_retos(self):
+        pts = rf._ortogonal((0, 100), (500, 100), "s", "s", [("h", 250)])
+        self.assertEqual(pts, [(0, 100), (0, 250), (500, 250), (500, 100)])
+        pts = rf._ortogonal((0, 0), (400, 300), "e", "w", [("v", 200)])
+        self.assertEqual(pts, [(0, 0), (200, 0), (200, 300), (400, 300)])
+        self.assertTrue(retos(rf._ortogonal((0, 0), (400, 300), "e", "w", [("v", 100), ("h", 150), ("v", 300)])))
+
+    def test_vaos_seguidos_da_mesma_direcao_sao_erro(self):
+        with self.assertRaisesRegex(ValueError, "alterna"):
+            rf._ortogonal((0, 0), (400, 300), "e", "w", [("v", 100), ("v", 300)])
+
+    def test_seta_pelo_vao_entre_raias_passa_no_meio_do_vao(self):
+        d, g = nova(vao_raia=100)
+        a = g.peca(rf.servico, 1, 1, rotulo="A")
+        g.peca(rf.servico, 1, 2, rotulo="B")
+        c = g.peca(rf.servico, 1, 3, rotulo="C")
+        g.peca(rf.servico, 2, 2, rotulo="X")
+        rf.sincrono(d, a, c, pelo=[rf.vao_raias(1, 2)])
+        g.montar()
+        seta = [e for e in d.els if e["type"] == "arrow"][0]
+        pts = pontos(seta)
+        meio = g.ys[0] + g.alt[0] + 50
+        self.assertTrue(retos(pts))
+        self.assertEqual(len(pts), 4)
+        self.assertAlmostEqual(pts[1][1], meio)
+        self.assertAlmostEqual(pts[2][1], meio)
+        self.assertEqual(seta["startBinding"]["elementId"], a.el["id"])   # presa às duas peças
+        self.assertEqual(seta["endBinding"]["elementId"], c.el["id"])
+
+    def test_seta_pelo_vao_entre_colunas_escolhe_os_lados_sozinha(self):
+        d, g = nova(vao_col=120)
+        a = g.peca(rf.servico, 1, 1, rotulo="A")
+        g.peca(rf.servico, 2, 1, rotulo="Y")
+        b = g.peca(rf.servico, 2, 2, rotulo="B")
+        rf.sincrono(d, a, b, pelo=[rf.vao_cols(1, 2)])
+        g.montar()
+        pts = pontos([e for e in d.els if e["type"] == "arrow"][0])
+        self.assertTrue(retos(pts))
+        self.assertAlmostEqual(pts[1][0], g.xs[0] + g.larg[0] + 60)   # desce pelo meio do vão
+
+    def test_duas_setas_no_mesmo_vao_se_afastam_pela_ordem(self):
+        d, g = nova(vao_col=120)
+        a = g.peca(rf.servico, 1, 1, rotulo="A")
+        b = g.peca(rf.servico, 2, 2, rotulo="B")
+        rf.sincrono(d, a, b, pelo=[rf.vao_cols(1, 2)])
+        rf.sincrono(d, a, b, pelo=[rf.vao_cols(1, 2)])
+        g.montar()
+        setas = [e for e in d.els if e["type"] == "arrow"]
+        x1, x2 = pontos(setas[0])[1][0], pontos(setas[1])[1][0]
+        self.assertAlmostEqual(x2 - x1, rf.DESLOC_VAO)
+
+    def test_vao_que_nao_existe_ou_nao_e_vizinho_e_erro(self):
+        d, g = nova()
+        a = g.peca(rf.servico, 1, 1, rotulo="A")
+        b = g.peca(rf.servico, 2, 2, rotulo="B")
+        rf.sincrono(d, a, b, pelo=[rf.vao_cols(1, 3)])
+        with self.assertRaisesRegex(ValueError, "vão inválido"):
+            g.montar()
+
+    def test_uma_fracao_so_deixa_a_seta_reta_se_cabe(self):
+        d = rf.Doc()
+        a = d.retangulo(0, 0, 400, 50)
+        b = d.retangulo(100, 200, 100, 50)
+        rf.sincrono(d, a, b, para=("n", 0.5))
+        pts = pontos([e for e in d.els if e["type"] == "arrow"][0])
+        self.assertEqual(len(pts), 2)
+        self.assertAlmostEqual(pts[0][0], pts[1][0])
+
+
+class Fronteiras(unittest.TestCase):
+    def montar_quatro(self):
+        """a b / c d, em duas raias e duas colunas, sem vão entre as setas que importe."""
+        d, g = nova(vao_col=100, vao_raia=100)
+        ps = {n: g.peca(rf.componente, r, c, rotulo=n, w=100, h=40) for n, r, c in
+              (("a", 1, 1), ("b", 1, 2), ("c", 2, 1), ("d", 2, 2))}
+        return d, g, ps
+
+    def test_retangulo_sai_das_celulas_dos_membros_mais_a_margem(self):
+        d, g, ps = self.montar_quatro()
+        f = g.fronteira(rf.quantum, [ps["a"], ps["b"]], "")
+        g.montar()
+        x, y, w, h = f.rect
+        m = g.margem
+        self.assertAlmostEqual(x, g.xs[0] - m)
+        self.assertAlmostEqual(w, 100 + 100 + 100 + 2 * m)           # duas colunas e o vão entre elas
+        self.assertAlmostEqual(y, g.ys[0] - m)
+        self.assertAlmostEqual(h, 40 + 2 * m)
+
+    def test_fronteira_desenha_antes_das_pecas(self):
+        d, g, ps = self.montar_quatro()
+        g.fronteira(rf.host, list(ps.values()), "H")
+        g.montar()
+        ordem = [e["id"] for e in d.els]
+        self.assertLess(ordem.index(g.fronteiras[0].el["id"]), ordem.index(ps["a"].el["id"]))
+
+    def test_peca_fora_dos_membros_que_cai_dentro_e_erro_com_os_nomes(self):
+        d, g, ps = self.montar_quatro()
+        g.fronteira(rf.quantum, [ps["a"], ps["d"]], "rede x")   # o retângulo cobre também b e c
+        with self.assertRaises(ValueError) as e:
+            g.montar()
+        msg = str(e.exception)
+        self.assertIn("'b'", msg)
+        self.assertIn("'rede x'", msg)
+
+    def test_peca_vizinha_fora_do_retangulo_nao_e_intrusa(self):
+        d, g, ps = self.montar_quatro()
+        g.fronteira(rf.quantum, [ps["a"], ps["b"]], "topo")
+        g.fronteira(rf.quantum, [ps["c"], ps["d"]], "base")
+        g.montar()   # não levanta
+
+    def test_peca_em_duas_fronteiras_fica_na_intersecao(self):
+        d, g = nova(vao_col=100, vao_raia=100)
+        a = g.peca(rf.componente, 1, 1, rotulo="a", w=100, h=40)
+        api = g.peca(rf.componente, 1, 2, rotulo="api", w=100, h=40)
+        b = g.peca(rf.componente, 1, 3, rotulo="b", w=100, h=40)
+        f1 = g.fronteira(rf.quantum, [a, api], "proxy_net")
+        f2 = g.fronteira(rf.quantum, [api, b], "interna")
+        g.montar()
+        inter = (max(f1.rect[0], f2.rect[0]), min(f1.rect[0] + f1.rect[2], f2.rect[0] + f2.rect[2]))
+        self.assertLess(inter[0], api.caixa[0])
+        self.assertGreater(inter[1], api.caixa[0] + api.caixa[2])
+        self.assertTrue(rf._cruzam(f1.rect, f2.rect))
+
+    def test_fronteira_aninhada_da_margem_a_mais_ao_que_a_contem(self):
+        d, g, ps = self.montar_quatro()
+        dentro = g.fronteira(rf.quantum, [ps["a"], ps["b"]], "dentro")
+        fora = g.fronteira(rf.host, list(ps.values()), "fora")
+        g.montar()
+        # o lado esquerdo é dividido: a de fora fica um passo além da de dentro
+        self.assertAlmostEqual(dentro.rect[0] - fora.rect[0], rf.PASSO_ANINHADO)
+        # o de cima também, e ali cabe o rótulo da de fora
+        self.assertGreaterEqual(dentro.rect[1] - fora.rect[1], rf.altura("fora", 16) + 24)
+        # embaixo a de dentro não divide lado com a de fora (ela só tem a raia 1)
+        self.assertAlmostEqual(fora.margens[3], g.margem)
+        # e a de fora é desenhada antes
+        ordem = [e["id"] for e in d.els]
+        self.assertLess(ordem.index(fora.el["id"]), ordem.index(dentro.el["id"]))
+
+    def test_fronteiras_que_dividem_um_lado_sem_se_conter_nao_se_fundem(self):
+        d, g = nova(vao_col=100, vao_raia=100)
+        a = g.peca(rf.componente, 1, 1, rotulo="a", w=100, h=40)
+        api = g.peca(rf.componente, 1, 2, rotulo="api", w=100, h=40)
+        b = g.peca(rf.componente, 1, 3, rotulo="b", w=100, h=40)
+        f1 = g.fronteira(rf.quantum, [a, api], "f1")
+        f2 = g.fronteira(rf.quantum, [api, b], "f2")
+        g.montar()
+        topo1, topo2 = f1.rect[1], f2.rect[1]
+        self.assertNotAlmostEqual(topo1 + f1.rect[3], topo2 + f2.rect[3])
+
+    def test_fronteira_sem_membro_e_erro(self):
+        d, g = nova()
+        with self.assertRaisesRegex(ValueError, "sem membros|não tem membros"):
+            g.fronteira(rf.quantum, [], "vazia")
+
+    def test_rotulo_embaixo_vai_para_o_fim_da_moldura(self):
+        d, g, ps = self.montar_quatro()
+        f = g.fronteira(rf.quantum, [ps["a"]], "r", rotulo_em="baixo")
+        g.montar()
+        rot = [e for e in d.els if e["type"] == "text" and e["containerId"] == f.el["id"]][0]
+        self.assertGreater(rot["y"], f.rect[1] + f.rect[3] / 2)
+
+
+class FormasExistentes(unittest.TestCase):
+    def test_sistema_externo_tem_contorno_continuo_cinza(self):
+        d = rf.Doc()
+        rf.sistema_externo(d, 0, 0)
+        contornos = [e for e in d.els if e["type"] in ("rectangle", "line") and e["strokeColor"] != "transparent"]
+        self.assertTrue(contornos)
+        self.assertEqual({e["strokeStyle"] for e in contornos}, {"solid"})
+        self.assertEqual({e["strokeColor"] for e in contornos}, {rf.CINZA_SETA})
+        self.assertEqual([e for e in d.els if e["type"] == "rectangle"][-1]["backgroundColor"], rf.CINZA_CLARO)
+
+    def test_forma_com_x_y_continua_funcionando_sem_grade(self):
+        d = rf.Doc()
+        a = rf.servico(d, 0, 0)
+        b = rf.banco(d, 300, 0)
+        rf.sincrono(d, a, b)
+        self.assertEqual(len([e for e in d.els if e["type"] == "arrow"]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

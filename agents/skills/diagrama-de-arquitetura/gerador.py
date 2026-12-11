@@ -27,9 +27,22 @@ COMO UM AGENTE USA (resumo; o LEIAME.md tem o resto)
 Toda forma recebe `d, x, y, ...`, desenha no documento e devolve o elemento em que a seta
 se prende; os conectores recebem dois desses elementos. A ordem das chamadas é a ordem de
 empilhamento: desenhe primeiro o que fica atrás (host, quantum).
+
+SEM PIXEL: A GRADE (camada por cima das formas; o LEIAME.md tem o resto)
+
+  d = rf.Doc(); g = rf.Grade(d)
+  g.titulo("Meu sistema")
+  a = g.peca(rf.servico, 1, 1, rotulo="Pedidos")          # raia 1, coluna 1
+  b = g.peca(rf.banco, 1, 2, rotulo="Banco")
+  g.fronteira(rf.quantum, [a, b], "contexto")             # o gerador calcula a moldura pelos membros
+  rf.sincrono(d, a, b, rotulo="síncrono\nREST")           # com peças, a seta se desenha em montar()
+  g.legenda()
+  g.montar()
+  rf.salvar_cena(d, "meu.excalidraw")
 """
 
 import copy
+import inspect
 import json
 import math
 import sys
@@ -50,7 +63,7 @@ CINZA = "#BFBFBF"        # serviço dentro do container
 LARANJA = "#F7931E"      # API gateway, setas de acesso
 VERMELHO = "#C1272D"     # alerta
 AMARELO = "#FFDE00"      # estrela
-CINZA_SETA = "#7F7F7F"   # seta do canal, relação, host, contorno do sistema externo
+CINZA_SETA = "#7F7F7F"   # seta do canal, relação, host, contorno do sistema externo (contínuo)
 CINZA_CLARO = "#EDEDED"  # corpo do sistema externo
 VERMELHO_ESCURO = "#8B1A1F"  # contorno da parada
 BRANCO = "#FFFFFF"
@@ -97,17 +110,20 @@ def altura(texto, tam=16):
 
 
 def quebrar(texto, tam, max_larg):
-    """Quebra o texto em linhas (por palavras) que cabem em `max_larg` px."""
-    linhas, atual = [], ""
-    for p in texto.split():
-        t = (atual + " " + p).strip()
-        if atual and largura(t, tam) > max_larg:
-            linhas.append(atual)
-            atual = p
-        else:
-            atual = t
-    linhas.append(atual)
-    return "\n".join(linhas)
+    """Quebra o texto em linhas (por palavras) que cabem em `max_larg` px; cada parágrafo (separado por
+    "\\n") é quebrado à parte."""
+    def um(paragrafo):
+        linhas, atual = [], ""
+        for p in paragrafo.split():
+            t = (atual + " " + p).strip()
+            if atual and largura(t, tam) > max_larg:
+                linhas.append(atual)
+                atual = p
+            else:
+                atual = t
+        linhas.append(atual)
+        return "\n".join(linhas)
+    return "\n".join(um(p) for p in texto.split("\n"))
 
 
 # ---------------------------------------------------------------- documento
@@ -124,6 +140,7 @@ class Doc:
         self.n = 0
         self.ng = 0
         self.els = []
+        self.grades = []    # Grade(d) se registra aqui; salvar_cena confere que foram montadas
         self.meta = {}      # id -> folga extra por lado (profundidade 3D, cópias empilhadas)
         self._pilha = []
 
@@ -265,10 +282,10 @@ def servico(d, x, y, w=120, h=90, rotulo="Serviço", cor=AZUL, prof=P, traco=TRA
 
 def sistema_externo(d, x, y, w=160, h=90, rotulo="Sistema externo"):
     """Sistema externo (fora do que o diagrama descreve): a mesma caixa 3D do serviço, mas cinza-clara
-    e de contorno cinza tracejado, o que a distingue do serviço interno (azul, contínua) também em preto
-    e branco. (x, y, w, h) inclui a profundidade. Devolve a frente (onde a seta se prende)."""
+    e de contorno cinza contínuo (o cinza tracejado é da relação que não é chamada, então o contorno não
+    é tracejado). (x, y, w, h) inclui a profundidade. Devolve a frente (onde a seta se prende)."""
     with d.grupo():
-        return _caixa3d(d, x, y, w, h, CINZA_CLARO, rotulo, cor=CINZA_SETA, estilo="dashed")
+        return _caixa3d(d, x, y, w, h, CINZA_CLARO, rotulo, cor=CINZA_SETA)
 
 
 def servico_empilhado(d, x, y, w=120, h=90, rotulo="Serviço", copias=2, passo=12, cor=AZUL):
@@ -543,19 +560,19 @@ def marcador_interrogacao(d, x, y, tam=44):
     return d.texto(x, y, "?", tam, VERMELHO, "center")
 
 
-def quantum(d, x, y, w=280, h=150, rotulo="Quantum"):
-    """Fronteira de quantum ou contexto: moldura TRACEJADA fina, sem preenchimento, rótulo no topo.
-    Não confundir com host (moldura cinza contínua)."""
+def quantum(d, x, y, w=280, h=150, rotulo="Quantum", va="top"):
+    """Fronteira de quantum ou contexto: moldura TRACEJADA fina, sem preenchimento, rótulo no topo (`va="bottom"`
+    o põe embaixo, para as setas que sobem não passarem por ele). Não confundir com host (moldura cinza contínua)."""
     r = d.retangulo(x, y, w, h, raio=RAIO + 2, traco=2, estilo="dashed")
-    d.rotular(r, rotulo, va="top")
+    d.rotular(r, rotulo, va=va)
     return r
 
 
-def host(d, x, y, w=300, h=180, rotulo="Host"):
-    """Host (máquina, VM, nó): moldura CINZA de traço contínuo e grosso, rótulo no topo. Desenhe antes do conteúdo.
-    Não confundir com quantum (tracejado preto)."""
+def host(d, x, y, w=300, h=180, rotulo="Host", va="top"):
+    """Host (máquina, VM, nó): moldura CINZA de traço contínuo e grosso, rótulo no topo (ou embaixo, `va="bottom"`).
+    Desenhe antes do conteúdo. Não confundir com quantum (tracejado preto)."""
     r = d.retangulo(x, y, w, h, cor=CINZA_SETA, traco=4, raio=RAIO)
-    d.rotular(r, rotulo, cor=TEXTO_NOTA, va="top")
+    d.rotular(r, rotulo, cor=TEXTO_NOTA, va=va)
     return r
 
 
@@ -635,7 +652,7 @@ def _amostra(d, tipo, x, y):
     elif tipo == "servico":
         servico(d, x + 2, y + 1, 48, 34, "", prof=7, traco=1.5)
     elif tipo == "sistema_externo":
-        _caixa3d(d, x + 2, y + 1, 48, 34, CINZA_CLARO, "", prof=7, traco=1.5, cor=CINZA_SETA, estilo="dashed")
+        _caixa3d(d, x + 2, y + 1, 48, 34, CINZA_CLARO, "", prof=7, traco=1.5, cor=CINZA_SETA)
     elif tipo == "parada":
         d.retangulo(x, y + 3, 54, 24, fundo=VERMELHO, cor=VERMELHO_ESCURO, traco=3)
     elif tipo == "banco":
@@ -677,14 +694,17 @@ def _amostra(d, tipo, x, y):
         raise ValueError(f"tipo de legenda desconhecido: {tipo!r} (use um de {TIPOS_LEGENDA})")
 
 
+def _tam_legenda(itens, titulo="Legenda"):
+    wt = max(largura(t, 16) for _, t in itens)
+    return max(round(16 + 56 + 14 + wt + 18), largura(titulo, 20) + 40), 52 + 38 * len(itens) - 4
+
+
 def legenda(d, x, y, itens=None, titulo="Legenda"):
     """Legenda (o livro manda pôr em todo diagrama ambíguo). `itens` é uma lista de (tipo, texto); sem ela,
     vale o padrão (síncrona, assíncrona, serviço, banco, evento, canal). Tipos aceitos: ver TIPOS_LEGENDA."""
     itens = itens or ITENS_LEGENDA
     passo = 38
-    wt = max(largura(t, 16) for _, t in itens)
-    w = max(round(16 + 56 + 14 + wt + 18), largura(titulo, 20) + 40)
-    h = 52 + passo * len(itens) - 4
+    w, h = _tam_legenda(itens, titulo)
     with d.grupo():
         caixa = d.retangulo(x, y, w, h, fundo=BRANCO, raio=10)
         d.rotular(caixa, titulo, tam=20, va="top")
@@ -761,7 +781,47 @@ def _seta(d, pts, cor=PRETO, largura=TRACO_LINHA, estilo="solid", ini=None, fim=
 largura_ = largura  # a seta tem um parâmetro chamado `largura`
 
 
-def _conector(d, a, b, rotulo="", de=None, para=None, via=(), reta=False, **estilo):
+def _lado_do_vao(el, eixo, coord):
+    """Lado de `el` que fica de frente para o vão: ("v", x) é um vão entre colunas (o lado é "e" ou "w"),
+    ("h", y) um vão entre raias (o lado é "n" ou "s")."""
+    if eixo == "v":
+        return "e" if coord > el["x"] + el["width"] / 2 else "w"
+    return "s" if coord > el["y"] + el["height"] / 2 else "n"
+
+
+def _ortogonal(p0, p1, la, lb, rota):
+    """Pontos do caminho ortogonal, de cotovelos retos, de `p0` a `p1` passando pelos vãos de `rota`.
+    `rota` = [("v", x) ou ("h", y), ...]: ("v", x) é um trecho vertical em x (vão entre colunas), ("h", y)
+    um trecho horizontal em y (vão entre raias). Os trechos se alternam: o primeiro sai de `p0` pelo lado
+    `la` (horizontal se "e"/"w") e o último chega a `p1` pelo lado `lb`; os trechos entre dois vãos de
+    mesma direção pedem um vão de outra direção no meio."""
+    tipos = ["h" if la in "ew" else "v"] + [t for t, _ in rota] + ["h" if lb in "ew" else "v"]
+    def nome(i):
+        return "o lado de saída" if i == 0 else "o lado de chegada" if i == len(tipos) - 1 else f"o vão {i}"
+
+    for i in range(len(tipos) - 1):
+        if tipos[i] == tipos[i + 1]:
+            raise ValueError(
+                f"a rota não alterna direções: {nome(i)} e {nome(i + 1)} seguem no mesmo sentido; "
+                "intercale um vão entre colunas com um entre raias (ou ajuste de=/para=)"
+            )
+    coord = [p0[1] if tipos[0] == "h" else p0[0]] + [c for _, c in rota] + [p1[1] if tipos[-1] == "h" else p1[0]]
+    cantos = []
+    for i in range(len(tipos) - 1):
+        cantos.append((coord[i + 1], coord[i]) if tipos[i] == "h" else (coord[i], coord[i + 1]))
+    return [p0, *cantos, p1]
+
+
+def _conector(d, a, b, rotulo="", de=None, para=None, via=(), reta=False, pelo=(), rota=None, **estilo):
+    if isinstance(a, Peca) or isinstance(b, Peca):  # peça da grade: a seta se desenha em Grade.montar()
+        if not (isinstance(a, Peca) and isinstance(b, Peca) and a.grade is b.grade):
+            raise ValueError("a seta liga duas peças da mesma grade, ou duas formas desenhadas; não uma de cada")
+        if pelo and via:
+            raise ValueError("`pelo` (vãos) e `via` (pontos) não se combinam: use um dos dois")
+        a.grade._setas.append((a, b, rotulo, de, para, via, reta, tuple(pelo), estilo))
+        return None
+    if pelo:
+        raise ValueError("`pelo` (vãos) só vale entre peças de uma Grade")
     for el in (a, b):
         if el["type"] not in BINDAVEIS:
             raise ValueError(
@@ -770,6 +830,9 @@ def _conector(d, a, b, rotulo="", de=None, para=None, via=(), reta=False, **esti
             )
     la, fa = _lado_e_fracao(de)
     lb, fb = _lado_e_fracao(para)
+    if rota:
+        la = la or _lado_do_vao(a, *rota[0])
+        lb = lb or _lado_do_vao(b, *rota[-1])
     ca = (a["x"] + a["width"] / 2, a["y"] + a["height"] / 2)
     cb = (b["x"] + b["width"] / 2, b["y"] + b["height"] / 2)
     if la is None and lb is None:
@@ -793,21 +856,30 @@ def _conector(d, a, b, rotulo="", de=None, para=None, via=(), reta=False, **esti
     # lados que se enfrentam e se sobrepõem: a seta sai reta pelo meio da sobreposição
     # (losango e elipse só têm vértice no meio do lado, então ficam de fora)
     alinhavel = a["type"] not in ("diamond", "ellipse") and b["type"] not in ("diamond", "ellipse")
-    if OPOSTO[la] == lb and fa is None and fb is None and alinhavel:
+    if OPOSTO[la] == lb and alinhavel and not rota:
         horiz = la in "ns"
         i0 = "x" if horiz else "y"
         t0 = "width" if horiz else "height"
         lo = max(a[i0], b[i0])
         hi = min(a[i0] + a[t0], b[i0] + b[t0])
-        if hi > lo:
-            m = (lo + hi) / 2
-            fa = (m - a[i0]) / a[t0]
-            fb = (m - b[i0]) / b[t0]
+        if fa is None and fb is None:
+            if hi > lo:
+                m = (lo + hi) / 2
+                fa = (m - a[i0]) / a[t0]
+                fb = (m - b[i0]) / b[t0]
+        elif fa is None or fb is None:  # uma fração só: a outra seguirá a mesma linha, se ela cair dentro da forma
+            dono, outro = (a, b) if fb is None else (b, a)
+            m = dono[i0] + dono[t0] * (fa if fb is None else fb)
+            if outro[i0] <= m <= outro[i0] + outro[t0]:
+                f = (m - outro[i0]) / outro[t0]
+                fa, fb = (fa, f) if fb is None else (f, fb)
     ga = FOLGA + d.meta.get(a["id"], {}).get(la, 0)
     gb = FOLGA + d.meta.get(b["id"], {}).get(lb, 0)
     p0 = _ponto(a, la, fa, ga)
     p1 = _ponto(b, lb, fb, gb)
-    if via:
+    if rota:
+        pts = _ortogonal(p0, p1, la, lb, rota)
+    elif via:
         pts = [p0, *via, p1]
     elif reta:
         pts = [p0, p1]
@@ -832,37 +904,373 @@ def _conector(d, a, b, rotulo="", de=None, para=None, via=(), reta=False, **esti
     return _seta(d, pts, rotulo=rotulo, a=a, b=b, lado_a=la, lado_b=lb, fa=fa, fb=fb, **estilo)
 
 
-def sincrono(d, a, b, rotulo="", de=None, para=None, via=(), curva=False):
+def sincrono(d, a, b, rotulo="", de=None, para=None, via=(), curva=False, pelo=()):
     """Chamada síncrona: linha cheia preta com ponta. `de`/`para` = lado "n","s","e","w" (ou (lado, fração));
     `via` = pontos intermediários (cotovelos retos; `curva=True` os arredonda). Prende a seta a `a` e `b`;
-    `rotulo` fica preso à seta."""
-    return _conector(d, a, b, rotulo, de, para, via, curva=curva)
+    `rotulo` fica preso à seta. Entre peças de uma Grade, `a` e `b` são as peças (a seta se desenha em
+    `Grade.montar()`) e `pelo=[vao_cols(1, 2), vao_raias(2, 3)]` desvia a seta pelos vãos, em vez de `via`."""
+    return _conector(d, a, b, rotulo, de, para, via, curva=curva, pelo=pelo)
 
 
-def assincrono(d, a, b, rotulo="", de=None, para=None, via=(), curva=False):
+def assincrono(d, a, b, rotulo="", de=None, para=None, via=(), curva=False, pelo=()):
     """Chamada assíncrona: linha pontilhada preta com ponta. Mesmos parâmetros de `sincrono`."""
-    return _conector(d, a, b, rotulo, de, para, via, curva=curva, estilo="dotted")
+    return _conector(d, a, b, rotulo, de, para, via, curva=curva, pelo=pelo, estilo="dotted")
 
 
-def bidirecional(d, a, b, rotulo="", de=None, para=None, via=(), curva=False):
+def bidirecional(d, a, b, rotulo="", de=None, para=None, via=(), curva=False, pelo=()):
     """Chamada síncrona nos dois sentidos: linha cheia com ponta nas duas extremidades."""
-    return _conector(d, a, b, rotulo, de, para, via, curva=curva, ini="triangle")
+    return _conector(d, a, b, rotulo, de, para, via, curva=curva, pelo=pelo, ini="triangle")
 
 
-def anotacao_seta(d, a, b, rotulo="", de=None, para=None, via=(), curva=False):
+def anotacao_seta(d, a, b, rotulo="", de=None, para=None, via=(), curva=False, pelo=()):
     """Seta fina de anotação (da anotação para o que ela comenta): reta, na diagonal se preciso."""
-    return _conector(d, a, b, rotulo, de, para, via, curva=curva, reta=True, largura=1.5)
+    return _conector(d, a, b, rotulo, de, para, via, curva=curva, pelo=pelo, reta=True, largura=1.5)
 
 
-def acesso_banco(d, a, b, rotulo="", de=None, para=None, via=(), curva=False):
+def acesso_banco(d, a, b, rotulo="", de=None, para=None, via=(), curva=False, pelo=()):
     """Acesso ao banco: seta laranja grossa."""
-    return _conector(d, a, b, rotulo, de, para, via, curva=curva, cor=LARANJA, largura=8)
+    return _conector(d, a, b, rotulo, de, para, via, curva=curva, pelo=pelo, cor=LARANJA, largura=8)
 
 
-def relacao(d, a, b, rotulo="", de=None, para=None, via=(), curva=False):
+def relacao(d, a, b, rotulo="", de=None, para=None, via=(), curva=False, pelo=()):
     """Relação que não é chamada (montagem, dependência opcional): linha cinza fina tracejada, sem ponta.
     O pontilhado preto continua sendo assíncrono."""
-    return _conector(d, a, b, rotulo, de, para, via, curva=curva, cor=CINZA_SETA, largura=1, estilo="dashed", fim=None)
+    return _conector(d, a, b, rotulo, de, para, via, curva=curva, pelo=pelo, cor=CINZA_SETA, largura=1, estilo="dashed", fim=None)
+
+
+# ---------------------------------------------------------------- grade
+#
+# Camada por cima das formas: o agente declara a raia (linha) e a coluna de cada peça, e a Grade calcula as
+# coordenadas. São duas fases: declarar (`peca`, `fronteira`, os conectores entre peças) e `montar()`, que mede
+# colunas e raias, confere as fronteiras e só então desenha. Raias e colunas contam a partir de 1.
+
+VAO_COL = 150            # largura do vão entre colunas: cabe o rótulo de uma seta horizontal curta
+VAO_RAIA = 90            # altura do vão entre raias: cabe o rótulo de uma ou duas linhas de uma seta vertical
+MARGEM_FRONTEIRA = 20    # folga entre as células dos membros e a moldura da fronteira
+PASSO_ANINHADO = 16      # margem a mais da fronteira que contém outra, onde as duas se encostariam
+LARG_NOTA = 280          # largura em que uma anotação sem span quebra
+DESLOC_VAO = 14          # distância entre duas setas que passam pelo mesmo vão
+POS_LEGENDA = ("baixo-esq", "baixo-dir", "dir")
+FORA = (volume, tabela, documento, pessoa, canal)   # formas cujo rótulo é texto solto fora delas
+# Formas com rótulo dentro: (fator e folga da largura, fator e folga da altura, tamanho da fonte). A peça
+# cresce além do tamanho padrão só até o rótulo caber, e só se o agente não deu `w`/`h`.
+AJUSTE = {
+    servico: (1, 34, 1, 34, 16), sistema_externo: (1, 34, 1, 34, 16), servico_empilhado: (1, 34, 1, 34, 16),
+    camada_larga: (1, 60, 1, 60, 20), componente: (1, 28, 1, 20, 16), biblioteca_compartilhada: (1, 28, 1, 20, 16),
+    servico_plano: (1, 28, 1, 20, 16), evento: (1, 28, 1, 20, 16), evento_iniciador: (1, 28, 1, 20, 16),
+    estado: (1, 28, 1, 20, 16), parada: (1, 28, 1, 20, 16), banco: (1, 24, 1, 30, 16), schema: (1, 24, 1, 30, 16),
+    decisao: (1.9, 20, 1.9, 10, 16),
+}
+
+
+def vao_cols(a, b):
+    """O vão entre as colunas vizinhas `a` e `b`, para `pelo=` de um conector: a seta desce ou sobe por ele."""
+    return ("cols", a, b)
+
+
+def vao_raias(a, b):
+    """O vão entre as raias vizinhas `a` e `b`, para `pelo=` de um conector: a seta corre na horizontal por ele."""
+    return ("raias", a, b)
+
+
+def _padroes(forma):
+    return {n: p.default for n, p in inspect.signature(forma).parameters.items() if p.default is not p.empty}
+
+
+def _tamanho(forma, kw, larg_nota=None):
+    """(w, h) da forma sem span: o padrão dela, crescido até o rótulo caber, ou o que `kw` pedir."""
+    par = {**_padroes(forma), **kw}
+    if forma is anotacao:
+        t = quebrar(par["texto"], 16, larg_nota or par["w"] or LARG_NOTA)
+        return largura(t, 16), altura(t, 16)
+    if "w" not in par:
+        if "tam" not in par:
+            raise ValueError(f"{forma.__name__} não tem tamanho: não serve como peça da grade")
+        return par["tam"], par["tam"]
+    w, h = par["w"], par["h"]
+    rot = par.get("rotulo") or ""
+    if forma in AJUSTE and rot:
+        fx, dx, fy, dy, tam = AJUSTE[forma]
+        if "w" not in kw:
+            w = max(w, largura(rot, tam) * fx + dx)
+        if "h" not in kw:
+            h = max(h, altura(rot, tam) * fy + dy)
+    return w, h
+
+
+def _rotulo_fora(forma, kw, caixa):
+    """(x, y, w, h) do texto solto que a forma põe ao lado de `caixa`, ou None."""
+    rot = kw.get("rotulo") if forma in FORA else None
+    if not rot:
+        return None
+    x, y, w, h = caixa
+    tw, th, pos = largura(rot, 14), altura(rot, 14), kw.get("pos_rotulo", "baixo")
+    return {
+        "baixo": (x + (w - tw) / 2, y + h + 6, tw, th), "cima": (x + (w - tw) / 2, y - 6 - th, tw, th),
+        "esq": (x - 6 - tw, y + (h - th) / 2, tw, th), "dir": (x + w + 6, y + (h - th) / 2, tw, th),
+    }[pos]
+
+
+def _uniao(caixas):
+    x0 = min(c[0] for c in caixas)
+    y0 = min(c[1] for c in caixas)
+    return (x0, y0, max(c[0] + c[2] for c in caixas) - x0, max(c[1] + c[3] for c in caixas) - y0)
+
+
+def _cruzam(a, b):
+    """As duas caixas (x, y, w, h) se sobrepõem em área?"""
+    return min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0]) > 0.5 and min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1]) > 0.5
+
+
+class Peca:
+    """Peça declarada numa Grade. Depois de `Grade.montar()`: `.el` é o elemento em que a seta se prende (o que
+    a forma devolve, ou o primeiro item se devolve uma tupla), `.res` o retorno inteiro da forma e `.caixa` o
+    (x, y, w, h) dela."""
+
+    def __init__(self, grade, forma, raia, col, span, span_raia, kw, nome):
+        self.grade, self.forma, self.raia, self.col, self.span, self.span_raia = grade, forma, raia, col, span, span_raia
+        self.kw, self.nome = kw, nome
+        self.nat = _tamanho(forma, kw)
+        self.res = self.el = self.caixa = self.area = self.total = None
+
+    def _ocupacao(self):
+        """(w, h) que a peça pede à coluna e à raia: a forma, ou o texto solto ao lado dela se for maior
+        no sentido em que ele não cabe no vão."""
+        w, h = self.nat
+        fora = _rotulo_fora(self.forma, self.kw, (0, 0, w, h))
+        if fora:
+            if self.kw.get("pos_rotulo", "baixo") in ("baixo", "cima"):
+                w = max(w, fora[2])
+            else:
+                h = max(h, fora[3])
+        return w, h
+
+
+class Fronteira:
+    """Moldura (rede, host, quantum, faixa) declarada por membros. Depois de `montar()`: `.rect` e `.el`."""
+
+    def __init__(self, forma, membros, rotulo, rotulo_em, nome):
+        self.forma, self.membros, self.rotulo, self.rotulo_em, self.nome = forma, membros, rotulo, rotulo_em, nome
+        self.rect = self.el = self.rect0 = self.margens = self.lado = self.zona = None
+
+
+class Grade:
+    """Posiciona as peças por raia e coluna. A largura de cada coluna é a da maior peça dela, a altura de cada
+    raia a da maior peça dela, e entre as colunas e entre as raias há um vão fixo (`vao_col`, `vao_raia`).
+    `x` e `y` são o canto da cena. Fluxo: declare com `peca`, `fronteira`, `titulo`, `legenda` e os conectores
+    (`sincrono(d, a, b, ...)` com as peças), chame `montar()` e salve a cena."""
+
+    def __init__(self, d, x=40, y=20, vao_col=VAO_COL, vao_raia=VAO_RAIA, margem=MARGEM_FRONTEIRA):
+        self.d, self.x, self.y, self.vao_col, self.vao_raia, self.margem = d, x, y, vao_col, vao_raia, margem
+        self.pecas, self.fronteiras, self._setas = [], [], []
+        self._titulo = self._legenda = None
+        self.montada = False
+        d.grades.append(self)
+
+    def peca(self, forma, raia, col, span=1, span_raia=1, nome=None, **kw):
+        """Declara `forma` (uma função do gerador: `servico`, `banco`, `anotacao`, ...) na `raia` e `col`. `kw` vai
+        para a forma (`rotulo`, `cor`, `w`, `h`...; nunca `x`, `y`). `span` e `span_raia` esticam a peça por
+        mais colunas e raias: ela cobre as células e não conta para o tamanho delas. A anotação se declara
+        com `texto=`. Devolve a Peca, que os conectores e `fronteira` recebem."""
+        for k, v in (("raia", raia), ("col", col), ("span", span), ("span_raia", span_raia)):
+            if not isinstance(v, int) or v < 1:
+                raise ValueError(f"{k} é um inteiro a partir de 1 (veio {v!r})")
+        if "x" in kw or "y" in kw:
+            raise ValueError("a peça da grade não leva x nem y: o que decide a posição é a raia e a coluna")
+        if (span > 1 or span_raia > 1) and "w" not in _padroes(forma) and forma is not anotacao:
+            raise ValueError(f"{forma.__name__} não estica: não aceita span")
+        nome = nome or str(kw.get("rotulo") or kw.get("nome") or kw.get("texto") or forma.__name__).split("\n")[0]
+        p = Peca(self, forma, raia, col, span, span_raia, kw, nome)
+        self.pecas.append(p)
+        return p
+
+    def fronteira(self, forma, membros, rotulo="", rotulo_em="cima", nome=None):
+        """Declara uma fronteira (`quantum`, `host` ou outra moldura com `(d, x, y, w, h, rotulo)`) em volta
+        das células de `membros`, uma lista de peças. Uma peça pode estar em mais de uma fronteira (fica na
+        interseção); uma peça fora da lista que caia dentro da moldura dá erro em `montar()`. A que contém
+        outra ganha margem a mais. `rotulo_em="baixo"` põe o rótulo embaixo (só `quantum` e `host`)."""
+        membros = list(membros)
+        if not membros:
+            raise ValueError(f"a fronteira {rotulo!r} não tem membros: liste as peças que ficam dentro dela")
+        for m in membros:
+            if not isinstance(m, Peca) or m.grade is not self:
+                raise ValueError(f"membro de fronteira tem de ser uma peça desta grade (veio {m!r})")
+        if rotulo_em not in ("cima", "baixo"):
+            raise ValueError(f"rotulo_em é 'cima' ou 'baixo' (veio {rotulo_em!r})")
+        if rotulo_em == "baixo" and "va" not in _padroes(forma):
+            raise ValueError(f"{forma.__name__} não aceita o rótulo embaixo")
+        f = Fronteira(forma, membros, rotulo, rotulo_em, nome or rotulo.split("\n")[0] or forma.__name__)
+        self.fronteiras.append(f)
+        return f
+
+    def titulo(self, texto, subtitulo=""):
+        """Título (e subtítulo) em cima da grade, fora dela."""
+        self._titulo = (texto, subtitulo)
+
+    def legenda(self, itens=None, pos="baixo-esq", titulo="Legenda"):
+        """Legenda fora da grade. `pos`: "baixo-esq", "baixo-dir" (embaixo, alinhada à esquerda ou à direita)
+        ou "dir" (ao lado, no topo). `itens` como em `legenda()`."""
+        if pos not in POS_LEGENDA:
+            raise ValueError(f"pos da legenda desconhecida: {pos!r} (use uma de {POS_LEGENDA})")
+        self._legenda = (itens, pos, titulo)
+
+    # -- fase 2
+    def montar(self):
+        """Mede, posiciona, confere as fronteiras e desenha: título, fronteiras (atrás), peças, setas, legenda."""
+        if self.montada:
+            raise ValueError("a grade já foi montada")
+        if not self.pecas:
+            raise ValueError("a grade não tem peças")
+        self._medir()
+        self._posicionar()
+        self._calcular_fronteiras()
+        self._desenhar()
+        self.montada = True
+        return self
+
+    def _medir(self):
+        ocupadas = {}
+        for p in self.pecas:
+            for r in range(p.raia, p.raia + p.span_raia):
+                for c in range(p.col, p.col + p.span):
+                    if (r, c) in ocupadas:
+                        raise ValueError(
+                            f"as peças {ocupadas[(r, c)].nome!r} e {p.nome!r} ocupam a mesma célula (raia {r}, coluna {c})")
+                    ocupadas[(r, c)] = p
+        nc = max(p.col + p.span - 1 for p in self.pecas)
+        nr = max(p.raia + p.span_raia - 1 for p in self.pecas)
+        self.larg, self.alt = [0.0] * nc, [0.0] * nr
+        for p in self.pecas:
+            if p.span == 1:
+                self.larg[p.col - 1] = max(self.larg[p.col - 1], p._ocupacao()[0])
+        for p in self.pecas:
+            if p.span > 1:
+                a = sum(self.larg[p.col - 1:p.col - 1 + p.span]) + (p.span - 1) * self.vao_col
+                if p.forma is anotacao:  # a anotação quebra na largura que cobre
+                    p.nat = _tamanho(anotacao, p.kw, a)
+                elif p.nat[0] > a:       # não coube: a última coluna que ela cobre cresce
+                    self.larg[p.col - 2 + p.span] += p.nat[0] - a
+        for p in self.pecas:
+            if p.span_raia == 1:
+                self.alt[p.raia - 1] = max(self.alt[p.raia - 1], p._ocupacao()[1])
+        for p in self.pecas:
+            if p.span_raia > 1 and p.forma is not anotacao:
+                a = sum(self.alt[p.raia - 1:p.raia - 1 + p.span_raia]) + (p.span_raia - 1) * self.vao_raia
+                if p.nat[1] > a:
+                    self.alt[p.raia - 2 + p.span_raia] += p.nat[1] - a
+
+    def _posicionar(self):
+        topo = self.y
+        if self._titulo:
+            t, sub = self._titulo
+            topo += altura(t, 28) + (4 + altura(sub, 16) if sub else 0) + 50
+        self.xs, self.ys = [], []
+        x, y = self.x, topo
+        for w in self.larg:
+            self.xs.append(x)
+            x += w + self.vao_col
+        for h in self.alt:
+            self.ys.append(y)
+            y += h + self.vao_raia
+        for p in self.pecas:
+            c1, r1 = p.col - 1 + p.span - 1, p.raia - 1 + p.span_raia - 1
+            ax, ay = self.xs[p.col - 1], self.ys[p.raia - 1]
+            aw, ah = self.xs[c1] + self.larg[c1] - ax, self.ys[r1] + self.alt[r1] - ay
+            p.area = (ax, ay, aw, ah)
+            w, h = p.nat
+            if p.forma is not anotacao:
+                w, h = (aw if p.span > 1 else w), (ah if p.span_raia > 1 else h)
+            p.caixa = (ax + (aw - w) / 2, ay + (ah - h) / 2, w, h)
+            fora = _rotulo_fora(p.forma, p.kw, p.caixa)
+            p.total = _uniao([p.caixa, fora]) if fora else p.caixa
+
+    def _calcular_fronteiras(self):
+        m = self.margem
+        for f in self.fronteiras:
+            f.rect0 = _uniao([c for p in f.membros for c in (p.area, p.total)])
+            f.lado = {"cima": 1, "baixo": 3}[f.rotulo_em]   # índice do lado do rótulo em (esq, cima, dir, baixo)
+            f.margens = [m, m, m, m]
+            f.margens[f.lado] = max(m, altura(f.rotulo, 16) + 24 if f.rotulo else m)
+            f.zona = f.margens[f.lado]
+        for i, f in enumerate(self.fronteiras):  # duas que se cruzam sem uma conter a outra: se dividem um lado, a
+            for g in self.fronteiras[i + 1:]:    # declarada depois sai um passo para fora, para as molduras não se fundirem
+                a, b = set(map(id, f.membros)), set(map(id, g.membros))
+                if a <= b or b <= a or not _cruzam(f.rect0, g.rect0):
+                    continue
+                fx, fy, fw, fh = f.rect0
+                gx, gy, gw, gh = g.rect0
+                for k, (u, v) in enumerate(zip((fx, fy, fx + fw, fy + fh), (gx, gy, gx + gw, gy + gh))):
+                    if abs(u - v) < 0.5:
+                        g.margens[k] += PASSO_ANINHADO
+        for f in sorted(self.fronteiras, key=lambda f: len(f.membros)):
+            x, y, w, h = f.rect0
+            lados = (x, y, x + w, y + h)
+            for g in self.fronteiras:
+                if g is f or not (set(map(id, g.membros)) < set(map(id, f.membros))):
+                    continue
+                gx, gy, gw, gh = g.rect0
+                for i, v in enumerate((gx, gy, gx + gw, gy + gh)):  # lado que as duas dividem
+                    if abs(v - lados[i]) < 0.5:
+                        f.margens[i] = max(f.margens[i], g.margens[i] + (f.zona if i == f.lado else PASSO_ANINHADO))
+        for f in self.fronteiras:
+            x, y, w, h = f.rect0
+            e, c, d_, b = f.margens
+            f.rect = (x - e, y - c, w + e + d_, h + c + b)
+            for p in self.pecas:
+                if p not in f.membros and _cruzam(p.total, f.rect):
+                    raise ValueError(
+                        f"a peça {p.nome!r} cai dentro da fronteira {f.nome!r} sem ser membro dela: ponha-a em "
+                        f"`membros` ou mude a raia ou a coluna dela (ou de quem está em volta)")
+
+    def _vao(self, v, desloc):
+        tipo, a, b = v
+        if tipo not in ("cols", "raias") or b != a + 1:
+            raise ValueError(f"vão inválido {v!r}: use vao_cols(a, a+1) ou vao_raias(a, a+1)")
+        xs, larg = (self.xs, self.larg) if tipo == "cols" else (self.ys, self.alt)
+        if a < 1 or b > len(xs):
+            raise ValueError(f"o vão {v!r} não existe: a grade tem {len(xs)} {tipo}")
+        meio = (xs[a - 1] + larg[a - 1] + xs[b - 1]) / 2 + desloc
+        return ("v" if tipo == "cols" else "h", meio)
+
+    def _desenhar(self):
+        d = self.d
+        if self._titulo:
+            titulo(d, self.x, self.y, *self._titulo)
+        for f in sorted(self.fronteiras, key=lambda f: -len(f.membros)):
+            x, y, w, h = f.rect
+            kw = {"rotulo": f.rotulo}
+            if "va" in _padroes(f.forma):
+                kw["va"] = "bottom" if f.rotulo_em == "baixo" else "top"
+            f.el = f.forma(d, x, y, w, h, **kw)
+        for p in self.pecas:
+            x, y, w, h = p.caixa
+            kw = dict(p.kw)
+            pad = _padroes(p.forma)
+            if p.forma is anotacao:
+                kw["w"] = p.nat[0] + 0.5   # quebra nas mesmas linhas que a medida
+            elif "w" in pad:
+                kw["w"], kw["h"] = w, h
+            p.res = p.forma(d, x, y, **kw)
+            p.el = p.res if isinstance(p.res, dict) else p.res[0]
+        usos = {}
+        for s in self._setas:
+            for v in s[7]:
+                usos[v] = usos.get(v, 0) + 1
+        vistos = {}
+        for a, b, rotulo, de, para, via, reta, pelo, estilo in self._setas:
+            rota = []
+            for v in pelo:
+                k = vistos.get(v, 0)
+                vistos[v] = k + 1
+                rota.append(self._vao(v, (k - (usos[v] - 1) / 2) * DESLOC_VAO))
+            _conector(d, a.el, b.el, rotulo, de, para, via, reta, rota=rota or None, **estilo)
+        if self._legenda:
+            itens, pos, tit = self._legenda
+            bx, by, bw, bh = _uniao([p.total for p in self.pecas] + [f.rect for f in self.fronteiras])
+            lw, lh = _tam_legenda(itens or ITENS_LEGENDA, tit)
+            x, y = {"baixo-esq": (self.x, by + bh + 60), "baixo-dir": (bx + bw - lw, by + bh + 60),
+                    "dir": (bx + bw + 60, by)}[pos]
+            legenda(d, x, y, itens, tit)
 
 
 # ---------------------------------------------------------------- biblioteca
@@ -876,7 +1284,7 @@ def _entradas():
     E = [
         ("Serviço (caixa 3D)", lambda d: servico(d, 0, 0)),
         ("Serviço com instâncias empilhadas", lambda d: servico_empilhado(d, 0, 0)),
-        ("Sistema externo (caixa 3D cinza tracejada)", lambda d: sistema_externo(d, 0, 0)),
+        ("Sistema externo (caixa 3D cinza)", lambda d: sistema_externo(d, 0, 0)),
         ("Camada larga 3D (interface do usuário)", lambda d: camada_larga(d, 0, 0)),
         ("Camada larga 3D laranja (API gateway ou proxy)",
          lambda d: camada_larga(d, 0, 0, 480, 70, "Camada de API (proxy ou gateway)", LARANJA)),
@@ -944,6 +1352,9 @@ def escrever_biblioteca(itens, caminho=None):
 
 def salvar_cena(d, caminho):
     """Grava um Doc como cena .excalidraw (aceita também uma lista de elementos)."""
+    for g in getattr(d, "grades", []):
+        if not g.montada:
+            raise ValueError("há uma Grade que não foi montada: chame grade.montar() antes de salvar a cena")
     els = d.els if isinstance(d, Doc) else d
     cena = {
         "type": "excalidraw", "version": 2, "source": "https://excalidraw.com", "elements": els,

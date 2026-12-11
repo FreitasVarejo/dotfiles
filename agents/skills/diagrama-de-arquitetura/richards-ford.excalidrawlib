@@ -681,7 +681,7 @@
    "id": "richards-ford-02",
    "status": "unpublished",
    "created": 1765440000002,
-   "name": "Sistema externo (caixa 3D cinza tracejada)",
+   "name": "Sistema externo (caixa 3D cinza)",
    "elements": [
     {
      "id": "i2_1",
@@ -695,7 +695,7 @@
      "backgroundColor": "#FFFFFF",
      "fillStyle": "solid",
      "strokeWidth": 2,
-     "strokeStyle": "dashed",
+     "strokeStyle": "solid",
      "roughness": 0,
      "opacity": 100,
      "groupIds": [
@@ -752,7 +752,7 @@
      "backgroundColor": "#FFFFFF",
      "fillStyle": "solid",
      "strokeWidth": 2,
-     "strokeStyle": "dashed",
+     "strokeStyle": "solid",
      "roughness": 0,
      "opacity": 100,
      "groupIds": [
@@ -809,7 +809,7 @@
      "backgroundColor": "#EDEDED",
      "fillStyle": "solid",
      "strokeWidth": 2,
-     "strokeStyle": "dashed",
+     "strokeStyle": "solid",
      "roughness": 0,
      "opacity": 100,
      "groupIds": [

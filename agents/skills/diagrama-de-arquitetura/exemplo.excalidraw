@@ -4253,7 +4253,7 @@
    "backgroundColor": "#FFFFFF",
    "fillStyle": "solid",
    "strokeWidth": 2,
-   "strokeStyle": "dashed",
+   "strokeStyle": "solid",
    "roughness": 0,
    "opacity": 100,
    "groupIds": [
@@ -4310,7 +4310,7 @@
    "backgroundColor": "#FFFFFF",
    "fillStyle": "solid",
    "strokeWidth": 2,
-   "strokeStyle": "dashed",
+   "strokeStyle": "solid",
    "roughness": 0,
    "opacity": 100,
    "groupIds": [
@@ -4367,7 +4367,7 @@
    "backgroundColor": "#EDEDED",
    "fillStyle": "solid",
    "strokeWidth": 2,
-   "strokeStyle": "dashed",
+   "strokeStyle": "solid",
    "roughness": 0,
    "opacity": 100,
    "groupIds": [
@@ -5437,7 +5437,7 @@
    "backgroundColor": "#FFFFFF",
    "fillStyle": "solid",
    "strokeWidth": 1.5,
-   "strokeStyle": "dashed",
+   "strokeStyle": "solid",
    "roughness": 0,
    "opacity": 100,
    "groupIds": [
@@ -5494,7 +5494,7 @@
    "backgroundColor": "#FFFFFF",
    "fillStyle": "solid",
    "strokeWidth": 1.5,
-   "strokeStyle": "dashed",
+   "strokeStyle": "solid",
    "roughness": 0,
    "opacity": 100,
    "groupIds": [
@@ -5551,7 +5551,7 @@
    "backgroundColor": "#EDEDED",
    "fillStyle": "solid",
    "strokeWidth": 1.5,
-   "strokeStyle": "dashed",
+   "strokeStyle": "solid",
    "roughness": 0,
    "opacity": 100,
    "groupIds": [

@@ -745,7 +745,7 @@
    "backgroundColor": "#FFFFFF",
    "fillStyle": "solid",
    "strokeWidth": 2,
-   "strokeStyle": "dashed",
+   "strokeStyle": "solid",
    "roughness": 0,
    "opacity": 100,
    "groupIds": [
@@ -802,7 +802,7 @@
    "backgroundColor": "#FFFFFF",
    "fillStyle": "solid",
    "strokeWidth": 2,
-   "strokeStyle": "dashed",
+   "strokeStyle": "solid",
    "roughness": 0,
    "opacity": 100,
    "groupIds": [
@@ -859,7 +859,7 @@
    "backgroundColor": "#EDEDED",
    "fillStyle": "solid",
    "strokeWidth": 2,
-   "strokeStyle": "dashed",
+   "strokeStyle": "solid",
    "roughness": 0,
    "opacity": 100,
    "groupIds": [
@@ -945,8 +945,8 @@
    "updated": 1,
    "link": null,
    "locked": false,
-   "text": "Sistema externo (caixa 3D\ncinza tracejada)",
-   "originalText": "Sistema externo (caixa 3D\ncinza tracejada)",
+   "text": "Sistema externo (caixa 3D\ncinza)",
+   "originalText": "Sistema externo (caixa 3D\ncinza)",
    "fontSize": 14,
    "fontFamily": 6,
    "textAlign": "center",

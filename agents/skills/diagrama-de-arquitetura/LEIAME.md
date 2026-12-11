@@ -24,8 +24,9 @@ Tudo mora em `agents/skills/diagrama-de-arquitetura/` do repo de dotfiles.
 Os PNGs saem do CLI do Excalidraw, não do gerador:
 `excalidraw render catalogo.excalidraw --out catalogo.png --scale 2`. O CLI (`@excalidraw/cli`,
 medido na 1.3.0) é dependência de máquina: o `agents/hooks/check.sh` avisa se faltar. Depois de
-mexer no gerador, `excalidraw check --strict` em cada cena: o único aviso esperado é `tight_text`
-de rótulo de topo.
+mexer no gerador, `excalidraw check --strict` em cada cena: o aviso esperado é `tight_text`
+de rótulo de topo (e `shape_overlap` entre duas fronteiras que se sobrepõem de propósito, como duas redes
+com uma peça nas duas).
 
 ## Como importar
 
@@ -43,8 +44,8 @@ de rótulo de topo.
 ## Formas
 
 Serviço (caixa 3D), com instâncias empilhadas; camada larga 3D (interface do usuário) e a
-laranja (API gateway ou proxy); camada de API (paralelogramos); sistema externo (caixa 3D cinza
-tracejada); serviço completo (3D, módulos e
+laranja (API gateway ou proxy); camada de API (paralelogramos); sistema externo (caixa 3D cinza, contorno
+contínuo); serviço completo (3D, módulos e
 banco) e com instâncias; componente; biblioteca compartilhada (verde-clara); serviço em contêiner
 (cinza com 2 módulos); serviço plano; evento; evento iniciador ou derivado (verde-escuro); banco
 de dados (duas cores); schema (tracejado, texto vermelho); canal de eventos e canal em caixa;
@@ -69,7 +70,8 @@ Acrescentadas ao vocabulário do draw.io, para diagramas de estado e de implanta
 ## Convenções do livro (cap. 23)
 
 - Linha cheia é chamada síncrona; linha pontilhada é assíncrona. Linha cinza tracejada não é
-  chamada (relação).
+  chamada (relação). O sistema externo
+  não usa esse traço: o contorno dele é cinza contínuo, com o corpo cinza-claro.
 - Ponha uma legenda em todo diagrama ambíguo (há uma pronta, e `legenda()` aceita a lista de
   itens que o diagrama usa).
 - Cor com moderação, e sempre com mais um sinal além da cor (forma, traço, rótulo). Por isso o
@@ -119,6 +121,62 @@ rf.salvar_cena(d, "meu.excalidraw")
   escolha o lado por onde nenhuma seta passa. O rótulo é texto solto ao lado da forma.
 - `largura(texto, tam)` e `altura(texto, tam)` medem o texto na Nunito; as larguras padrão das
   formas cabem os rótulos curtos, e rótulo longo pede `w` maior.
+
+## Grade: raia e coluna em vez de pixel
+
+Por cima das formas há uma `Grade`: o agente declara a raia e a coluna de cada peça e o gerador calcula
+as coordenadas. As formas com `x, y` continuam como antes (a grade só as chama), e as duas formas de usar
+se misturam na mesma cena. Raias e colunas contam **a partir de 1**. É em duas fases: declarar, e
+`montar()`, que mede, confere as fronteiras e só então desenha; `salvar_cena` recusa uma grade que não foi
+montada.
+
+```python
+d = rf.Doc()
+g = rf.Grade(d, vao_col=150, vao_raia=90)      # os vãos (px) cabem o rótulo das setas; o padrão serve
+g.titulo("Pedidos", "topologia")               # título em cima, fora da grade
+ui = g.peca(rf.camada_larga, 1, 1, span=2, rotulo="Interface")   # span estica por 2 colunas
+a = g.peca(rf.servico, 2, 1, rotulo="Pedidos")
+b = g.peca(rf.banco, 2, 2, rotulo="Banco")
+nota = g.peca(rf.anotacao, 3, 1, texto="Texto da nota")           # a anotação também ocupa célula
+g.fronteira(rf.quantum, [a, b], "contexto")
+rf.sincrono(d, ui, a); rf.acesso_banco(d, a, b); rf.anotacao_seta(d, nota, a)
+g.legenda(pos="baixo-esq")                     # "baixo-esq", "baixo-dir" ou "dir"; legenda fora da grade
+g.montar()
+rf.salvar_cena(d, "meu.excalidraw")
+```
+
+- **Peças:** `g.peca(forma, raia, col, span=1, span_raia=1, nome=None, **kw)`, em que `forma` é uma das
+  funções acima e `kw` vai para ela (`rotulo`, `cor`, `pos_rotulo`, `w`, `h`...; nunca `x`, `y`). Devolve a
+  `Peca`; depois de `montar()`, `.el` é o elemento em que a seta se prende, `.res` o que a forma devolveu
+  (uma tupla, em `camada_api` e `servico_completo`) e `.caixa` o `(x, y, w, h)`. Duas peças na mesma
+  célula dão erro. A anotação declara o texto em `texto=` e quebra em `LARG_NOTA` (ou na largura do `span`).
+- **Tamanho:** a largura de cada coluna é a da maior peça dela, a altura de cada raia a da maior peça dela.
+  A peça sem `span` fica centrada na célula, com o tamanho padrão da forma, que cresce só até o rótulo caber
+  (`w`/`h` dados valem sempre). Peça com `span` não entra nessa conta: ela estica até cobrir as colunas
+  (ou raias) e os vãos entre elas. Se não couber, a última coluna que ela cobre cresce, para não invadir a
+  vizinha. O rótulo solto de `volume`, `tabela`, `documento`, `pessoa` e `canal` fica no vão, junto da forma;
+  só conta para a coluna se for mais largo que ela. Coluna ou raia vazia vale só os vãos.
+- **Setas:** os conectores (`sincrono`, `assincrono`, `bidirecional`, `acesso_banco`, `relacao`,
+  `anotacao_seta`) aceitam peças no lugar das formas; a rota padrão é a de sempre (reta, um cotovelo ou um
+  degrau em Z, sempre com cotovelo reto), e `de=`/`para=` com a fração do lado também. Com uma fração só
+  (`para=("s", 0.25)`), a outra ponta acompanha a mesma linha se ela cair dentro da forma. Com peças, o
+  conector devolve `None` (a seta nasce em `montar()`).
+- **Desvio pelo vão:** o fluxo é montar, rodar `excalidraw check` e, quando ele acusar `arrow_through_shape`
+  (a seta atravessa uma forma; vem junto um `label_overlap` se o rótulo cai em cima), declarar o vão por
+  onde a seta passa: `rf.sincrono(d, a, c, pelo=[rf.vao_raias(1, 2)])` ("pelo vão entre as raias 1 e 2") ou
+  `pelo=[rf.vao_cols(2, 3), rf.vao_raias(3, 4)]` (uma sequência). O gerador converte em cotovelos retos, presa
+  às duas peças, com o lado de saída e o de chegada escolhidos de frente para o primeiro e o último vão (`de=`
+  e `para=` ainda mandam). Os vãos da sequência têm de alternar colunas e raias. Duas setas pelo mesmo vão
+  saem `DESLOC_VAO` px afastadas, pela ordem de declaração. Não há roteamento automático: quem acha o vão é
+  o agente. `pelo` e `via` (pontos em pixel) não se combinam.
+- **Fronteiras:** `g.fronteira(forma, membros, rotulo="", rotulo_em="cima")`, com `quantum`, `host` ou outra
+  moldura `(d, x, y, w, h, rotulo)`. O gerador calcula o retângulo das células dos membros mais a margem
+  e o desenha antes das peças. Peça fora de `membros` que caia dentro do retângulo dá erro, com o nome dela e
+  o da fronteira; fronteira sem membros também. Uma peça pode estar em duas fronteiras (fica na interseção:
+  `api` nas redes `proxy_net` e `interna`). Fronteira que contém outra (membros dela dentro dos membros
+  desta) ganha margem a mais nos lados que as duas dividem, e a de cima leva o rótulo; duas que se cruzam
+  sem uma conter a outra e dividem um lado afastam a declarada depois. `rotulo_em="baixo"` põe o rótulo
+  embaixo (as setas que sobem não passam por ele).
 
 ## Limites
 
