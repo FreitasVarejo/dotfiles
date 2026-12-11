@@ -1,6 +1,7 @@
 """A camada de grade do gerador da skill diagrama-de-arquitetura: o agente declara raia e coluna, o
-gerador calcula as coordenadas. Cobre as medidas de coluna e raia, o span, a rota pelos vãos e as
-fronteiras por membros (inclusive o erro de peça intrusa)."""
+gerador calcula as coordenadas. Cobre as medidas de coluna e raia, o span, a rota pelos vãos, as
+fronteiras por membros (inclusive o erro de peça intrusa) e o vão que cresce sozinho até caber o que passa
+por ele."""
 
 import importlib.util
 import sys
@@ -94,7 +95,7 @@ class TamanhoDaGrade(unittest.TestCase):
         g.peca(rf.componente, 2, 2, rotulo="b", w=100, h=40)
         nota = g.peca(rf.anotacao, 1, 1, span=2, texto="palavra " * 40)
         g.montar()
-        self.assertLessEqual(nota.caixa[2], g.larg[0] + g.vao_col + g.larg[1])
+        self.assertLessEqual(nota.caixa[2], g.larg[0] + g.vaos_col[0] + g.larg[1])
         self.assertGreater(nota.caixa[3], 20)  # quebrou em várias linhas
         self.assertLess(nota.caixa[1], a.caixa[1])
 
@@ -284,6 +285,229 @@ class Fronteiras(unittest.TestCase):
         g.montar()
         rot = [e for e in d.els if e["type"] == "text" and e["containerId"] == f.el["id"]][0]
         self.assertGreater(rot["y"], f.rect[1] + f.rect[3] / 2)
+
+
+def rotulo_da(d, seta):
+    return [e for e in d.els if e["type"] == "text" and e["containerId"] == seta["id"]][0]
+
+
+def setas(d):
+    return [e for e in d.els if e["type"] == "arrow"]
+
+
+class VaoAutomatico(unittest.TestCase):
+    """O vão entre colunas (e entre raias) é medido à parte e cresce até caber o que passa por ele; `vao_col` e
+    `vao_raia` são só o mínimo."""
+
+    LONGO = "um rótulo bem comprido de seta"
+
+    def duas_colunas(self, rotulo, **kw):
+        d, g = nova(**kw)
+        a = g.peca(rf.componente, 1, 1, rotulo="a", w=100, h=40)
+        b = g.peca(rf.componente, 1, 2, rotulo="b", w=100, h=40)
+        rf.sincrono(d, a, b, rotulo=rotulo)
+        return d, g, a, b
+
+    def test_vao_cresce_pelo_rotulo_horizontal(self):
+        d, g, a, b = self.duas_colunas(self.LONGO)
+        g.montar()
+        esperado = rf.largura(self.LONGO, 14) + 2 * rf.FOLGA_ROTULO
+        self.assertGreater(esperado, rf.VAO_COL)
+        self.assertAlmostEqual(g.vaos_col[0], esperado, places=1)
+        self.assertAlmostEqual(b.caixa[0] - (a.caixa[0] + a.caixa[2]), esperado, places=1)
+        t = rotulo_da(d, setas(d)[0])
+        # o rótulo cabe no vão, com a folga de cada lado
+        self.assertGreaterEqual(t["x"] - (a.caixa[0] + a.caixa[2]), rf.FOLGA_ROTULO - 0.5)
+        self.assertGreaterEqual(b.caixa[0] - (t["x"] + t["width"]), rf.FOLGA_ROTULO - 0.5)
+
+    def test_vao_cresce_pelo_rotulo_vertical(self):
+        d, g = nova()
+        a = g.peca(rf.componente, 1, 1, rotulo="a", w=100, h=40)
+        b = g.peca(rf.componente, 2, 1, rotulo="b", w=100, h=40)
+        rotulo = "um\ndois\ntrês\nquatro"
+        rf.sincrono(d, a, b, rotulo=rotulo)
+        g.montar()
+        esperado = rf.altura(rotulo, 14) + 2 * rf.FOLGA_ROTULO
+        self.assertGreater(esperado, rf.VAO_RAIA)
+        self.assertAlmostEqual(g.vaos_raia[0], esperado, places=1)
+        self.assertEqual(g.vaos_col, [])       # uma coluna só: não há vão entre colunas
+        t = rotulo_da(d, setas(d)[0])
+        self.assertGreaterEqual(t["y"] - (a.caixa[1] + a.caixa[3]), rf.FOLGA_ROTULO - 0.5)
+
+    def test_rotulo_vertical_nao_alarga_o_vao_entre_colunas(self):
+        d, g = nova()
+        a = g.peca(rf.componente, 1, 1, rotulo="a", w=100, h=40)
+        b = g.peca(rf.componente, 2, 1, rotulo="b", w=100, h=40)
+        g.peca(rf.componente, 2, 2, rotulo="c", w=100, h=40)
+        rf.sincrono(d, a, b, rotulo=self.LONGO)    # larga, mas a seta é vertical e o rótulo cai no vão entre raias
+        g.montar()
+        self.assertEqual(g.vaos_col, [rf.VAO_COL])
+
+    def test_dois_vaos_ficam_com_larguras_diferentes(self):
+        d, g = nova()
+        a = g.peca(rf.componente, 1, 1, rotulo="a", w=100, h=40)
+        b = g.peca(rf.componente, 1, 2, rotulo="b", w=100, h=40)
+        c = g.peca(rf.componente, 1, 3, rotulo="c", w=100, h=40)
+        rf.sincrono(d, a, b, rotulo=self.LONGO)
+        rf.sincrono(d, b, c, rotulo="ok")
+        g.montar()
+        self.assertGreater(g.vaos_col[0], g.vaos_col[1])
+        self.assertEqual(g.vaos_col[1], rf.VAO_COL)           # o outro continua no mínimo
+        self.assertAlmostEqual(c.caixa[0] - (b.caixa[0] + b.caixa[2]), rf.VAO_COL)
+
+    def test_vaos_entre_raias_tambem_sao_medidos_a_parte(self):
+        d, g = nova()
+        a = g.peca(rf.componente, 1, 1, rotulo="a", w=100, h=40)
+        b = g.peca(rf.componente, 2, 1, rotulo="b", w=100, h=40)
+        c = g.peca(rf.componente, 3, 1, rotulo="c", w=100, h=40)
+        rf.sincrono(d, a, b, rotulo="um\ndois\ntrês\nquatro")
+        rf.sincrono(d, b, c)
+        g.montar()
+        self.assertGreater(g.vaos_raia[0], rf.VAO_RAIA)
+        self.assertEqual(g.vaos_raia[1], rf.VAO_RAIA)
+
+    def test_margem_da_fronteira_entra_na_conta(self):
+        d, g, a, b = self.duas_colunas(self.LONGO)
+        f = g.fronteira(rf.quantum, [b], "")     # a borda esquerda da moldura cai no vão, a `margem` de b
+        g.montar()
+        esperado = rf.largura(self.LONGO, 14) + 2 * rf.FOLGA_ROTULO + g.margem
+        self.assertAlmostEqual(g.vaos_col[0], esperado, places=1)
+        # e o rótulo fica no meio do que sobra entre a peça e a borda, sem encostar nela
+        t = rotulo_da(d, setas(d)[0])
+        self.assertGreaterEqual(f.rect[0] - (t["x"] + t["width"]), rf.FOLGA_ROTULO - 0.5)
+        self.assertGreaterEqual(t["x"] - (a.caixa[0] + a.caixa[2]), rf.FOLGA_ROTULO - 0.5)
+
+    def test_borda_aninhada_soma_o_passo_ao_vao(self):
+        d, g, a, b = self.duas_colunas(self.LONGO)
+        g.fronteira(rf.quantum, [b], "dentro")
+        g.fronteira(rf.host, [a, b], "fora")      # divide o lado esquerdo de `a` e o direito de `b`: fora do vão
+        g.montar()
+        sem = self.duas_colunas(self.LONGO)
+        sem[1].fronteira(rf.quantum, [sem[3]], "dentro")
+        sem[1].montar()
+        self.assertAlmostEqual(g.vaos_col[0], sem[1].vaos_col[0], places=1)   # a de fora não passa por este vão
+
+    def test_borda_do_topo_com_rotulo_pesa_no_vao_entre_raias(self):
+        d, g = nova()
+        a = g.peca(rf.componente, 1, 1, rotulo="a", w=100, h=40)
+        b = g.peca(rf.componente, 2, 1, rotulo="b", w=100, h=40)
+        g.fronteira(rf.quantum, [b], "uma rede\ncom rótulo de duas linhas")   # a moldura de b tem a zona do rótulo no topo
+        rf.sincrono(d, a, b, rotulo="a\nb\nc\nd")
+        g.montar()
+        f = g.fronteiras[0]
+        t = rotulo_da(d, setas(d)[0])
+        self.assertGreaterEqual(f.rect[1] - (t["y"] + t["height"]), rf.FOLGA_ROTULO - 0.5)   # não encosta na borda
+        self.assertGreaterEqual(g.vaos_raia[0], rf.altura("a\nb\nc\nd", 14) + 2 * rf.FOLGA_ROTULO + f.margens[1])
+
+    def test_minimo_vale_sem_seta(self):
+        d, g = nova()
+        g.peca(rf.componente, 1, 1, rotulo="a", w=100, h=40)
+        g.peca(rf.componente, 1, 2, rotulo="b", w=100, h=40)
+        g.peca(rf.componente, 2, 1, rotulo="c", w=100, h=40)
+        g.montar()
+        self.assertEqual(g.vaos_col, [rf.VAO_COL])
+        self.assertEqual(g.vaos_raia, [rf.VAO_RAIA])
+
+    def test_valor_forcado_e_respeitado(self):
+        d, g, a, b = self.duas_colunas("curto", vao_col=300)
+        g.montar()
+        self.assertEqual(g.vaos_col[0], 300)
+        self.assertAlmostEqual(b.caixa[0] - (a.caixa[0] + a.caixa[2]), 300)
+        # o rótulo fica no meio do vão
+        t = rotulo_da(d, setas(d)[0])
+        self.assertAlmostEqual(t["x"] + t["width"] / 2, a.caixa[0] + a.caixa[2] + 150, places=1)
+
+    def test_minimo_menor_que_o_necessario_cede_ao_rotulo(self):
+        d, g, a, b = self.duas_colunas(self.LONGO, vao_col=40)
+        g.montar()
+        self.assertGreater(g.vaos_col[0], 40)
+
+    def test_rotulo_solto_da_forma_entra_na_conta(self):
+        d, g = nova(vao_col=40)
+        g.peca(rf.componente, 1, 1, rotulo="a", w=100, h=40)
+        v = g.peca(rf.volume, 1, 2, rotulo="uma pasta com nome comprido", pos_rotulo="esq")
+        g.montar()
+        texto = [e for e in d.els if e["type"] == "text" and e["text"].startswith("uma pasta")][0]
+        self.assertGreaterEqual(texto["x"], g.xs[0] + g.larg[0] - 0.5)    # o texto não invade a coluna da esquerda
+        self.assertGreaterEqual(g.vaos_col[0], rf.largura("uma pasta com nome comprido", 14) + 6 - 0.5)
+        self.assertLess(texto["x"] + texto["width"], v.caixa[0])
+
+    def test_rotulo_solto_e_rotulo_de_seta_em_alturas_diferentes_nao_se_somam(self):
+        d, g = nova()
+        a = g.peca(rf.componente, 1, 1, rotulo="a", w=100, h=40)
+        b = g.peca(rf.componente, 1, 2, rotulo="b", w=100, h=40)
+        g.peca(rf.componente, 2, 1, rotulo="c", w=100, h=40)
+        g.peca(rf.volume, 2, 2, rotulo="uma pasta com nome comprido", pos_rotulo="esq")
+        rf.sincrono(d, a, b, rotulo=self.LONGO)
+        g.montar()
+        esperado = max(rf.largura(self.LONGO, 14) + 2 * rf.FOLGA_ROTULO, rf.largura("uma pasta com nome comprido", 14) + 6)
+        self.assertAlmostEqual(g.vaos_col[0], esperado, places=1)
+
+    def test_rotulo_so_conta_no_vao_em_que_cai(self):
+        d, g = nova()
+        a = g.peca(rf.componente, 1, 1, rotulo="a", w=100, h=40)
+        g.peca(rf.componente, 2, 2, rotulo="vazia", w=100, h=40)
+        c = g.peca(rf.componente, 1, 3, rotulo="c", w=100, h=40)
+        rf.sincrono(d, a, c, rotulo=self.LONGO)    # reta por cima da coluna 2: o rótulo cai no meio dela, não num vão
+        g.montar()
+        self.assertEqual(g.vaos_col, [rf.VAO_COL, rf.VAO_COL])
+        t = rotulo_da(d, setas(d)[0])
+        self.assertAlmostEqual(t["x"] + t["width"] / 2, g.xs[1] + g.larg[1] / 2, places=1)
+
+    def test_rotulo_de_seta_pelo_vao_conta_no_vao_em_que_cai(self):
+        d, g = nova()
+        a = g.peca(rf.componente, 1, 1, rotulo="a", w=100, h=40)
+        b = g.peca(rf.componente, 2, 2, rotulo="b", w=100, h=40)
+        rf.sincrono(d, a, b, rotulo=self.LONGO, pelo=[rf.vao_cols(1, 2)])
+        g.montar()
+        t = rotulo_da(d, setas(d)[0])
+        k = g._vao_em("cols", t["x"] + t["width"] / 2)
+        self.assertEqual(k, 1)
+        self.assertGreaterEqual(g.vaos_col[0], t["width"] + 2 * rf.FOLGA_ROTULO - 0.5)
+
+    def test_rotulo_da_seta_reta_fica_no_meio_do_vao_mesmo_com_peca_estreita(self):
+        d, g = nova()
+        larga = g.peca(rf.componente, 2, 1, rotulo="larga", w=300, h=40)
+        a = g.peca(rf.componente, 1, 1, rotulo="a", w=60, h=40)    # estreita na coluna de 300
+        b = g.peca(rf.componente, 1, 2, rotulo="b", w=60, h=40)
+        rf.sincrono(d, a, b, rotulo="oi")
+        g.montar()
+        del larga
+        t = rotulo_da(d, setas(d)[0])
+        self.assertAlmostEqual(t["x"] + t["width"] / 2, g.xs[0] + g.larg[0] + g.vaos_col[0] / 2, places=1)
+        self.assertEqual(len(setas(d)[0]["points"]), 3)       # o ponto a mais, alinhado, que prende o rótulo ali
+        self.assertTrue(retos(pontos(setas(d)[0])))
+
+    def test_seta_pelo_vao_passa_no_meio_da_parte_livre(self):
+        d, g = nova(vao_raia=100)
+        a = g.peca(rf.servico, 1, 1, rotulo="A")
+        g.peca(rf.servico, 1, 2, rotulo="B")
+        c = g.peca(rf.servico, 1, 3, rotulo="C")
+        x = g.peca(rf.servico, 2, 2, rotulo="X")
+        g.fronteira(rf.quantum, [x], "rede")   # a moldura de X tem a zona do rótulo no topo: invade o vão
+        rf.sincrono(d, a, c, pelo=[rf.vao_raias(1, 2)])
+        g.montar()
+        f = g.fronteiras[0]
+        pts = pontos(setas(d)[0])
+        ini, fim = g.ys[0] + g.alt[0], g.ys[1]
+        self.assertAlmostEqual(pts[1][1], (ini + f.rect[1]) / 2)   # entre a borda de cima do vão e a da moldura
+        self.assertLess(pts[1][1], (ini + fim) / 2)
+
+    def test_conta_converge_e_o_resultado_e_o_mesmo_se_montar_de_novo(self):
+        def uma():
+            d, g, a, b = self.duas_colunas(self.LONGO)
+            g.fronteira(rf.quantum, [a, b], "x")
+            g.montar()
+            return g.vaos_col, [e["x"] for e in d.els]
+        self.assertEqual(uma(), uma())
+
+    def test_scratch_nao_suja_o_doc(self):
+        d, g, a, b = self.duas_colunas(self.LONGO)
+        n = d.n
+        g.montar()
+        ids = [e["id"] for e in d.els]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertEqual(d.n, n + len(d.els))          # só o desenho final consumiu ids
 
 
 class FormasExistentes(unittest.TestCase):

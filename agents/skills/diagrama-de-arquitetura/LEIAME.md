@@ -132,7 +132,7 @@ montada.
 
 ```python
 d = rf.Doc()
-g = rf.Grade(d, vao_col=150, vao_raia=90)      # os vãos (px) cabem o rótulo das setas; o padrão serve
+g = rf.Grade(d)                                # sem número de vão: ele cresce sozinho até caber o que passa por ele
 g.titulo("Pedidos", "topologia")               # título em cima, fora da grade
 ui = g.peca(rf.camada_larga, 1, 1, span=2, rotulo="Interface")   # span estica por 2 colunas
 a = g.peca(rf.servico, 2, 1, rotulo="Pedidos")
@@ -156,6 +156,19 @@ rf.salvar_cena(d, "meu.excalidraw")
   (ou raias) e os vãos entre elas. Se não couber, a última coluna que ela cobre cresce, para não invadir a
   vizinha. O rótulo solto de `volume`, `tabela`, `documento`, `pessoa` e `canal` fica no vão, junto da forma;
   só conta para a coluna se for mais largo que ela. Coluna ou raia vazia vale só os vãos.
+- **Vãos:** o espaço entre duas colunas e entre duas raias não tem número no script do agente: cada vão é
+  medido à parte e cresce até caber o que passa por ele. Conta o rótulo das setas cujo rótulo cai nele (a
+  largura, num vão entre colunas; a altura, num vão entre raias) mais `FOLGA_ROTULO` de cada lado, para a
+  ponta e o traço da seta continuarem visíveis; o rótulo solto de `volume`, `tabela` e afins; e a margem das
+  fronteiras cuja borda passa pelo vão (com o passo das aninhadas), para o rótulo não encostar na borda
+  tracejada. O que está em alturas (ou larguras) diferentes não se soma: o vão leva o pior ponto, não a
+  soma de tudo. Uma seta reta entre peças vizinhas tem o rótulo posto no meio da parte livre do vão (e as
+  setas `pelo=` passam por esse meio); uma seta que atravessa mais de um vão, com o rótulo no meio de uma
+  célula, não pede nada a nenhum. `Grade(d, vao_col=..., vao_raia=...)` é o **mínimo** (padrão `VAO_COL` e
+  `VAO_RAIA`, para seta sem rótulo e respiro): passar um número maior força todos os vãos para cima, e um
+  menor cede ao que for preciso. Depois de `montar()`, `g.vaos_col` e `g.vaos_raia` trazem o tamanho final de
+  cada vão. O vão se acerta em rodadas (mede, desenha a seco, cresce o que não coube); `montar()` chama o
+  desenho várias vezes, então o custo cresce com o tamanho da grade.
 - **Setas:** os conectores (`sincrono`, `assincrono`, `bidirecional`, `acesso_banco`, `relacao`,
   `anotacao_seta`) aceitam peças no lugar das formas; a rota padrão é a de sempre (reta, um cotovelo ou um
   degrau em Z, sempre com cotovelo reto), e `de=`/`para=` com a fração do lado também. Com uma fração só

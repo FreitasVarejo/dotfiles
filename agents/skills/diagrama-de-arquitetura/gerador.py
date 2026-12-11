@@ -944,8 +944,11 @@ def relacao(d, a, b, rotulo="", de=None, para=None, via=(), curva=False, pelo=()
 # coordenadas. São duas fases: declarar (`peca`, `fronteira`, os conectores entre peças) e `montar()`, que mede
 # colunas e raias, confere as fronteiras e só então desenha. Raias e colunas contam a partir de 1.
 
-VAO_COL = 150            # largura do vão entre colunas: cabe o rótulo de uma seta horizontal curta
-VAO_RAIA = 90            # altura do vão entre raias: cabe o rótulo de uma ou duas linhas de uma seta vertical
+VAO_COL = 150            # largura MÍNIMA de um vão entre colunas (o vão cresce sozinho até caber o que passa por ele)
+VAO_RAIA = 90            # altura MÍNIMA de um vão entre raias
+FOLGA_ROTULO = 24        # por lado do rótulo de uma seta: o traço e a ponta que ainda aparecem dos dois lados dele
+RESPIRO_BORDAS = 24      # livre mínimo entre duas bordas de fronteira que dividem o mesmo vão
+MAX_RODADAS = 12         # o vão se acerta em rodadas (medir, desenhar a seco, crescer); para aqui se não assentar
 MARGEM_FRONTEIRA = 20    # folga entre as células dos membros e a moldura da fronteira
 PASSO_ANINHADO = 16      # margem a mais da fronteira que contém outra, onde as duas se encostariam
 LARG_NOTA = 280          # largura em que uma anotação sem span quebra
@@ -1055,15 +1058,21 @@ class Fronteira:
 
 
 class Grade:
-    """Posiciona as peças por raia e coluna. A largura de cada coluna é a da maior peça dela, a altura de cada
-    raia a da maior peça dela, e entre as colunas e entre as raias há um vão fixo (`vao_col`, `vao_raia`).
-    `x` e `y` são o canto da cena. Fluxo: declare com `peca`, `fronteira`, `titulo`, `legenda` e os conectores
-    (`sincrono(d, a, b, ...)` com as peças), chame `montar()` e salve a cena."""
+    """Posiciona as peças por raia e coluna. A largura de cada coluna é a da maior peça dela e a altura de cada
+    raia a da maior peça dela. Cada vão (entre duas colunas, entre duas raias) é medido à parte e cresce sozinho
+    até caber o que passa por ele: o maior rótulo das setas que o atravessam (com uma folga de cada lado), o
+    rótulo solto de `volume`, `tabela` e das outras formas e as margens das fronteiras cuja borda cai nele.
+    `vao_col` e `vao_raia` (px) são o MÍNIMO desses vãos, para setas sem rótulo e para respiro; passar um número
+    maior força todos os vãos para cima. Depois de `montar()`, `vaos_col` e `vaos_raia` trazem o tamanho final
+    de cada vão. `x` e `y` são o canto da cena. Fluxo: declare com `peca`, `fronteira`, `titulo`, `legenda` e os
+    conectores (`sincrono(d, a, b, ...)` com as peças), chame `montar()` e salve a cena."""
 
     def __init__(self, d, x=40, y=20, vao_col=VAO_COL, vao_raia=VAO_RAIA, margem=MARGEM_FRONTEIRA):
         self.d, self.x, self.y, self.vao_col, self.vao_raia, self.margem = d, x, y, vao_col, vao_raia, margem
         self.pecas, self.fronteiras, self._setas = [], [], []
         self._titulo = self._legenda = None
+        self.vaos_col, self.vaos_raia = [], []
+        self._est = {}
         self.montada = False
         d.grades.append(self)
 
@@ -1116,19 +1125,37 @@ class Grade:
 
     # -- fase 2
     def montar(self):
-        """Mede, posiciona, confere as fronteiras e desenha: título, fronteiras (atrás), peças, setas, legenda."""
+        """Mede, acerta os vãos, posiciona, confere as fronteiras e desenha: título, fronteiras (atrás), peças,
+        setas, legenda. Os vãos se acertam em rodadas: mede com os vãos de agora, desenha a seco, vê o que passa
+        por cada vão (rótulos de seta, texto solto, bordas de fronteira) e cresce os que não cabem."""
         if self.montada:
             raise ValueError("a grade já foi montada")
         if not self.pecas:
             raise ValueError("a grade não tem peças")
-        self._medir()
-        self._posicionar()
-        self._calcular_fronteiras()
-        self._desenhar()
+        self._conferir_celulas()
+        self.vaos_col = [float(self.vao_col)] * (self.nc - 1)
+        self.vaos_raia = [float(self.vao_raia)] * (self.nr - 1)
+        for _ in range(MAX_RODADAS):
+            self._layout()
+            seco = Doc(self.d.prefixo)
+            self._desenhar(seco, completo=False)
+            col, raia = self._vaos_necessarios(seco)
+            if max((abs(a - b) for a, b in zip(col + raia, self.vaos_col + self.vaos_raia)), default=0) < 0.5:
+                break
+            self.vaos_col, self.vaos_raia = col, raia
+        self._layout()
+        self._conferir_intrusos()
+        self._desenhar(self.d)
         self.montada = True
         return self
 
-    def _medir(self):
+    def _layout(self):
+        self._medir()
+        self._posicionar()
+        self._calcular_fronteiras()
+        self._est = self._itens_estaticos()
+
+    def _conferir_celulas(self):
         ocupadas = {}
         for p in self.pecas:
             for r in range(p.raia, p.raia + p.span_raia):
@@ -1137,27 +1164,31 @@ class Grade:
                         raise ValueError(
                             f"as peças {ocupadas[(r, c)].nome!r} e {p.nome!r} ocupam a mesma célula (raia {r}, coluna {c})")
                     ocupadas[(r, c)] = p
-        nc = max(p.col + p.span - 1 for p in self.pecas)
-        nr = max(p.raia + p.span_raia - 1 for p in self.pecas)
-        self.larg, self.alt = [0.0] * nc, [0.0] * nr
+        self.nc = max(p.col + p.span - 1 for p in self.pecas)
+        self.nr = max(p.raia + p.span_raia - 1 for p in self.pecas)
+
+    def _medir(self):
+        self.larg, self.alt = [0.0] * self.nc, [0.0] * self.nr
         for p in self.pecas:
             if p.span == 1:
                 self.larg[p.col - 1] = max(self.larg[p.col - 1], p._ocupacao()[0])
         for p in self.pecas:
             if p.span > 1:
-                a = sum(self.larg[p.col - 1:p.col - 1 + p.span]) + (p.span - 1) * self.vao_col
+                i = p.col - 1
+                a = sum(self.larg[i:i + p.span]) + sum(self.vaos_col[i:i + p.span - 1])
                 if p.forma is anotacao:  # a anotação quebra na largura que cobre
                     p.nat = _tamanho(anotacao, p.kw, a)
                 elif p.nat[0] > a:       # não coube: a última coluna que ela cobre cresce
-                    self.larg[p.col - 2 + p.span] += p.nat[0] - a
+                    self.larg[i + p.span - 1] += p.nat[0] - a
         for p in self.pecas:
             if p.span_raia == 1:
                 self.alt[p.raia - 1] = max(self.alt[p.raia - 1], p._ocupacao()[1])
         for p in self.pecas:
             if p.span_raia > 1 and p.forma is not anotacao:
-                a = sum(self.alt[p.raia - 1:p.raia - 1 + p.span_raia]) + (p.span_raia - 1) * self.vao_raia
+                i = p.raia - 1
+                a = sum(self.alt[i:i + p.span_raia]) + sum(self.vaos_raia[i:i + p.span_raia - 1])
                 if p.nat[1] > a:
-                    self.alt[p.raia - 2 + p.span_raia] += p.nat[1] - a
+                    self.alt[i + p.span_raia - 1] += p.nat[1] - a
 
     def _posicionar(self):
         topo = self.y
@@ -1166,12 +1197,12 @@ class Grade:
             topo += altura(t, 28) + (4 + altura(sub, 16) if sub else 0) + 50
         self.xs, self.ys = [], []
         x, y = self.x, topo
-        for w in self.larg:
+        for i, w in enumerate(self.larg):
             self.xs.append(x)
-            x += w + self.vao_col
-        for h in self.alt:
+            x += w + (self.vaos_col[i] if i < len(self.vaos_col) else 0)
+        for i, h in enumerate(self.alt):
             self.ys.append(y)
-            y += h + self.vao_raia
+            y += h + (self.vaos_raia[i] if i < len(self.vaos_raia) else 0)
         for p in self.pecas:
             c1, r1 = p.col - 1 + p.span - 1, p.raia - 1 + p.span_raia - 1
             ax, ay = self.xs[p.col - 1], self.ys[p.raia - 1]
@@ -1216,25 +1247,175 @@ class Grade:
             x, y, w, h = f.rect0
             e, c, d_, b = f.margens
             f.rect = (x - e, y - c, w + e + d_, h + c + b)
+
+    def _conferir_intrusos(self):
+        for f in self.fronteiras:
             for p in self.pecas:
                 if p not in f.membros and _cruzam(p.total, f.rect):
                     raise ValueError(
                         f"a peça {p.nome!r} cai dentro da fronteira {f.nome!r} sem ser membro dela: ponha-a em "
                         f"`membros` ou mude a raia ou a coluna dela (ou de quem está em volta)")
 
+    # -- os vãos
+    def _borda_vao(self, tipo, k):
+        """(início, fim) do vão `k` (de 1 a n-1) entre colunas ("cols") ou raias ("raias"): da borda da
+        coluna (raia) `k` até o começo da `k+1`."""
+        xs, larg = (self.xs, self.larg) if tipo == "cols" else (self.ys, self.alt)
+        return xs[k - 1] + larg[k - 1], xs[k]
+
+    def _itens_estaticos(self):
+        """O que ocupa cada vão por conta do layout, sem as setas: {("cols" ou "raias", k): [(lado, extensão,
+        (de, até))]}. O `lado` é "A" (a ocupação vem da coluna ou raia anterior) ou "B" (da seguinte); a
+        `extensão` é quanto invade o vão, a partir da borda da coluna ou raia; (de, até) é o trecho do outro
+        eixo em que isso acontece. Entram a borda das fronteiras (a margem e o passo das aninhadas) e o texto
+        solto de `volume`, `tabela` e afins."""
+        it = {}
+
+        def add(tipo, k, lado, extensao, faixa):
+            if extensao > 0.5 and 1 <= k < (self.nc if tipo == "cols" else self.nr):
+                it.setdefault((tipo, k), []).append((lado, extensao, faixa))
+
+        for f in self.fronteiras:
+            x, y, w, h = f.rect
+            c0, c1 = min(p.col for p in f.membros), max(p.col + p.span - 1 for p in f.membros)
+            r0, r1 = min(p.raia for p in f.membros), max(p.raia + p.span_raia - 1 for p in f.membros)
+            if c1 < self.nc:
+                add("cols", c1, "A", x + w - self._borda_vao("cols", c1)[0], (y, y + h))
+            if c0 > 1:
+                add("cols", c0 - 1, "B", self._borda_vao("cols", c0 - 1)[1] - x, (y, y + h))
+            if r1 < self.nr:
+                add("raias", r1, "A", y + h - self._borda_vao("raias", r1)[0], (x, x + w))
+            if r0 > 1:
+                add("raias", r0 - 1, "B", self._borda_vao("raias", r0 - 1)[1] - y, (x, x + w))
+        for p in self.pecas:
+            fora = _rotulo_fora(p.forma, p.kw, p.caixa)
+            if not fora:
+                continue
+            fx, fy, fw, fh = fora
+            c0, c1 = p.col, p.col + p.span - 1
+            r0, r1 = p.raia, p.raia + p.span_raia - 1
+            pos = p.kw.get("pos_rotulo", "baixo")
+            if pos == "dir" and c1 < self.nc:
+                add("cols", c1, "A", fx + fw - self._borda_vao("cols", c1)[0], (fy, fy + fh))
+            elif pos == "esq" and c0 > 1:
+                add("cols", c0 - 1, "B", self._borda_vao("cols", c0 - 1)[1] - fx, (fy, fy + fh))
+            elif pos == "baixo" and r1 < self.nr:
+                add("raias", r1, "A", fy + fh - self._borda_vao("raias", r1)[0], (fx, fx + fw))
+            elif pos == "cima" and r0 > 1:
+                add("raias", r0 - 1, "B", self._borda_vao("raias", r0 - 1)[1] - fy, (fx, fx + fw))
+        return it
+
+    def _livre(self, tipo, k, faixa=None):
+        """(ocupação de A, ocupação de B) do vão: o maior que as bordas e o texto solto invadem dele, só
+        no trecho `faixa` do outro eixo (ou no vão inteiro, sem ela)."""
+        a = b = 0.0
+        for lado, ext, (de, ate) in self._est.get((tipo, k), []):
+            if faixa is None or (de < faixa[1] - 1e-6 and ate > faixa[0] + 1e-6):
+                if lado == "A":
+                    a = max(a, ext)
+                else:
+                    b = max(b, ext)
+        return a, b
+
+    def _centro_do_vao(self, tipo, k, faixa=None):
+        """Meio da parte livre do vão `k`: o meio do vão, descontado o que as bordas e o texto solto tomam
+        de cada lado dele. É por onde a seta passa e onde fica o rótulo dela."""
+        ini, fim = self._borda_vao(tipo, k)
+        a, b = self._livre(tipo, k, faixa)
+        return (ini + a + fim - b) / 2
+
+    def _vao_em(self, tipo, c):
+        """O vão entre colunas ("cols") ou raias ("raias") que contém a coordenada `c`, ou None."""
+        n = (self.nc if tipo == "cols" else self.nr)
+        for k in range(1, n):
+            ini, fim = self._borda_vao(tipo, k)
+            if ini - 0.5 <= c <= fim + 0.5:
+                return k
+        return None
+
+    def _vaos_necessarios(self, seco):
+        """Tamanho de cada vão depois de olhar o desenho a seco: o maior entre o que ele já tem, o mínimo e
+        o que cabe o que passa por ele. Em cada ponto do outro eixo, o vão tem de comportar a borda de um
+        lado, a de outro e o rótulo da seta que cai ali (com FOLGA_ROTULO de cada lado), e o vão leva o pior
+        ponto. Rótulos e bordas em alturas (ou larguras) diferentes não se somam."""
+        setas = {e["id"] for e in seco.els if e["type"] == "arrow"}
+        rot = {"cols": {}, "raias": {}}
+        for t in seco.els:
+            if t["type"] != "text" or t.get("containerId") not in setas:
+                continue
+            cx, cy = t["x"] + t["width"] / 2, t["y"] + t["height"] / 2
+            k = self._vao_em("cols", cx)
+            if k:
+                rot["cols"].setdefault(k, []).append((t["width"], (t["y"], t["y"] + t["height"])))
+            k = self._vao_em("raias", cy)
+            if k:
+                rot["raias"].setdefault(k, []).append((t["height"], (t["x"], t["x"] + t["width"])))
+        novos = {}
+        for tipo, atuais, minimo in (("cols", self.vaos_col, self.vao_col), ("raias", self.vaos_raia, self.vao_raia)):
+            novos[tipo] = []
+            for k, atual in enumerate(atuais, start=1):
+                estaticos = self._est.get((tipo, k), [])
+                rotulos = rot[tipo].get(k, [])
+                pontos = {f[0] for _, _, f in estaticos} | {f[0] for _, f in rotulos}
+                pior = 0.0
+                for pt in pontos:
+                    cobre = lambda f: f[0] - 1e-6 <= pt < f[1] - 1e-6  # noqa: E731
+                    a = max((e for lado, e, f in estaticos if lado == "A" and cobre(f)), default=0.0)
+                    b = max((e for lado, e, f in estaticos if lado == "B" and cobre(f)), default=0.0)
+                    r = max((dim for dim, f in rotulos if cobre(f)), default=0.0)
+                    livre = r + 2 * FOLGA_ROTULO if r else (RESPIRO_BORDAS if a and b else 0.0)
+                    pior = max(pior, a + b + livre)
+                novos[tipo].append(max(atual, float(minimo), pior))
+        return novos["cols"], novos["raias"]
+
     def _vao(self, v, desloc):
         tipo, a, b = v
         if tipo not in ("cols", "raias") or b != a + 1:
             raise ValueError(f"vão inválido {v!r}: use vao_cols(a, a+1) ou vao_raias(a, a+1)")
-        xs, larg = (self.xs, self.larg) if tipo == "cols" else (self.ys, self.alt)
-        if a < 1 or b > len(xs):
-            raise ValueError(f"o vão {v!r} não existe: a grade tem {len(xs)} {tipo}")
-        meio = (xs[a - 1] + larg[a - 1] + xs[b - 1]) / 2 + desloc
-        return ("v" if tipo == "cols" else "h", meio)
+        n = self.nc if tipo == "cols" else self.nr
+        if a < 1 or b > n:
+            raise ValueError(f"o vão {v!r} não existe: a grade tem {n} {tipo}")
+        return ("v" if tipo == "cols" else "h", self._centro_do_vao(tipo, a) + desloc)
 
-    def _desenhar(self):
-        d = self.d
-        if self._titulo:
+    def _centrar_rotulo(self, seta, texto):
+        """Seta reta (dois pontos, na horizontal ou na vertical) entre peças vizinhas: o rótulo vai para o meio
+        da parte livre do vão que ela atravessa, e não para o meio da seta (que cai fora do meio do vão se
+        uma forma é mais estreita que a coluna, ou se as bordas das fronteiras tomam mais de um lado). Põe um
+        ponto a mais, alinhado, onde o rótulo deve ficar: o Excalidraw o põe no ponto do meio."""
+        if len(seta["points"]) != 2:
+            return
+        (px, py), (qx, qy) = [(seta["x"] + a, seta["y"] + b) for a, b in seta["points"]]
+        if abs(py - qy) < 0.5:
+            tipo, ini, fim = "cols", min(px, qx), max(px, qx)
+        elif abs(px - qx) < 0.5:
+            tipo, ini, fim = "raias", min(py, qy), max(py, qy)
+        else:
+            return
+        cx, cy = texto["x"] + texto["width"] / 2, texto["y"] + texto["height"] / 2
+        centro = cx if tipo == "cols" else cy
+        n = self.nc if tipo == "cols" else self.nr
+        dentro = []
+        for k in range(1, n):
+            a, b = self._borda_vao(tipo, k)
+            if min(fim, b) - max(ini, a) >= 0.5 * (b - a):   # a seta cobre ao menos metade do vão
+                dentro.append(k)
+        if len(dentro) > 1:
+            dentro = [k for k in dentro if self._borda_vao(tipo, k)[0] - 0.5 <= centro <= self._borda_vao(tipo, k)[1] + 0.5]
+        if len(dentro) != 1:
+            return
+        if tipo == "cols":
+            novo = self._centro_do_vao(tipo, dentro[0], (texto["y"], texto["y"] + texto["height"]))
+            texto["x"] = round(novo - texto["width"] / 2, 2)
+            seta["points"].insert(1, [round(novo - seta["x"], 2), round(py - seta["y"], 2)])
+        else:
+            novo = self._centro_do_vao(tipo, dentro[0], (texto["x"], texto["x"] + texto["width"]))
+            texto["y"] = round(novo - texto["height"] / 2, 2)
+            seta["points"].insert(1, [round(px - seta["x"], 2), round(novo - seta["y"], 2)])
+
+    def _desenhar(self, d, completo=True):
+        """Desenha tudo em `d`. `completo=False` é o desenho a seco (um Doc descartável) que mede o que
+        passa pelos vãos: sem título nem legenda."""
+        if completo and self._titulo:
             titulo(d, self.x, self.y, *self._titulo)
         for f in sorted(self.fronteiras, key=lambda f: -len(f.membros)):
             x, y, w, h = f.rect
@@ -1263,8 +1444,10 @@ class Grade:
                 k = vistos.get(v, 0)
                 vistos[v] = k + 1
                 rota.append(self._vao(v, (k - (usos[v] - 1) / 2) * DESLOC_VAO))
-            _conector(d, a.el, b.el, rotulo, de, para, via, reta, rota=rota or None, **estilo)
-        if self._legenda:
+            seta = _conector(d, a.el, b.el, rotulo, de, para, via, reta, rota=rota or None, **estilo)
+            if rotulo and not rota:
+                self._centrar_rotulo(seta, d.els[-1])
+        if completo and self._legenda:
             itens, pos, tit = self._legenda
             bx, by, bw, bh = _uniao([p.total for p in self.pecas] + [f.rect for f in self.fronteiras])
             lw, lh = _tam_legenda(itens or ITENS_LEGENDA, tit)
