@@ -1,12 +1,124 @@
 ---
 name: diagrama-de-arquitetura
-description: Em construção, ainda sem instruções de uso. Hoje a pasta só guarda a biblioteca de formas Richards e Ford para o Excalidraw; veja o LEIAME.md.
-disable-model-invocation: true
+description: Desenha diagrama de arquitetura de software em Excalidraw (topologia, containers e redes, camadas e módulos, fluxo de uma requisição ou de um job, estados de uma entidade), com as formas e os traços fixos da biblioteca Richards e Ford. Use quando o dono ou outro agente pedir esse diagrama. Quem pede manda junto a pergunta que o diagrama responde; sem ela, a skill pergunta antes de desenhar. Gráfico de dados e design de interface ficam de fora.
 metadata:
   surfaces: "code"
 ---
 
-# Diagrama de arquitetura (em construção)
+# Diagrama de arquitetura
 
-Ainda não há instruções de uso. A biblioteca de formas e o gerador estão em
-`~/.claude/skills/diagrama-de-arquitetura/`; o `LEIAME.md` dela diz o que há.
+Um diagrama de arquitetura responde **uma pergunta**. O pedido sem pergunta vira
+inventário de pastas: foi o que o pedido solto "camadas do backend, módulos e
+relações" produziu nas medições. Você não desenha pixel: declara peças, raias,
+colunas, fronteiras e setas num script Python, e o `gerador.py` calcula as
+coordenadas e prende as setas.
+
+Tudo mora em `~/.claude/skills/diagrama-de-arquitetura/`: o `gerador.py` (a API
+inteira está no `LEIAME.md` dali), o `catalogo.png` (todas as formas, com o nome
+sob cada uma), o `exemplo.png` e o `exemplo-estados.png`, e o script-modelo
+`references/modelo.py`.
+
+**Quem chama** (o dono ou outro agente): mande a pergunta que o diagrama
+responde junto com o pedido, por exemplo "quando o pedido é aceito, o que roda
+dentro do request e o que fica para depois?". Ela decide o que entra.
+
+## 1. Fixe a pergunta
+
+- Pedido com pergunta: ela vira o subtítulo do diagrama.
+- Pedido solto: devolva duas ou três perguntas candidatas, uma linha cada, e
+  espere a escolha. Elas têm a forma "quem chama quem, e em que ordem, quando
+  X?", "o que roda onde, e o que separa cada parte do resto?", "por quais estados
+  passa X, e o que leva de um ao outro?".
+
+Pronto quando a pergunta cabe numa frase e é a do dono.
+
+## 2. Procure o diagrama que o repo já mantém
+
+Procure em `README*`, `docs/`, `*.mmd`, `*.excalidraw` e `*.drawio`. O que achar
+é fonte, conferida contra o código. Se ele já responde à pergunta, aponte para
+ele e pergunte se o desenho novo ainda é querido; sem o OK, pare aqui.
+
+## 3. Junte os fatos e corte
+
+Leia o código, a config e as docs: nome, tecnologia e direção de cada chamada
+vêm da fonte, e o que a fonte não sustenta não entra. Depois corte: a peça ou a
+seta que não ajuda a responder a pergunta sai do desenho, mesmo existindo no
+código.
+
+Pronto quando você lista as peças e as ligações, e cada uma serve à pergunta.
+
+## 4. Monte o plano na grade
+
+Cada peça tem forma, raia e coluna (contam a partir de 1). Ponha no eixo das
+raias o que a pergunta ordena (tempo, ou camadas de cima para baixo) e em
+colunas quem faz. Peça com `span` cobre várias colunas, e as setas dos que
+estão abaixo descem retas.
+
+- **Forma por tipo:** serviço ou container `servico`; banco `banco` (cilindro);
+  sistema externo `sistema_externo` (caixa cinza); fila ou canal `canal`; módulo
+  `componente`; camada `camada_larga`; pessoa `pessoa`; volume `volume`; estado
+  `estado`, `estado_inicial`, `estado_final`, `decisao`, `parada`. As demais
+  estão no `catalogo.png`. O vocabulário é só o da biblioteca: para o que ela
+  não tem, escolha a forma mais próxima.
+- **Os quatro traços, com sentido fixo:** cheio preto `sincrono`; pontilhado preto
+  `assincrono`; cinza tracejado `relacao` (o que não é chamada: montagem,
+  dependência opcional); laranja `acesso_banco`. Traço novo só com nome e sentido
+  declarados, e na legenda; os conectores do gerador desenham só estes quatro
+  (mais a seta fina `anotacao_seta`, da nota para o que ela comenta), então
+  diga ao dono o traço que você precisaria antes de improvisar um.
+- **Fronteira** (rede, host, processo, síncrono contra assíncrono) é contêiner,
+  declarada por membros: `g.fronteira(rf.quantum, [membros], "rótulo")`, ou
+  `rf.host`.
+- **Texto curto na caixa:** nome e tecnologia. A explicação vai em `rf.anotacao`
+  numa célula, ou fica fora do diagrama.
+
+## 5. Regras de notação
+
+1. O título diz o quê e o escopo; o subtítulo é a pergunta.
+2. Todo elemento tem nome, e o de software diz o tipo ou a tecnologia.
+3. Toda seta de chamada e de acesso ao banco tem rótulo, com a intenção ("grava o
+   pedido"); o protocolo vai na segunda linha (`"POST /pedidos\nHTTPS"`). A ponta
+   mostra a direção, e o rótulo concorda com ela.
+4. A cor nunca é o único sinal: a forma ou o traço diz o mesmo.
+5. Legenda quando há mais de uma forma, cor ou traço, só com os itens usados.
+
+## 6. Escreva o script e itere
+
+Copie `~/.claude/skills/diagrama-de-arquitetura/references/modelo.py` para o
+destino (passo 7) com o nome da cena: ele importa o gerador, declara peças,
+fronteiras, setas e legenda, e termina em `g.montar()` e `rf.salvar_cena`. O CLI
+`excalidraw` entra só com `render` e `check`; o `excalidraw diagram` troca as
+formas da biblioteca por caixas genéricas. Se o `excalidraw` não estiver no
+PATH, o `~/dotfiles/healthcheck.sh` avisa; relate ao dono e pare.
+
+1. `python3 -I cena.py` monta e salva `cena.excalidraw`.
+2. `excalidraw check cena.excalidraw --strict`.
+3. `excalidraw render cena.excalidraw --out cena.png --scale 2`, e leia o PNG
+   com o Read.
+4. Corrija e repita.
+
+Do `check`:
+
+- `arrow_through_shape` ou `label_overlap`: desvie a seta pelo vão entre células,
+  `rf.sincrono(d, a, c, pelo=[rf.vao_raias(1, 2)])`; uma sequência alterna
+  colunas e raias, `pelo=[rf.vao_cols(2, 3), rf.vao_raias(3, 4)]`.
+- `arrow_overlap`, `line_through_text`, `arrow_crossing` ou `arrow_inside_bound_shape`:
+  escolha o lado e a fração em que cada seta sai e chega,
+  `rf.sincrono(d, a, b, de="n", para=("w", 0.3))`, de modo que duas setas não
+  dividam o mesmo ponto; ou mude uma peça de célula.
+- Erro de peça intrusa numa fronteira: mude a peça de célula; a lista de membros
+  fica como está.
+- `tight_text` (rótulo preso a uma caixa) e `shape_overlap` entre fronteiras que
+  se cruzam de propósito são esperados; qualquer outro aviso se corrige.
+
+Ao olhar o PNG, confira texto cortado, setas que se cruzam sem motivo e as cinco
+regras de notação.
+
+Pronto quando o `check` só traz os avisos esperados e quem leu só o PNG responde
+a pergunta em uma frase.
+
+## 7. Entregue
+
+Salve onde o pedido disser; sem lugar dito, pergunte. Entregue lado a lado o
+`.excalidraw`, o PNG e o script que gerou a cena, e diga a pergunta que o
+desenho responde.

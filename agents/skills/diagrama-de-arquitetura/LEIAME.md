@@ -13,6 +13,8 @@ textos. A paleta é a mesma do draw.io.
 
 Tudo mora em `agents/skills/diagrama-de-arquitetura/` do repo de dotfiles.
 
+- `SKILL.md`: as instruções do agente (pergunta, notação, fluxo com a grade); `references/modelo.py` é o
+  script-modelo que ele copia.
 - `gerador.py`: fonte única. Só stdlib; `python3 -I gerador.py` regenera tudo.
 - `richards-ford.excalidrawlib`: a biblioteca (todas as formas, nomes em português).
 - `exemplo.excalidraw`, `exemplo.png`: microsserviços, só a topologia, com título e legenda.
