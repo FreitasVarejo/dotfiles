@@ -92,10 +92,14 @@ em que a seta se prende (a frente da caixa 3D, o corpo do banco, o retângulo in
 polígono). Cada função pública tem uma docstring curta em `gerador.py`. A ordem das chamadas é a ordem de empilhamento: desenhe antes o que
 fica atrás (host, quantum).
 
+O import funciona de qualquer cwd, e a cena roda com `python3 -I -B cena.py` (o `-B` não deixa
+`__pycache__` na pasta da skill, que é linkada):
+
 ```python
-import importlib.util, sys
-spec = importlib.util.spec_from_file_location("rf", "gerador.py")
-rf = importlib.util.module_from_spec(spec); sys.modules["rf"] = rf; spec.loader.exec_module(rf)
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path.home() / ".claude/skills/diagrama-de-arquitetura"))
+import gerador as rf
 
 d = rf.Doc()
 rf.titulo(d, 0, 0, "Meu sistema", "topologia")
@@ -119,6 +123,22 @@ rf.salvar_cena(d, "meu.excalidraw")
   arredonda; o Excalidraw então desenha uma curva pelos pontos). Lados que se enfrentam e se sobrepõem
   saem retos pelo meio da sobreposição. Passar um elemento que o Excalidraw não deixa a seta
   prender (linha, polígono) dá erro.
+- **Traço novo:** os quatro traços (cheio preto síncrono, pontilhado preto assíncrono, cinza tracejado
+  relação, laranja acesso ao banco) têm sentido fixo. Outro traço se declara uma vez, com nome e sentido, e se
+  usa como um conector:
+
+  ```python
+  opcional = rf.traco(d, "opcional", "etapa que pode não rodar", estilo="dotted", cor=rf.CINZA_SETA)
+  opcional(d, a, b, rotulo="notifica")         # (d, a, b, rotulo, de, para, via, curva, pelo), como sincrono
+  ```
+
+  `estilo` é `"solid"`, `"dashed"` ou `"dotted"`; `cor` é `"#RRGGBB"`; `ponta` (opcional) é `"fim"`,
+  `"ambas"` ou `"nenhuma"`; `largura` (opcional) vale 3 por padrão. Funciona com peças da grade e com formas
+  soltas. O gerador falha se o par (estilo, cor) repetir o de um fixo ou o de outro traço declarado (a mensagem diz
+  qual), e se o nome se repetir no mesmo `Doc`. O traço declarado e usado entra sozinho na legenda, com o próprio
+  nome; o declarado e não usado fica de fora. Com a lista explícita de `legenda`, o traço entra como item (`t`, ou
+  `(t, "texto")`), e um traço usado que falte nela dá erro dizendo qual. A legenda livre (`rf.legenda(d, x, y)`)
+  só confere os traços usados até a chamada: chame-a depois dos conectores.
 - `volume` e `tabela` aceitam `pos_rotulo="baixo"` (padrão), `"cima"`, `"esq"` ou `"dir"`:
   escolha o lado por onde nenhuma seta passa. O rótulo é texto solto ao lado da forma.
 - `largura(texto, tam)` e `altura(texto, tam)` medem o texto na Nunito; as larguras padrão das

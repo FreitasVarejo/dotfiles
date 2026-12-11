@@ -11,11 +11,14 @@ Rode com `python3 -I gerador.py`; os arquivos saem ao lado deste.
 
 Os PNGs não são feitos aqui: use o CLI (`excalidraw render <cena> --out x.png --scale 2`).
 
-COMO UM AGENTE USA (resumo; o LEIAME.md tem o resto)
+COMO UM AGENTE USA (resumo; o LEIAME.md tem o resto). O import funciona de qualquer cwd; rode a cena com
+`python3 -I -B cena.py` (o `-B` não deixa `__pycache__` na pasta da skill, que é linkada).
 
-  import importlib.util, sys
-  spec = importlib.util.spec_from_file_location("rf", "gerador.py")
-  rf = importlib.util.module_from_spec(spec); sys.modules["rf"] = rf; spec.loader.exec_module(rf)
+  import sys
+  from pathlib import Path
+  sys.path.insert(0, str(Path.home() / ".claude/skills/diagrama-de-arquitetura"))
+  import gerador as rf
+
   d = rf.Doc()
   rf.titulo(d, 0, 0, "Meu sistema")
   a = rf.servico(d, 0, 80, rotulo="Pedidos")
@@ -39,12 +42,19 @@ SEM PIXEL: A GRADE (camada por cima das formas; o LEIAME.md tem o resto)
   g.legenda()
   g.montar()
   rf.salvar_cena(d, "meu.excalidraw")
+
+TRAÇO NOVO: os quatro traços (síncrono, assíncrono, relação, acesso ao banco) têm sentido fixo; outro só existe
+declarado, com nome e sentido, e entra sozinho na legenda quando a cena o usa.
+
+  opcional = rf.traco(d, "opcional", "etapa que pode não rodar", estilo="dotted", cor=rf.CINZA_SETA)
+  opcional(d, a, b, rotulo="notifica")                    # conector como os outros
 """
 
 import copy
 import inspect
 import json
 import math
+import re
 import sys
 from collections import namedtuple
 from contextlib import contextmanager
@@ -142,6 +152,7 @@ class Doc:
         self.els = []
         self.grades = []    # Grade(d) se registra aqui; salvar_cena confere que foram montadas
         self.meta = {}      # id -> folga extra por lado (profundidade 3D, cópias empilhadas)
+        self.tracos = {}    # nome (minúsculo) -> Traco declarado com `traco(d, ...)`
         self._pilha = []
 
     def _id(self):
@@ -643,7 +654,9 @@ TIPOS_LEGENDA = (
 def _amostra(d, tipo, x, y):
     """Desenha a miniatura de `tipo` na caixa 56x30 que começa em (x, y)."""
     cy = y + 15
-    if tipo in ("sincrono", "assincrono", "bidirecional", "acesso_banco", "relacao"):
+    if isinstance(tipo, Traco):
+        _seta(d, [(x, cy), (x + 54, cy)], **tipo.estilo)
+    elif tipo in ("sincrono", "assincrono", "bidirecional", "acesso_banco", "relacao"):
         e = {
             "sincrono": dict(), "assincrono": dict(estilo="dotted"), "bidirecional": dict(ini="triangle"),
             "acesso_banco": dict(cor=LARANJA, largura=6), "relacao": dict(cor=CINZA_SETA, largura=1, fim=None, estilo="dashed"),
@@ -694,15 +707,39 @@ def _amostra(d, tipo, x, y):
         raise ValueError(f"tipo de legenda desconhecido: {tipo!r} (use um de {TIPOS_LEGENDA})")
 
 
+def _itens_da_legenda(d, itens):
+    """Resolve os itens da legenda em [(tipo ou Traco, texto)]. Sem `itens`, vale o padrão mais todo traço
+    declarado e usado na cena até agora. Com uma lista, o `Traco` sozinho vale com o próprio nome, e um traço
+    declarado e usado que falte nela é erro."""
+    usados = [t for t in d.tracos.values() if t.usos]
+    if not itens:
+        return list(ITENS_LEGENDA) + [(t, t.nome) for t in usados]
+    lista = [(i, i.nome) if isinstance(i, Traco) else i for i in itens]
+    for tipo, _ in lista:
+        if isinstance(tipo, Traco) and tipo.doc is not d:
+            raise ValueError(f"o traço {tipo.nome!r} foi declarado em outro Doc")
+    presentes = {id(tipo) for tipo, _ in lista}
+    faltam = [t.nome for t in usados if id(t) not in presentes]
+    if faltam:
+        raise ValueError(
+            f"a legenda não traz o traço declarado e usado na cena: {', '.join(map(repr, faltam))}; "
+            "acrescente-o aos itens (o próprio traço, ou (traço, texto))"
+        )
+    return lista
+
+
 def _tam_legenda(itens, titulo="Legenda"):
     wt = max(largura(t, 16) for _, t in itens)
     return max(round(16 + 56 + 14 + wt + 18), largura(titulo, 20) + 40), 52 + 38 * len(itens) - 4
 
 
 def legenda(d, x, y, itens=None, titulo="Legenda"):
-    """Legenda (o livro manda pôr em todo diagrama ambíguo). `itens` é uma lista de (tipo, texto); sem ela,
-    vale o padrão (síncrona, assíncrona, serviço, banco, evento, canal). Tipos aceitos: ver TIPOS_LEGENDA."""
-    itens = itens or ITENS_LEGENDA
+    """Legenda (o livro manda pôr em todo diagrama ambíguo). `itens` é uma lista de (tipo, texto), em que o
+    tipo é um de TIPOS_LEGENDA ou um traço declarado (`traco(d, ...)`); o traço também vale sozinho, com o
+    próprio nome. Sem lista, vale o padrão (síncrona, assíncrona, serviço, banco, evento, canal) mais os
+    traços declarados já usados. Com lista, traço declarado e usado que falte nela é erro. Chame depois dos
+    conectores: só conta o traço usado até aqui."""
+    itens = _itens_da_legenda(d, itens)
     passo = 38
     w, h = _tam_legenda(itens, titulo)
     with d.grupo():
@@ -936,6 +973,82 @@ def relacao(d, a, b, rotulo="", de=None, para=None, via=(), curva=False, pelo=()
     """Relação que não é chamada (montagem, dependência opcional): linha cinza fina tracejada, sem ponta.
     O pontilhado preto continua sendo assíncrono."""
     return _conector(d, a, b, rotulo, de, para, via, curva=curva, pelo=pelo, cor=CINZA_SETA, largura=1, estilo="dashed", fim=None)
+
+
+# ---------------------------------------------------------------- traço declarado
+#
+# Os quatro traços da biblioteca têm sentido fixo. Um traço novo só existe declarado, com nome e sentido; ele
+# não pode repetir o visual (estilo de linha e cor) de um fixo nem de outro declarado, e entra sozinho na
+# legenda quando a cena o usa.
+
+# Os quatro fixos: conector -> (sentido, estilo da linha, cor). Os conectores acima desenham isto; um teste confere.
+TRACOS_FIXOS = {
+    "sincrono": ("chamada síncrona", "solid", PRETO),
+    "assincrono": ("chamada assíncrona", "dotted", PRETO),
+    "relacao": ("relação que não é chamada", "dashed", CINZA_SETA),
+    "acesso_banco": ("acesso ao banco", "solid", LARANJA),
+}
+ESTILOS_LINHA = ("solid", "dashed", "dotted")
+PONTAS = {"fim": (None, "triangle"), "ambas": ("triangle", "triangle"), "nenhuma": (None, None)}
+
+
+class Traco:
+    """Um traço declarado por `traco(d, ...)`. Chamá-lo desenha um conector, como `sincrono`:
+    `t(d, a, b, rotulo="", de=None, para=None, via=(), curva=False, pelo=())`, com peças da grade ou formas soltas."""
+
+    def __init__(self, d, nome, sentido, estilo, cor, ponta, largura):
+        self.doc, self.nome, self.sentido, self.cor, self.linha, self.ponta = d, nome, sentido, cor, estilo, ponta
+        ini, fim = PONTAS[ponta]
+        self.estilo = dict(cor=cor, largura=largura, estilo=estilo, ini=ini, fim=fim)   # o que `_seta` recebe
+        self.usos = 0
+
+    def __call__(self, d, a, b, rotulo="", de=None, para=None, via=(), curva=False, pelo=()):
+        if d is not self.doc:
+            raise ValueError(f"o traço {self.nome!r} foi declarado em outro Doc")
+        self.usos += 1
+        return _conector(d, a, b, rotulo, de, para, via, curva=curva, pelo=pelo, **self.estilo)
+
+    def __repr__(self):
+        return f"Traco({self.nome!r}: {self.sentido})"
+
+
+def traco(d, nome, sentido, *, estilo, cor, ponta="fim", largura=TRACO_LINHA):
+    """Declara um traço novo no Doc `d` e devolve o `Traco`, que se chama como os conectores:
+    `opcional = traco(d, "opcional", "etapa que pode não rodar", estilo="dotted", cor=CINZA_SETA)`, e depois
+    `opcional(d, a, b, rotulo="notifica")`.
+
+    `nome` aparece na legenda; `sentido` diz o que o traço significa e fica no script. `estilo` é "solid",
+    "dashed" ou "dotted"; `cor` é "#RRGGBB"; `ponta` é "fim" (padrão), "ambas" ou "nenhuma". Um traço, um
+    sentido: o par (estilo, cor) não pode ser o de um traço fixo (cheio preto, pontilhado preto, tracejado cinza,
+    cheio laranja) nem o de outro declarado, e o nome não se repete. Os fixos e os declarados usados entram na
+    legenda (ver `legenda`)."""
+    for k, v in (("nome", nome), ("sentido", sentido)):
+        if not isinstance(v, str) or not v.strip():
+            raise ValueError(f"o traço precisa de {k}: texto não vazio (veio {v!r})")
+    if estilo not in ESTILOS_LINHA:
+        raise ValueError(f"estilo do traço {nome!r}: use um de {ESTILOS_LINHA} (veio {estilo!r})")
+    if ponta not in PONTAS:
+        raise ValueError(f"ponta do traço {nome!r}: use uma de {tuple(PONTAS)} (veio {ponta!r})")
+    if not (isinstance(cor, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", cor)):
+        raise ValueError(f"cor do traço {nome!r}: use '#RRGGBB' (veio {cor!r})")
+    chave = nome.strip().casefold()
+    if chave in d.tracos:
+        raise ValueError(f"o traço {nome!r} já foi declarado neste Doc: um nome, um sentido")
+    for fixo, (sent, est, c) in TRACOS_FIXOS.items():
+        if (estilo, cor.lower()) == (est, c.lower()):
+            raise ValueError(
+                f"o traço {nome!r} repete o visual do traço fixo `{fixo}` ({sent}: {est}, {c}): "
+                "mude o estilo ou a cor, porque cada traço tem um sentido só"
+            )
+    for outro in d.tracos.values():
+        if (estilo, cor.lower()) == (outro.linha, outro.cor.lower()):
+            raise ValueError(
+                f"o traço {nome!r} repete o visual do traço declarado {outro.nome!r} ({estilo}, {cor}): "
+                "mude o estilo ou a cor, porque cada traço tem um sentido só"
+            )
+    t = Traco(d, nome.strip(), sentido.strip(), estilo, cor, ponta, largura)
+    d.tracos[chave] = t
+    return t
 
 
 # ---------------------------------------------------------------- grade
@@ -1450,7 +1563,8 @@ class Grade:
         if completo and self._legenda:
             itens, pos, tit = self._legenda
             bx, by, bw, bh = _uniao([p.total for p in self.pecas] + [f.rect for f in self.fronteiras])
-            lw, lh = _tam_legenda(itens or ITENS_LEGENDA, tit)
+            itens = _itens_da_legenda(d, itens)
+            lw, lh = _tam_legenda(itens, tit)
             x, y = {"baixo-esq": (self.x, by + bh + 60), "baixo-dir": (bx + bw - lw, by + bh + 60),
                     "dir": (bx + bw + 60, by)}[pos]
             legenda(d, x, y, itens, tit)

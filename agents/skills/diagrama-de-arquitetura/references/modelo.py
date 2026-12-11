@@ -2,7 +2,7 @@
 
 Pergunta do exemplo: "o que o usuário espera e o que fica para depois, quando faz um pedido?"
 Raia = o passo do fluxo (de cima para baixo); coluna = quem faz. Nenhum pixel.
-`python3 modelo.py` grava modelo.excalidraw ao lado; o `--help` do `excalidraw` e o LEIAME.md da skill
+`python3 -I -B modelo.py` grava modelo.excalidraw ao lado; o `--help` do `excalidraw` e o LEIAME.md da skill
 dizem o resto.
 """
 

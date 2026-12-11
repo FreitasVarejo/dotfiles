@@ -62,10 +62,13 @@ estão abaixo descem retas.
   não tem, escolha a forma mais próxima.
 - **Os quatro traços, com sentido fixo:** cheio preto `sincrono`; pontilhado preto
   `assincrono`; cinza tracejado `relacao` (o que não é chamada: montagem,
-  dependência opcional); laranja `acesso_banco`. Traço novo só com nome e sentido
-  declarados, e na legenda; os conectores do gerador desenham só estes quatro
-  (mais a seta fina `anotacao_seta`, da nota para o que ela comenta), então
-  diga ao dono o traço que você precisaria antes de improvisar um.
+  dependência opcional); laranja `acesso_banco`. A seta fina `anotacao_seta` liga a
+  nota ao que ela comenta.
+- **Traço novo:** declare-o com nome e sentido, e use-o como um conector:
+  `opcional = rf.traco(d, "opcional", "etapa que pode não rodar", estilo="dotted", cor=rf.CINZA_SETA)`
+  e `opcional(d, a, b, rotulo="notifica")`. Ele entra sozinho na legenda, com o
+  nome. Estilo ou cor o separam dos quatro; se repetir um, o gerador diz com qual
+  colidiu.
 - **Fronteira** (rede, host, processo, síncrono contra assíncrono) é contêiner,
   declarada por membros: `g.fronteira(rf.quantum, [membros], "rótulo")`, ou
   `rf.host`.
@@ -91,7 +94,7 @@ fronteiras, setas e legenda, e termina em `g.montar()` e `rf.salvar_cena`. O CLI
 formas da biblioteca por caixas genéricas. Se o `excalidraw` não estiver no
 PATH, o `~/dotfiles/healthcheck.sh` avisa; relate ao dono e pare.
 
-1. `python3 -I cena.py` monta e salva `cena.excalidraw`.
+1. `python3 -I -B cena.py` monta e salva `cena.excalidraw`.
 2. `excalidraw check cena.excalidraw --strict`.
 3. `excalidraw render cena.excalidraw --out cena.png --scale 2`, e leia o PNG
    com o Read.

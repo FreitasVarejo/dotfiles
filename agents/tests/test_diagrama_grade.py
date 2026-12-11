@@ -1,7 +1,8 @@
 """A camada de grade do gerador da skill diagrama-de-arquitetura: o agente declara raia e coluna, o
 gerador calcula as coordenadas. Cobre as medidas de coluna e raia, o span, a rota pelos vãos, as
 fronteiras por membros (inclusive o erro de peça intrusa) e o vão que cresce sozinho até caber o que passa
-por ele."""
+por ele. Cobre também o traço declarado: o par (estilo, cor) que não repete um fixo, o nome único e a
+legenda que o traz sozinha."""
 
 import importlib.util
 import sys
@@ -508,6 +509,165 @@ class VaoAutomatico(unittest.TestCase):
         ids = [e["id"] for e in d.els]
         self.assertEqual(len(ids), len(set(ids)))
         self.assertEqual(d.n, n + len(d.els))          # só o desenho final consumiu ids
+
+
+class TracoDeclarado(unittest.TestCase):
+    def cena(self):
+        d, g = nova()
+        a = g.peca(rf.servico, 1, 1, rotulo="A")
+        b = g.peca(rf.servico, 1, 2, rotulo="B")
+        return d, g, a, b
+
+    @staticmethod
+    def setas(d):
+        return [e for e in d.els if e["type"] == "arrow"]
+
+    @staticmethod
+    def textos(d):
+        return [e["text"] for e in d.els if e["type"] == "text"]
+
+    def test_os_quatro_fixos_desenham_o_que_a_tabela_declara(self):
+        for nome, (_, estilo, cor) in rf.TRACOS_FIXOS.items():
+            with self.subTest(nome):
+                d = rf.Doc()
+                a, b = rf.servico(d, 0, 0), rf.servico(d, 300, 0)
+                getattr(rf, nome)(d, a, b)
+                seta = self.setas(d)[0]
+                self.assertEqual((seta["strokeStyle"], seta["strokeColor"].lower()), (estilo, cor.lower()))
+
+    def test_traco_declarado_desenha_com_o_proprio_estilo_cor_e_ponta_entre_formas_soltas(self):
+        d = rf.Doc()
+        t = rf.traco(d, "opcional", "etapa que pode não rodar", estilo="dashed", cor="#2E7D32", ponta="ambas", largura=5)
+        a, b = rf.servico(d, 0, 0), rf.servico(d, 300, 0)
+        t(d, a, b, rotulo="notifica")
+        seta = self.setas(d)[0]
+        self.assertEqual((seta["strokeStyle"], seta["strokeColor"], seta["strokeWidth"]), ("dashed", "#2E7D32", 5))
+        self.assertEqual((seta["startArrowhead"], seta["endArrowhead"]), ("triangle", "triangle"))
+        self.assertEqual(seta["startBinding"]["elementId"], a["id"])
+        self.assertIn("notifica", self.textos(d))
+
+    def test_traco_declarado_funciona_com_pecas_da_grade_e_aceita_pelo_de_e_para(self):
+        d, g, a, b = self.cena()
+        c = g.peca(rf.servico, 2, 1, rotulo="C")
+        t = rf.traco(d, "opcional", "etapa que pode não rodar", estilo="dotted", cor=rf.CINZA_SETA, ponta="nenhuma")
+        self.assertIsNone(t(d, a, c, rotulo="x", pelo=[rf.vao_raias(1, 2)], de="s", para="n"))
+        t(d, a, b, de=("e", 0.3))
+        g.montar()
+        setas = self.setas(d)
+        self.assertEqual(len(setas), 2)
+        for s in setas:
+            self.assertEqual((s["strokeStyle"], s["strokeColor"], s["endArrowhead"]), ("dotted", rf.CINZA_SETA, None))
+
+    def test_traco_de_outro_doc_nao_se_usa(self):
+        d, outro = rf.Doc(), rf.Doc()
+        t = rf.traco(d, "opcional", "s", estilo="dotted", cor=rf.CINZA_SETA)
+        with self.assertRaisesRegex(ValueError, "outro Doc"):
+            t(outro, rf.servico(outro, 0, 0), rf.servico(outro, 300, 0))
+
+    def test_traco_que_repete_um_fixo_falha_dizendo_com_qual_colidiu(self):
+        casos = {"sincrono": ("solid", rf.PRETO), "assincrono": ("dotted", rf.PRETO),
+                 "relacao": ("dashed", rf.CINZA_SETA), "acesso_banco": ("solid", rf.LARANJA)}
+        for fixo, (estilo, cor) in casos.items():
+            with self.subTest(fixo):
+                with self.assertRaisesRegex(ValueError, f"traço fixo `{fixo}`"):
+                    rf.traco(rf.Doc(), "novo", "s", estilo=estilo, cor=cor)
+
+    def test_a_colisao_ignora_maiuscula_da_cor(self):
+        with self.assertRaisesRegex(ValueError, "traço fixo `acesso_banco`"):
+            rf.traco(rf.Doc(), "novo", "s", estilo="solid", cor=rf.LARANJA.lower())
+
+    def test_mudar_so_o_estilo_ou_so_a_cor_de_um_fixo_basta(self):
+        d = rf.Doc()
+        rf.traco(d, "a", "s", estilo="dashed", cor=rf.PRETO)
+        rf.traco(d, "b", "s", estilo="solid", cor=rf.CINZA_SETA)
+
+    def test_traco_que_repete_outro_declarado_falha(self):
+        d = rf.Doc()
+        rf.traco(d, "opcional", "s", estilo="dashed", cor="#2E7D32")
+        with self.assertRaisesRegex(ValueError, "traço declarado 'opcional'"):
+            rf.traco(d, "talvez", "s", estilo="dashed", cor="#2e7d32")
+
+    def test_nome_repetido_e_erro_mesmo_com_outra_caixa(self):
+        d = rf.Doc()
+        rf.traco(d, "opcional", "s", estilo="dashed", cor="#2E7D32")
+        with self.assertRaisesRegex(ValueError, "já foi declarado"):
+            rf.traco(d, " Opcional ", "outro sentido", estilo="dotted", cor="#1565C0")
+
+    def test_o_mesmo_nome_em_docs_diferentes_vale(self):
+        rf.traco(rf.Doc(), "opcional", "s", estilo="dashed", cor="#2E7D32")
+        rf.traco(rf.Doc(), "opcional", "s", estilo="dashed", cor="#2E7D32")
+
+    def test_declaracao_invalida_falha(self):
+        d = rf.Doc()
+        for kw in (dict(nome="", sentido="s"), dict(nome="x", sentido=" "),
+                   dict(nome="x", sentido="s", estilo="wavy"), dict(nome="x", sentido="s", cor="verde"),
+                   dict(nome="x", sentido="s", ponta="seta")):
+            with self.subTest(kw):
+                args = dict(nome="x", sentido="s", estilo="dashed", cor="#2E7D32") | kw
+                with self.assertRaises(ValueError):
+                    rf.traco(d, args.pop("nome"), args.pop("sentido"), **args)
+
+    def test_legenda_padrao_traz_sozinha_o_traco_usado_com_o_proprio_nome_e_a_amostra(self):
+        d, g, a, b = self.cena()
+        t = rf.traco(d, "opcional", "etapa que pode não rodar", estilo="dashed", cor="#2E7D32")
+        t(d, a, b)
+        g.legenda()
+        g.montar()
+        self.assertIn("opcional", self.textos(d))
+        amostras = [s for s in self.setas(d) if s["strokeColor"] == "#2E7D32"]
+        self.assertEqual(len(amostras), 2)                   # a seta da cena e a amostra da legenda
+        self.assertEqual({s["strokeStyle"] for s in amostras}, {"dashed"})
+
+    def test_traco_declarado_e_nao_usado_nao_entra_na_legenda(self):
+        d, g, a, b = self.cena()
+        rf.traco(d, "opcional", "s", estilo="dashed", cor="#2E7D32")
+        rf.sincrono(d, a, b)
+        g.legenda()
+        g.montar()
+        self.assertNotIn("opcional", self.textos(d))
+
+    def test_legenda_com_lista_aceita_o_traco_sozinho_ou_com_texto(self):
+        for item, esperado in ((None, "opcional"), ("Etapa opcional", "Etapa opcional")):
+            with self.subTest(item):
+                d, g, a, b = self.cena()
+                t = rf.traco(d, "opcional", "s", estilo="dashed", cor="#2E7D32")
+                t(d, a, b)
+                g.legenda([("sincrono", "Chamada"), t if item is None else (t, item)])
+                g.montar()
+                self.assertIn(esperado, self.textos(d))
+
+    def test_legenda_com_lista_que_esquece_o_traco_usado_falha_dizendo_qual(self):
+        d, g, a, b = self.cena()
+        t = rf.traco(d, "opcional", "s", estilo="dashed", cor="#2E7D32")
+        rf.traco(d, "nunca usado", "s", estilo="dotted", cor="#1565C0")
+        t(d, a, b)
+        g.legenda([("sincrono", "Chamada")])
+        with self.assertRaises(ValueError) as erro:
+            g.montar()
+        self.assertIn("'opcional'", str(erro.exception))
+        self.assertNotIn("nunca usado", str(erro.exception))
+
+    def test_legenda_livre_confere_o_traco_usado_ate_a_chamada(self):
+        d = rf.Doc()
+        a, b = rf.servico(d, 0, 0), rf.servico(d, 300, 0)
+        t = rf.traco(d, "opcional", "s", estilo="dashed", cor="#2E7D32")
+        rf.legenda(d, 0, 200, [("sincrono", "Chamada")])      # ainda não usado: passa
+        t(d, a, b)
+        with self.assertRaisesRegex(ValueError, "'opcional'"):
+            rf.legenda(d, 0, 400, [("sincrono", "Chamada")])
+        rf.legenda(d, 0, 400, [t])
+        rf.legenda(d, 0, 600)                                  # padrão: traz o traço sozinho
+
+    def test_a_legenda_cresce_para_o_traco_novo(self):
+        def altura_da_legenda(com_traco):
+            d, g, a, b = self.cena()
+            rf.sincrono(d, a, b)
+            if com_traco:
+                rf.traco(d, "opcional", "s", estilo="dashed", cor="#2E7D32")(d, a, b)
+            g.legenda()
+            g.montar()
+            return [e for e in d.els if e["type"] == "rectangle" and e["roundness"] and e["width"] > 100][-1]["height"]
+        self.assertEqual(altura_da_legenda(True) - altura_da_legenda(False), 38)
 
 
 class FormasExistentes(unittest.TestCase):
