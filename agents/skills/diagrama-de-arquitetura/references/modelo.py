@@ -43,13 +43,7 @@ rf.anotacao_seta(d, nota, api)
 # Se o `excalidraw check` acusar arrow_through_shape, declare o vão por onde a seta passa, em vez de pixel:
 #   rf.sincrono(d, a, c, pelo=[rf.vao_raias(1, 2)])
 
-g.legenda([  # só o que o diagrama usa; tipos aceitos: TIPOS_LEGENDA, em gerador.py
-    ("sincrono", "Chamada síncrona"),
-    ("assincrono", "Chamada assíncrona"),
-    ("acesso_banco", "Acesso ao banco"),
-    ("servico", "Serviço nosso"),
-    ("sistema_externo", "Sistema de terceiros"),
-    ("quantum", "Dentro ou fora do request"),
-])
+g.legenda()  # sem lista: sai do que o diagrama usou. Para trocar um texto, g.legenda([("servico", "Serviço nosso"), ...])
+#              com todo tipo usado; os tipos aceitos estão em TIPOS_LEGENDA, no gerador.py
 g.montar()
 rf.salvar_cena(d, Path(__file__).with_suffix(".excalidraw"))

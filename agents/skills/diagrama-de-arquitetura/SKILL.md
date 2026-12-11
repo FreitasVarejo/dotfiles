@@ -69,6 +69,11 @@ estão abaixo descem retas.
   e `opcional(d, a, b, rotulo="notifica")`. Ele entra sozinho na legenda, com o
   nome. Estilo ou cor o separam dos quatro; se repetir um, o gerador diz com qual
   colidiu.
+- **Legenda:** `g.legenda()`, sem lista. Ela sai do que o diagrama desenhou, traços
+  primeiro e depois as formas, com o texto padrão de cada tipo. Passe lista só
+  para trocar um texto ou a ordem, `g.legenda([("servico", "Container"), "banco"])`,
+  e então ela traz todo tipo usado e nenhum que não foi usado; o gerador diz qual
+  falta ou sobra.
 - **Fronteira** (rede, host, processo, síncrono contra assíncrono) é contêiner,
   declarada por membros: `g.fronteira(rf.quantum, [membros], "rótulo")`, ou
   `rf.host`.

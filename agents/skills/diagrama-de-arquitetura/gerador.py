@@ -43,6 +43,10 @@ SEM PIXEL: A GRADE (camada por cima das formas; o LEIAME.md tem o resto)
   g.montar()
   rf.salvar_cena(d, "meu.excalidraw")
 
+LEGENDA: `g.legenda()` (ou `rf.legenda(d, x, y)`, depois dos desenhos) mostra só o que a cena desenhou: cada conector
+fixo, cada traço declarado e cada forma que tem amostra, os traços primeiro, com o texto padrão do tipo. Uma lista
+`itens` serve para trocar um texto ou a ordem, e tem de trazer todo tipo usado e nenhum que não foi.
+
 TRAÇO NOVO: os quatro traços (síncrono, assíncrono, relação, acesso ao banco) têm sentido fixo; outro só existe
 declarado, com nome e sentido, e entra sozinho na legenda quando a cena o usa.
 
@@ -153,6 +157,7 @@ class Doc:
         self.grades = []    # Grade(d) se registra aqui; salvar_cena confere que foram montadas
         self.meta = {}      # id -> folga extra por lado (profundidade 3D, cópias empilhadas)
         self.tracos = {}    # nome (minúsculo) -> Traco declarado com `traco(d, ...)`
+        self.usados = set() # tipos de legenda (forma ou conector fixo) desenhados aqui; a legenda sem lista sai deles
         self._pilha = []
 
     def _id(self):
@@ -287,6 +292,7 @@ def _caixa3d(d, x, y, w, h, fundo, rotulo, prof=P, traco=TRACO, tam=16, raiz_bra
 
 def servico(d, x, y, w=120, h=90, rotulo="Serviço", cor=AZUL, prof=P, traco=TRACO):
     """Serviço: caixa 3D azul. (x, y, w, h) inclui a profundidade. Devolve a frente (onde a seta se prende)."""
+    _usa(d, "servico")
     with d.grupo():
         return _caixa3d(d, x, y, w, h, cor, rotulo, prof, traco)
 
@@ -295,12 +301,14 @@ def sistema_externo(d, x, y, w=160, h=90, rotulo="Sistema externo"):
     """Sistema externo (fora do que o diagrama descreve): a mesma caixa 3D do serviço, mas cinza-clara
     e de contorno cinza contínuo (o cinza tracejado é da relação que não é chamada, então o contorno não
     é tracejado). (x, y, w, h) inclui a profundidade. Devolve a frente (onde a seta se prende)."""
+    _usa(d, "sistema_externo")
     with d.grupo():
         return _caixa3d(d, x, y, w, h, CINZA_CLARO, rotulo, cor=CINZA_SETA)
 
 
 def servico_empilhado(d, x, y, w=120, h=90, rotulo="Serviço", copias=2, passo=12, cor=AZUL):
     """Serviço com instâncias: cópias brancas atrás, deslocadas para baixo e para a direita. Devolve a frente."""
+    _usa(d, "servico")
     with d.grupo():
         for k in range(copias, 0, -1):
             _caixa3d(d, x + k * passo, y + k * passo, w, h, BRANCO, "")
@@ -344,6 +352,7 @@ Completo = namedtuple("Completo", "frente cinza banco seta")
 def servico_completo(d, x, y, nome="Serviço", w=170, h=256, instancias=False):
     """Serviço completo: caixa 3D com o serviço cinza (2 módulos) e o banco, ligados por seta bidirecional.
     Devolve Completo(frente, cinza, banco, seta); a frente é o primeiro item."""
+    _usa(d, "servico")
     with d.grupo():
         if instancias:
             for k in (2, 1):
@@ -368,6 +377,7 @@ def servico_completo(d, x, y, nome="Serviço", w=170, h=256, instancias=False):
 
 def componente(d, x, y, w=120, h=36, rotulo="Componente", cor=BRANCO):
     """Componente ou módulo: caixa arredondada branca."""
+    _usa(d, "componente")
     r = d.retangulo(x, y, w, h, fundo=cor, raio=RAIO)
     d.rotular(r, rotulo)
     return r
@@ -375,7 +385,10 @@ def componente(d, x, y, w=120, h=36, rotulo="Componente", cor=BRANCO):
 
 def biblioteca_compartilhada(d, x, y, w=160, h=36, rotulo="nome_lib"):
     """Biblioteca compartilhada: caixa arredondada verde-clara."""
-    return componente(d, x, y, w, h, rotulo, VERDE_CLARO)
+    _usa(d, "biblioteca")
+    r = d.retangulo(x, y, w, h, fundo=VERDE_CLARO, raio=RAIO)
+    d.rotular(r, rotulo)
+    return r
 
 
 def servico_interno(d, x, y, w=150, h=120, rotulo="Serviço", modulos=2):
@@ -392,6 +405,7 @@ def servico_interno(d, x, y, w=150, h=120, rotulo="Serviço", modulos=2):
 
 def servico_plano(d, x, y, w=140, h=70, rotulo="Serviço"):
     """Serviço plano (diagramas de eventos): caixa arredondada azul."""
+    _usa(d, "servico_plano")
     r = d.retangulo(x, y, w, h, fundo=AZUL, raio=RAIO)
     d.rotular(r, rotulo)
     return r
@@ -399,6 +413,7 @@ def servico_plano(d, x, y, w=140, h=70, rotulo="Serviço"):
 
 def evento(d, x, y, w=130, h=50, rotulo="Evento", traco=TRACO):
     """Evento: caixa arredondada branca."""
+    _usa(d, "evento")
     r = d.retangulo(x, y, w, h, fundo=BRANCO, raio=RAIO, traco=traco)
     d.rotular(r, rotulo)
     return r
@@ -406,6 +421,7 @@ def evento(d, x, y, w=130, h=50, rotulo="Evento", traco=TRACO):
 
 def evento_iniciador(d, x, y, w=160, h=50, rotulo="Evento iniciador"):
     """Evento iniciador ou derivado: caixa arredondada verde com texto branco."""
+    _usa(d, "evento_iniciador")
     r = d.retangulo(x, y, w, h, fundo=VERDE, raio=RAIO)
     d.rotular(r, rotulo, cor=BRANCO)
     return r
@@ -426,6 +442,7 @@ def _cilindro(d, x, y, w, h, rotulo, corpo, tampa, cor_texto, traco, estilo="sol
 
 def banco(d, x, y, w=140, h=90, rotulo="Banco de dados", traco=TRACO, tam=16):
     """Banco de dados: cilindro azul de duas cores. Devolve o retângulo invisível que cobre a forma."""
+    _usa(d, "banco")
     return _cilindro(d, x, y, w, h, rotulo, AZUL_BANCO, AZUL_TAMPA, BRANCO, traco, tam=tam)
 
 
@@ -436,6 +453,7 @@ def schema(d, x, y, w=110, h=80, rotulo="Schema"):
 
 def canal(d, x, y, w=110, h=44, rotulo="", traco=TRACO):
     """Canal de eventos: tubo azul com a ponta direita clara e a seta cinza fina acima. Devolve o tubo."""
+    _usa(d, "canal")
     th = round(h * 0.5)
     ty = y + h - th
     with d.grupo():
@@ -460,6 +478,7 @@ def canal_em_caixa(d, x, y, w=170, h=76):
 
 def triangulo(d, x, y, w=30, h=27):
     """Triângulo vermelho (mudança ou risco). Devolve a âncora invisível, onde a seta se prende."""
+    _usa(d, "triangulo")
     with d.grupo():
         d.poligono([(x, y + h), (x + w / 2, y), (x + w, y + h)], VERMELHO)
         return d.ancora(x, y, w, h)
@@ -482,6 +501,7 @@ def titulo(d, x, y, texto, subtitulo=""):
 
 def documento(d, x, y, w=44, h=54, rotulo=""):
     """Documento ou payload: página com canto dobrado e linhas de texto."""
+    _usa(d, "documento")
     c = min(w, h) * 0.32
     with d.grupo():
         d.poligono([(x, y), (x + w - c, y), (x + w, y + c), (x + w, y + h), (x, y + h)], BRANCO)
@@ -512,6 +532,7 @@ def tabela(d, x, y, w=90, h=66, rotulo="", pos_rotulo="baixo"):
 
 def pessoa(d, x, y, w=72, h=72, rotulo=""):
     """Pessoa ou ator, com laptop, dentro de um quadrado branco arredondado. Devolve o quadrado."""
+    _usa(d, "pessoa")
     s = w / 70
     X = lambda v: x + v * s  # noqa: E731
     Y = lambda v: y + v * s  # noqa: E731
@@ -574,6 +595,7 @@ def marcador_interrogacao(d, x, y, tam=44):
 def quantum(d, x, y, w=280, h=150, rotulo="Quantum", va="top"):
     """Fronteira de quantum ou contexto: moldura TRACEJADA fina, sem preenchimento, rótulo no topo (`va="bottom"`
     o põe embaixo, para as setas que sobem não passarem por ele). Não confundir com host (moldura cinza contínua)."""
+    _usa(d, "quantum")
     r = d.retangulo(x, y, w, h, raio=RAIO + 2, traco=2, estilo="dashed")
     d.rotular(r, rotulo, va=va)
     return r
@@ -582,6 +604,7 @@ def quantum(d, x, y, w=280, h=150, rotulo="Quantum", va="top"):
 def host(d, x, y, w=300, h=180, rotulo="Host", va="top"):
     """Host (máquina, VM, nó): moldura CINZA de traço contínuo e grosso, rótulo no topo (ou embaixo, `va="bottom"`).
     Desenhe antes do conteúdo. Não confundir com quantum (tracejado preto)."""
+    _usa(d, "host")
     r = d.retangulo(x, y, w, h, cor=CINZA_SETA, traco=4, raio=RAIO)
     d.rotular(r, rotulo, cor=TEXTO_NOTA, va=va)
     return r
@@ -590,6 +613,7 @@ def host(d, x, y, w=300, h=180, rotulo="Host", va="top"):
 def volume(d, x, y, w=64, h=50, rotulo="", pos_rotulo="baixo"):
     """Volume ou pasta: ícone de pasta (aba no canto superior esquerdo). Devolve o corpo da pasta.
     `pos_rotulo`: "baixo" (padrão), "cima", "esq" ou "dir"; escolha o lado por onde nenhuma seta passa."""
+    _usa(d, "volume")
     th = h * 0.22
     with d.grupo():
         d.poligono([(x, y + th), (x, y), (x + w * 0.38, y), (x + w * 0.48, y + th)], BRANCO)
@@ -600,6 +624,7 @@ def volume(d, x, y, w=64, h=50, rotulo="", pos_rotulo="baixo"):
 
 def estado(d, x, y, w=130, h=46, rotulo="Estado"):
     """Estado: caixa arredondada branca."""
+    _usa(d, "estado")
     r = d.retangulo(x, y, w, h, fundo=BRANCO, raio=RAIO)
     d.rotular(r, rotulo)
     return r
@@ -608,6 +633,7 @@ def estado(d, x, y, w=130, h=46, rotulo="Estado"):
 def parada(d, x, y, w=150, h=50, rotulo="Parada"):
     """Parada: estado terminal de falha, onde o fluxo morre sem completar. Um retângulo só, de cantos retos
     (todo o resto é arredondado), vermelho, contorno grosso e texto branco; a seta se prende a ele."""
+    _usa(d, "parada")
     r = d.retangulo(x, y, w, h, fundo=VERMELHO, cor=VERMELHO_ESCURO, traco=4)
     d.rotular(r, rotulo, cor=BRANCO)
     return r
@@ -615,11 +641,13 @@ def parada(d, x, y, w=150, h=50, rotulo="Parada"):
 
 def estado_inicial(d, x, y, tam=26):
     """Estado inicial: círculo preto cheio."""
+    _usa(d, "estado_inicial")
     return d.elipse(x, y, tam, tam, fundo=PRETO)
 
 
 def estado_final(d, x, y, tam=34):
     """Estado final em 'alvo': círculo com anel. Devolve o círculo externo."""
+    _usa(d, "estado_final")
     with d.grupo():
         e = d.elipse(x, y, tam, tam, fundo=BRANCO)
         k = tam * 0.26
@@ -629,39 +657,95 @@ def estado_final(d, x, y, tam=34):
 
 def decisao(d, x, y, w=150, h=90, rotulo="Decisão?"):
     """Decisão ou portão: losango branco."""
+    _usa(d, "decisao")
     r = d.losango(x, y, w, h)
     d.rotular(r, rotulo)
     return r
 
 
+# ---------------------------------------------------------------- traços fixos
+
+# Os quatro traços fixos: uma tabela só para o visual. Os conectores, a amostra da legenda, a entrada da biblioteca
+# e a colisão do traço declarado leem daqui. `sentido` é o que o traço quer dizer; o resto é o que `_seta` recebe.
+TRACOS_FIXOS = {
+    "sincrono": dict(sentido="chamada síncrona", estilo="solid", cor=PRETO, largura=TRACO_LINHA, ini=None, fim="triangle"),
+    "assincrono": dict(sentido="chamada assíncrona", estilo="dotted", cor=PRETO, largura=TRACO_LINHA, ini=None, fim="triangle"),
+    "relacao": dict(sentido="relação que não é chamada", estilo="dashed", cor=CINZA_SETA, largura=1, ini=None, fim=None),
+    "acesso_banco": dict(sentido="acesso ao banco", estilo="solid", cor=LARANJA, largura=8, ini=None, fim="triangle"),
+}
+LARGURA_ANOTACAO = 1.5   # a seta de anotação não é um dos quatro traços: é só o ponteiro de uma nota
+
+
+def _visual(nome):
+    """O que `_seta` recebe (cor, largura, estilo, ini, fim) para um conector fixo. O bidirecional é o síncrono
+    com ponta nas duas extremidades."""
+    t = TRACOS_FIXOS["sincrono" if nome == "bidirecional" else nome]
+    v = {k: t[k] for k in ("cor", "largura", "estilo", "ini", "fim")}
+    if nome == "bidirecional":
+        v["ini"] = "triangle"
+    return v
+
+
+def _usa(d, tipo):
+    """Registra no Doc que a forma ou o conector fixo `tipo` foi desenhado: é o que a legenda sem lista mostra."""
+    d.usados.add(tipo)
+
+
 # ---------------------------------------------------------------- legenda
 
-ITENS_LEGENDA = [
-    ("sincrono", "Chamada síncrona"),
-    ("assincrono", "Chamada assíncrona"),
-    ("servico", "Serviço"),
-    ("banco", "Banco de dados"),
-    ("evento", "Evento"),
-    ("canal", "Canal de eventos"),
-]
-TIPOS_LEGENDA = (
-    "sincrono assincrono bidirecional acesso_banco relacao servico banco evento evento_iniciador canal "
-    "componente biblioteca estado estado_inicial estado_final decisao host volume documento pessoa "
-    "triangulo quantum servico_plano sistema_externo parada"
-).split()
+# O texto de cada tipo de legenda, na ordem em que a legenda os mostra: os traços primeiro, depois as formas.
+# Sem `itens`, a legenda mostra os tipos usados na cena, com estes textos. Título, anotação, marcadores, schema,
+# tabela, camadas e `anotacao_seta` não têm amostra: ficam de fora.
+TEXTO_LEGENDA = {
+    "sincrono": "Chamada síncrona",
+    "assincrono": "Chamada assíncrona",
+    "bidirecional": "Chamada síncrona nos dois sentidos",
+    "acesso_banco": "Acesso ao banco",
+    "relacao": "Relação (não é chamada)",
+    "servico": "Serviço",
+    "servico_plano": "Serviço plano",
+    "sistema_externo": "Sistema externo",
+    "componente": "Componente",
+    "biblioteca": "Biblioteca compartilhada",
+    "banco": "Banco de dados",
+    "evento": "Evento",
+    "evento_iniciador": "Evento iniciador",
+    "canal": "Canal de eventos",
+    "estado": "Estado",
+    "estado_inicial": "Estado inicial",
+    "estado_final": "Estado final",
+    "parada": "Parada (falha)",
+    "decisao": "Decisão",
+    "quantum": "Fronteira de quantum",
+    "host": "Host",
+    "volume": "Volume",
+    "documento": "Documento",
+    "pessoa": "Pessoa ou ator",
+    "triangulo": "Mudança ou risco",
+}
+TIPOS_LEGENDA = tuple(TEXTO_LEGENDA)
+TIPOS_TRACO = ("sincrono", "assincrono", "bidirecional", "acesso_banco", "relacao")
+
+
+LARGURA_MAX_AMOSTRA = 6   # a miniatura de um traço grosso (o laranja tem 8) não passa disto: cabe na caixa 56x30
 
 
 def _amostra(d, tipo, x, y):
-    """Desenha a miniatura de `tipo` na caixa 56x30 que começa em (x, y)."""
+    """Desenha a miniatura de `tipo` na caixa 56x30 que começa em (x, y). As formas que a miniatura chama não
+    contam como usadas na cena."""
+    antes = set(d.usados)
+    try:
+        _miniatura(d, tipo, x, y)
+    finally:
+        d.usados = antes
+
+
+def _miniatura(d, tipo, x, y):
     cy = y + 15
-    if isinstance(tipo, Traco):
-        _seta(d, [(x, cy), (x + 54, cy)], **tipo.estilo)
-    elif tipo in ("sincrono", "assincrono", "bidirecional", "acesso_banco", "relacao"):
-        e = {
-            "sincrono": dict(), "assincrono": dict(estilo="dotted"), "bidirecional": dict(ini="triangle"),
-            "acesso_banco": dict(cor=LARANJA, largura=6), "relacao": dict(cor=CINZA_SETA, largura=1, fim=None, estilo="dashed"),
-        }[tipo]
-        _seta(d, [(x, cy), (x + 54, cy)], **e)
+    if isinstance(tipo, Traco) or tipo in TIPOS_TRACO:
+        v = dict(tipo.estilo if isinstance(tipo, Traco) else _visual(tipo))
+        v["largura"] = min(v["largura"], LARGURA_MAX_AMOSTRA)
+        _seta(d, [(x, cy), (x + 54, cy)], **v)
     elif tipo == "servico":
         servico(d, x + 2, y + 1, 48, 34, "", prof=7, traco=1.5)
     elif tipo == "sistema_externo":
@@ -708,24 +792,52 @@ def _amostra(d, tipo, x, y):
 
 
 def _itens_da_legenda(d, itens):
-    """Resolve os itens da legenda em [(tipo ou Traco, texto)]. Sem `itens`, vale o padrão mais todo traço
-    declarado e usado na cena até agora. Com uma lista, o `Traco` sozinho vale com o próprio nome, e um traço
-    declarado e usado que falte nela é erro."""
-    usados = [t for t in d.tracos.values() if t.usos]
+    """Resolve os itens da legenda em [(tipo ou Traco, texto)]. Sem `itens`, sai do que foi desenhado no Doc:
+    os traços (fixos, depois os declarados), depois as formas, na ordem de TEXTO_LEGENDA. Com uma lista, ela
+    tem de trazer exatamente o que foi usado: tipo usado que falte nela é erro, e tipo listado que a cena não
+    usa também. Cada item é (tipo, texto), o tipo sozinho (com o texto padrão) ou o `Traco` (com o próprio nome)."""
+    usados = (
+        [t for t in TIPOS_TRACO if t in d.usados] + [t for t in d.tracos.values() if t.usos]
+        + [t for t in TEXTO_LEGENDA if t not in TIPOS_TRACO and t in d.usados]
+    )
     if not itens:
-        return list(ITENS_LEGENDA) + [(t, t.nome) for t in usados]
-    lista = [(i, i.nome) if isinstance(i, Traco) else i for i in itens]
-    for tipo, _ in lista:
-        if isinstance(tipo, Traco) and tipo.doc is not d:
-            raise ValueError(f"o traço {tipo.nome!r} foi declarado em outro Doc")
-    presentes = {id(tipo) for tipo, _ in lista}
-    faltam = [t.nome for t in usados if id(t) not in presentes]
-    if faltam:
-        raise ValueError(
-            f"a legenda não traz o traço declarado e usado na cena: {', '.join(map(repr, faltam))}; "
-            "acrescente-o aos itens (o próprio traço, ou (traço, texto))"
-        )
+        lista = [(t, t.nome if isinstance(t, Traco) else TEXTO_LEGENDA[t]) for t in usados]
+    else:
+        lista = []
+        for i in itens:
+            tipo, texto = (i, None) if isinstance(i, (str, Traco)) else i
+            if isinstance(tipo, Traco):
+                if tipo.doc is not d:
+                    raise ValueError(f"o traço {tipo.nome!r} foi declarado em outro Doc")
+                texto = texto or tipo.nome
+            elif tipo not in TEXTO_LEGENDA:
+                raise ValueError(f"tipo de legenda desconhecido: {tipo!r} (use um de {', '.join(TIPOS_LEGENDA)})")
+            else:
+                texto = texto or TEXTO_LEGENDA[tipo]
+            lista.append((tipo, texto))
+        tipos = [t for t, _ in lista]
+        repetidos = [t for k, t in enumerate(tipos) if t in tipos[:k]]
+        if repetidos:
+            raise ValueError(f"a legenda lista {_nomes(repetidos)} mais de uma vez")
+        faltam = [t for t in usados if t not in tipos]
+        if faltam:
+            raise ValueError(
+                f"a legenda não traz o que a cena usa: {_nomes(faltam)}; acrescente-o aos itens "
+                "(ou tire a lista: sem ela, a legenda sai do que foi usado)"
+            )
+        sobram = [t for t in tipos if t not in usados]
+        if sobram:
+            raise ValueError(
+                f"a legenda lista o que a cena não usa: {_nomes(sobram)}; tire-o dos itens "
+                "(a legenda leva só o que foi usado; chame-a depois de desenhar)"
+            )
+    if not lista:
+        raise ValueError("a legenda não tem o que mostrar: nada que ela cubra foi desenhado antes dela")
     return lista
+
+
+def _nomes(tipos):
+    return ", ".join(repr(t.nome if isinstance(t, Traco) else t) for t in tipos)
 
 
 def _tam_legenda(itens, titulo="Legenda"):
@@ -734,11 +846,15 @@ def _tam_legenda(itens, titulo="Legenda"):
 
 
 def legenda(d, x, y, itens=None, titulo="Legenda"):
-    """Legenda (o livro manda pôr em todo diagrama ambíguo). `itens` é uma lista de (tipo, texto), em que o
-    tipo é um de TIPOS_LEGENDA ou um traço declarado (`traco(d, ...)`); o traço também vale sozinho, com o
-    próprio nome. Sem lista, vale o padrão (síncrona, assíncrona, serviço, banco, evento, canal) mais os
-    traços declarados já usados. Com lista, traço declarado e usado que falte nela é erro. Chame depois dos
-    conectores: só conta o traço usado até aqui."""
+    """Legenda (o livro manda pôr em todo diagrama ambíguo), só com o que a cena usou: cada conector fixo, cada
+    traço declarado e cada forma de TEXTO_LEGENDA desenhados no `Doc` até aqui, os traços primeiro, com o texto
+    padrão do tipo. Chame depois dos desenhos: só conta o que já foi desenhado (na `Grade`, `g.legenda()` já vê
+    tudo, porque monta no `montar()`).
+
+    `itens` só serve para trocar o texto de um tipo ou a ordem: uma lista de (tipo, texto), em que o tipo é um de
+    TIPOS_LEGENDA ou um traço declarado (`traco(d, ...)`); o tipo ou o traço sozinho vale com o texto padrão.
+    Com lista, ela tem de trazer exatamente o que foi usado: tipo usado que falte nela dá erro dizendo qual, e
+    tipo listado que a cena não usa também."""
     itens = _itens_da_legenda(d, itens)
     passo = 38
     w, h = _tam_legenda(itens, titulo)
@@ -946,48 +1062,47 @@ def sincrono(d, a, b, rotulo="", de=None, para=None, via=(), curva=False, pelo=(
     `via` = pontos intermediários (cotovelos retos; `curva=True` os arredonda). Prende a seta a `a` e `b`;
     `rotulo` fica preso à seta. Entre peças de uma Grade, `a` e `b` são as peças (a seta se desenha em
     `Grade.montar()`) e `pelo=[vao_cols(1, 2), vao_raias(2, 3)]` desvia a seta pelos vãos, em vez de `via`."""
-    return _conector(d, a, b, rotulo, de, para, via, curva=curva, pelo=pelo)
+    _usa(d, "sincrono")
+    return _conector(d, a, b, rotulo, de, para, via, curva=curva, pelo=pelo, **_visual("sincrono"))
 
 
 def assincrono(d, a, b, rotulo="", de=None, para=None, via=(), curva=False, pelo=()):
     """Chamada assíncrona: linha pontilhada preta com ponta. Mesmos parâmetros de `sincrono`."""
-    return _conector(d, a, b, rotulo, de, para, via, curva=curva, pelo=pelo, estilo="dotted")
+    _usa(d, "assincrono")
+    return _conector(d, a, b, rotulo, de, para, via, curva=curva, pelo=pelo, **_visual("assincrono"))
 
 
 def bidirecional(d, a, b, rotulo="", de=None, para=None, via=(), curva=False, pelo=()):
     """Chamada síncrona nos dois sentidos: linha cheia com ponta nas duas extremidades."""
-    return _conector(d, a, b, rotulo, de, para, via, curva=curva, pelo=pelo, ini="triangle")
+    _usa(d, "bidirecional")
+    return _conector(d, a, b, rotulo, de, para, via, curva=curva, pelo=pelo, **_visual("bidirecional"))
 
 
 def anotacao_seta(d, a, b, rotulo="", de=None, para=None, via=(), curva=False, pelo=()):
-    """Seta fina de anotação (da anotação para o que ela comenta): reta, na diagonal se preciso."""
-    return _conector(d, a, b, rotulo, de, para, via, curva=curva, pelo=pelo, reta=True, largura=1.5)
+    """Seta fina de anotação (da anotação para o que ela comenta): reta, na diagonal se preciso. Não entra na
+    legenda: é só o ponteiro de uma nota."""
+    return _conector(d, a, b, rotulo, de, para, via, curva=curva, pelo=pelo, reta=True, largura=LARGURA_ANOTACAO)
 
 
 def acesso_banco(d, a, b, rotulo="", de=None, para=None, via=(), curva=False, pelo=()):
     """Acesso ao banco: seta laranja grossa."""
-    return _conector(d, a, b, rotulo, de, para, via, curva=curva, pelo=pelo, cor=LARANJA, largura=8)
+    _usa(d, "acesso_banco")
+    return _conector(d, a, b, rotulo, de, para, via, curva=curva, pelo=pelo, **_visual("acesso_banco"))
 
 
 def relacao(d, a, b, rotulo="", de=None, para=None, via=(), curva=False, pelo=()):
     """Relação que não é chamada (montagem, dependência opcional): linha cinza fina tracejada, sem ponta.
     O pontilhado preto continua sendo assíncrono."""
-    return _conector(d, a, b, rotulo, de, para, via, curva=curva, pelo=pelo, cor=CINZA_SETA, largura=1, estilo="dashed", fim=None)
+    _usa(d, "relacao")
+    return _conector(d, a, b, rotulo, de, para, via, curva=curva, pelo=pelo, **_visual("relacao"))
 
 
 # ---------------------------------------------------------------- traço declarado
 #
-# Os quatro traços da biblioteca têm sentido fixo. Um traço novo só existe declarado, com nome e sentido; ele
-# não pode repetir o visual (estilo de linha e cor) de um fixo nem de outro declarado, e entra sozinho na
-# legenda quando a cena o usa.
+# Os quatro traços da biblioteca (TRACOS_FIXOS) têm sentido fixo. Um traço novo só existe declarado, com nome e
+# sentido; ele não pode repetir o visual (estilo de linha e cor) de um fixo nem de outro declarado, e entra
+# sozinho na legenda quando a cena o usa.
 
-# Os quatro fixos: conector -> (sentido, estilo da linha, cor). Os conectores acima desenham isto; um teste confere.
-TRACOS_FIXOS = {
-    "sincrono": ("chamada síncrona", "solid", PRETO),
-    "assincrono": ("chamada assíncrona", "dotted", PRETO),
-    "relacao": ("relação que não é chamada", "dashed", CINZA_SETA),
-    "acesso_banco": ("acesso ao banco", "solid", LARANJA),
-}
 ESTILOS_LINHA = ("solid", "dashed", "dotted")
 PONTAS = {"fim": (None, "triangle"), "ambas": ("triangle", "triangle"), "nenhuma": (None, None)}
 
@@ -1020,8 +1135,8 @@ def traco(d, nome, sentido, *, estilo, cor, ponta="fim", largura=TRACO_LINHA):
     `nome` aparece na legenda; `sentido` diz o que o traço significa e fica no script. `estilo` é "solid",
     "dashed" ou "dotted"; `cor` é "#RRGGBB"; `ponta` é "fim" (padrão), "ambas" ou "nenhuma". Um traço, um
     sentido: o par (estilo, cor) não pode ser o de um traço fixo (cheio preto, pontilhado preto, tracejado cinza,
-    cheio laranja) nem o de outro declarado, e o nome não se repete. Os fixos e os declarados usados entram na
-    legenda (ver `legenda`)."""
+    cheio laranja) nem o de outro declarado, e o nome não se repete. O declarado e usado entra na legenda (ver
+    `legenda`)."""
     for k, v in (("nome", nome), ("sentido", sentido)):
         if not isinstance(v, str) or not v.strip():
             raise ValueError(f"o traço precisa de {k}: texto não vazio (veio {v!r})")
@@ -1034,10 +1149,10 @@ def traco(d, nome, sentido, *, estilo, cor, ponta="fim", largura=TRACO_LINHA):
     chave = nome.strip().casefold()
     if chave in d.tracos:
         raise ValueError(f"o traço {nome!r} já foi declarado neste Doc: um nome, um sentido")
-    for fixo, (sent, est, c) in TRACOS_FIXOS.items():
-        if (estilo, cor.lower()) == (est, c.lower()):
+    for fixo, t in TRACOS_FIXOS.items():
+        if (estilo, cor.lower()) == (t["estilo"], t["cor"].lower()):
             raise ValueError(
-                f"o traço {nome!r} repete o visual do traço fixo `{fixo}` ({sent}: {est}, {c}): "
+                f"o traço {nome!r} repete o visual do traço fixo `{fixo}` ({t['sentido']}: {t['estilo']}, {t['cor']}): "
                 "mude o estilo ou a cor, porque cada traço tem um sentido só"
             )
     for outro in d.tracos.values():
@@ -1573,6 +1688,14 @@ class Grade:
 # ---------------------------------------------------------------- biblioteca
 
 
+def _legenda_modelo(d):
+    """A entrada da biblioteca: uma legenda de modelo (síncrono, assíncrono, serviço, banco, evento, canal). Como a
+    legenda leva só o que a cena usou e este Doc está vazio, marca esses tipos como usados antes de desenhá-la."""
+    for tipo in ("sincrono", "assincrono", "servico", "banco", "evento", "canal"):
+        _usa(d, tipo)
+    return legenda(d, 0, 0)
+
+
 def _entradas():
     """Lista de (nome, função que desenha em um Doc novo) de todas as formas da biblioteca."""
     def seta_livre(**kw):
@@ -1615,15 +1738,15 @@ def _entradas():
         ("Decisão / portão (losango)", lambda d: decisao(d, 0, 0)),
         ("Host (moldura cinza contínua)", lambda d: host(d, 0, 0)),
         ("Volume / pasta", lambda d: volume(d, 0, 0)),
-        ("Conector síncrono", seta_livre()),
-        ("Conector assíncrono", seta_livre(estilo="dotted")),
-        ("Conector bidirecional", seta_livre(ini="triangle")),
-        ("Conector de anotação", lambda d: _seta(d, [(0, 0), (80, 0)], largura=1.5)),
-        ("Acesso ao banco (seta laranja)", seta_livre(cor=LARANJA, largura=8)),
-        ("Relação (tracejada cinza, sem ponta)", seta_livre(cor=CINZA_SETA, largura=1, estilo="dashed", fim=None)),
+        ("Conector síncrono", seta_livre(**_visual("sincrono"))),
+        ("Conector assíncrono", seta_livre(**_visual("assincrono"))),
+        ("Conector bidirecional", seta_livre(**_visual("bidirecional"))),
+        ("Conector de anotação", lambda d: _seta(d, [(0, 0), (80, 0)], largura=LARGURA_ANOTACAO)),
+        ("Acesso ao banco (seta laranja)", seta_livre(**_visual("acesso_banco"))),
+        ("Relação (tracejada cinza, sem ponta)", seta_livre(**_visual("relacao"))),
         ("Anotação (texto cinza-escuro)", lambda d: anotacao(d, 0, 0, "Anotação")),
         ("Título", lambda d: titulo(d, 0, 0, "Título do diagrama")),
-        ("Legenda (key)", lambda d: legenda(d, 0, 0)),
+        ("Legenda (key)", _legenda_modelo),
     ]
     return E
 
@@ -1741,7 +1864,7 @@ def exemplo():
     # sistema externo: o Pagamento chama um gateway que não é nosso
     gw = sistema_externo(d, 1130, 640, 160, 90, "Gateway\nde cartão")
     sincrono(d, fr, gw, rotulo="síncrono", de="e", para="w")
-    legenda(d, 760, 760, ITENS_LEGENDA + [("sistema_externo", "Sistema externo")])
+    legenda(d, 760, 760)                                # sem lista: sai do que a cena usou
     return d
 
 
@@ -1776,7 +1899,7 @@ def exemplo_estados():
     legenda(d, 40, 480, [
         ("sincrono", "Transição"), ("assincrono", "Evento"), ("relacao", "Montagem (não é chamada)"),
         ("estado", "Estado"), ("estado_inicial", "Estado inicial"), ("estado_final", "Estado final"),
-        ("parada", "Parada (falha)"),
+        ("parada", "Parada (falha)"), ("servico_plano", "Serviço"),
         ("decisao", "Decisão"), ("host", "Host"), ("volume", "Volume"),
     ])
     return d

@@ -1,8 +1,9 @@
 """A camada de grade do gerador da skill diagrama-de-arquitetura: o agente declara raia e coluna, o
 gerador calcula as coordenadas. Cobre as medidas de coluna e raia, o span, a rota pelos vãos, as
 fronteiras por membros (inclusive o erro de peça intrusa) e o vão que cresce sozinho até caber o que passa
-por ele. Cobre também o traço declarado: o par (estilo, cor) que não repete um fixo, o nome único e a
-legenda que o traz sozinha."""
+por ele. Cobre também o traço declarado (o par (estilo, cor) que não repete um fixo, o nome único) e a
+legenda, que sai do que a cena usou: sem lista mostra exatamente os tipos desenhados, e com lista exige
+exatamente esses."""
 
 import importlib.util
 import sys
@@ -117,7 +118,7 @@ class TamanhoDaGrade(unittest.TestCase):
         d, g = nova()
         g.titulo("T", "sub")
         p = g.peca(rf.componente, 1, 1, rotulo="a")
-        g.legenda([("sincrono", "Chamada")], pos="baixo-dir")
+        g.legenda(pos="baixo-dir")
         g.montar()
         textos = {e["text"]: e for e in d.els if e["type"] == "text" and not e["containerId"]}
         self.assertLess(textos["T"]["y"] + textos["T"]["height"], p.caixa[1])
@@ -527,13 +528,37 @@ class TracoDeclarado(unittest.TestCase):
         return [e["text"] for e in d.els if e["type"] == "text"]
 
     def test_os_quatro_fixos_desenham_o_que_a_tabela_declara(self):
-        for nome, (_, estilo, cor) in rf.TRACOS_FIXOS.items():
+        for nome, t in rf.TRACOS_FIXOS.items():
             with self.subTest(nome):
                 d = rf.Doc()
                 a, b = rf.servico(d, 0, 0), rf.servico(d, 300, 0)
                 getattr(rf, nome)(d, a, b)
                 seta = self.setas(d)[0]
-                self.assertEqual((seta["strokeStyle"], seta["strokeColor"].lower()), (estilo, cor.lower()))
+                self.assertEqual(
+                    (seta["strokeStyle"], seta["strokeColor"], seta["strokeWidth"], seta["startArrowhead"],
+                     seta["endArrowhead"]),
+                    (t["estilo"], t["cor"], t["largura"], t["ini"], t["fim"]))
+
+    def test_a_tabela_tem_so_os_quatro_e_o_bidirecional_e_o_sincrono_com_ponta_dupla(self):
+        self.assertEqual(set(rf.TRACOS_FIXOS), {"sincrono", "assincrono", "relacao", "acesso_banco"})
+        d = rf.Doc()
+        rf.bidirecional(d, rf.servico(d, 0, 0), rf.servico(d, 300, 0))
+        seta = self.setas(d)[0]
+        t = rf.TRACOS_FIXOS["sincrono"]
+        self.assertEqual((seta["strokeStyle"], seta["strokeColor"], seta["strokeWidth"]), (t["estilo"], t["cor"], t["largura"]))
+        self.assertEqual((seta["startArrowhead"], seta["endArrowhead"]), ("triangle", "triangle"))
+
+    def test_a_amostra_da_legenda_le_da_mesma_tabela(self):
+        for nome in (*rf.TRACOS_FIXOS, "bidirecional"):
+            with self.subTest(nome):
+                d = rf.Doc()
+                v = rf._visual(nome)
+                rf._amostra(d, nome, 0, 0)
+                seta = self.setas(d)[0]
+                self.assertEqual(
+                    (seta["strokeStyle"], seta["strokeColor"], seta["startArrowhead"], seta["endArrowhead"]),
+                    (v["estilo"], v["cor"], v["ini"], v["fim"]))
+                self.assertEqual(seta["strokeWidth"], min(v["largura"], rf.LARGURA_MAX_AMOSTRA))
 
     def test_traco_declarado_desenha_com_o_proprio_estilo_cor_e_ponta_entre_formas_soltas(self):
         d = rf.Doc()
@@ -632,7 +657,7 @@ class TracoDeclarado(unittest.TestCase):
                 d, g, a, b = self.cena()
                 t = rf.traco(d, "opcional", "s", estilo="dashed", cor="#2E7D32")
                 t(d, a, b)
-                g.legenda([("sincrono", "Chamada"), t if item is None else (t, item)])
+                g.legenda([("servico", "Serviço"), t if item is None else (t, item)])
                 g.montar()
                 self.assertIn(esperado, self.textos(d))
 
@@ -641,7 +666,7 @@ class TracoDeclarado(unittest.TestCase):
         t = rf.traco(d, "opcional", "s", estilo="dashed", cor="#2E7D32")
         rf.traco(d, "nunca usado", "s", estilo="dotted", cor="#1565C0")
         t(d, a, b)
-        g.legenda([("sincrono", "Chamada")])
+        g.legenda([("servico", "Serviço")])
         with self.assertRaises(ValueError) as erro:
             g.montar()
         self.assertIn("'opcional'", str(erro.exception))
@@ -651,12 +676,12 @@ class TracoDeclarado(unittest.TestCase):
         d = rf.Doc()
         a, b = rf.servico(d, 0, 0), rf.servico(d, 300, 0)
         t = rf.traco(d, "opcional", "s", estilo="dashed", cor="#2E7D32")
-        rf.legenda(d, 0, 200, [("sincrono", "Chamada")])      # ainda não usado: passa
+        rf.legenda(d, 0, 200, [("servico", "Serviço")])       # o traço ainda não foi usado: passa
         t(d, a, b)
         with self.assertRaisesRegex(ValueError, "'opcional'"):
-            rf.legenda(d, 0, 400, [("sincrono", "Chamada")])
-        rf.legenda(d, 0, 400, [t])
-        rf.legenda(d, 0, 600)                                  # padrão: traz o traço sozinho
+            rf.legenda(d, 0, 400, [("servico", "Serviço")])
+        rf.legenda(d, 0, 400, [("servico", "Serviço"), t])
+        rf.legenda(d, 0, 600)                                  # sem lista: traz o traço sozinho
 
     def test_a_legenda_cresce_para_o_traco_novo(self):
         def altura_da_legenda(com_traco):
@@ -668,6 +693,220 @@ class TracoDeclarado(unittest.TestCase):
             g.montar()
             return [e for e in d.els if e["type"] == "rectangle" and e["roundness"] and e["width"] > 100][-1]["height"]
         self.assertEqual(altura_da_legenda(True) - altura_da_legenda(False), 38)
+
+
+class LegendaDoQueFoiUsado(unittest.TestCase):
+    """A legenda sem lista mostra exatamente os tipos que a cena desenhou (traços primeiro, depois as formas);
+    com lista, ela tem de trazer exatamente esses."""
+
+    @staticmethod
+    def textos(d):
+        """Os textos da legenda, na ordem: os que vêm depois do título "Legenda"."""
+        ts = [e["text"] for e in d.els if e["type"] == "text"]
+        return ts[ts.index("Legenda") + 1:]
+
+    @staticmethod
+    def tipos(d, itens=None):
+        return [t.nome if isinstance(t, rf.Traco) else t for t, _ in rf._itens_da_legenda(d, itens)]
+
+    def cena(self):
+        d, g = nova()
+        a = g.peca(rf.servico, 1, 1, rotulo="A")
+        b = g.peca(rf.banco, 1, 2, rotulo="B")
+        return d, g, a, b
+
+    def test_sem_lista_mostra_exatamente_os_tipos_usados_com_os_textos_de_sempre(self):
+        d, g, a, b = self.cena()
+        rf.acesso_banco(d, a, b)
+        rf.sincrono(d, a, b)
+        g.legenda()
+        g.montar()
+        self.assertEqual(self.textos(d), ["Chamada síncrona", "Acesso ao banco", "Serviço", "Banco de dados"])
+
+    def test_tipo_nao_usado_fica_fora_da_legenda(self):
+        d, g, a, b = self.cena()
+        rf.sincrono(d, a, b)
+        g.legenda()
+        g.montar()
+        for fora in ("Chamada assíncrona", "Evento", "Canal de eventos", "Acesso ao banco", "Relação (não é chamada)"):
+            self.assertNotIn(fora, self.textos(d))
+
+    def test_acesso_ao_banco_e_relacao_entram_quando_usados(self):
+        d, g, a, b = self.cena()
+        rf.relacao(d, a, b)
+        rf.acesso_banco(d, b, a)
+        g.legenda()
+        g.montar()
+        self.assertEqual(self.tipos(d), ["acesso_banco", "relacao", "servico", "banco"])
+        self.assertEqual(self.textos(d)[:2], ["Acesso ao banco", "Relação (não é chamada)"])
+
+    def test_a_ordem_e_estavel_e_nao_depende_da_ordem_de_desenho(self):
+        def tipos(ordem):
+            d = rf.Doc()
+            a, b = rf.servico(d, 0, 0), rf.banco(d, 300, 0)
+            for nome in ordem:
+                getattr(rf, nome)(d, a, b)
+            return self.tipos(d)
+        self.assertEqual(tipos(["relacao", "assincrono", "sincrono"]), tipos(["sincrono", "assincrono", "relacao"]))
+        self.assertEqual(tipos(["relacao", "assincrono", "sincrono"])[:3], ["sincrono", "assincrono", "relacao"])
+
+    def test_fronteira_usada_entra_na_legenda(self):
+        d, g, a, b = self.cena()
+        g.fronteira(rf.quantum, [a], "q")
+        g.fronteira(rf.host, [a, b], "h")
+        g.legenda()
+        g.montar()
+        self.assertEqual(self.textos(d), ["Serviço", "Banco de dados", "Fronteira de quantum", "Host"])
+
+    def test_o_traco_declarado_vem_depois_dos_fixos_e_antes_das_formas(self):
+        d, g, a, b = self.cena()
+        t = rf.traco(d, "opcional", "s", estilo="dashed", cor="#2E7D32")
+        t(d, a, b)
+        rf.relacao(d, a, b)
+        g.montar()
+        self.assertEqual(self.tipos(d), ["relacao", "opcional", "servico", "banco"])
+
+    def test_o_que_nao_tem_amostra_fica_de_fora(self):
+        d = rf.Doc()
+        rf.titulo(d, 0, 0, "T", "sub")
+        a = rf.servico(d, 0, 100)
+        nota = rf.anotacao(d, 300, 0, "nota")
+        rf.anotacao_seta(d, nota, a)
+        rf.estrela(d, 0, 300)
+        rf.marcador_ok(d, 0, 400)
+        rf.camada_larga(d, 0, 500)
+        rf.tabela(d, 0, 600)
+        rf.schema(d, 0, 700)
+        self.assertEqual(self.tipos(d), ["servico"])
+
+    def test_forma_que_chama_outra_registra_cada_tipo_que_desenha(self):
+        d = rf.Doc()
+        rf.servico_completo(d, 0, 0)
+        self.assertEqual(self.tipos(d), ["bidirecional", "servico", "banco"])
+        d = rf.Doc()
+        rf.biblioteca_compartilhada(d, 0, 0)
+        self.assertEqual(self.tipos(d), ["biblioteca"])           # não conta como componente
+        d = rf.Doc()
+        rf.canal_em_caixa(d, 0, 0)
+        self.assertEqual(self.tipos(d), ["canal"])
+
+    def test_as_amostras_da_legenda_nao_contam_como_usadas(self):
+        d = rf.Doc()
+        rf.servico(d, 0, 0)
+        rf.legenda(d, 0, 200)
+        self.assertEqual(self.tipos(d), ["servico"])
+        rf.legenda(d, 0, 400)
+        self.assertEqual(self.textos(d).count("Banco de dados"), 0)
+
+    def test_a_grade_ve_o_que_foi_declarado_depois_da_legenda(self):
+        d, g, a, b = self.cena()
+        g.legenda()
+        rf.assincrono(d, a, b)
+        g.montar()
+        self.assertEqual(self.textos(d), ["Chamada assíncrona", "Serviço", "Banco de dados"])
+
+    def test_legenda_livre_conta_so_o_que_foi_desenhado_ate_a_chamada(self):
+        d = rf.Doc()
+        a, b = rf.servico(d, 0, 0), rf.servico(d, 300, 0)
+        rf.legenda(d, 0, 200)
+        rf.sincrono(d, a, b)
+        rf.legenda(d, 0, 400)
+        legendas = [e for e in d.els if e["type"] == "text" and e["text"] == "Legenda"]
+        self.assertEqual(len(legendas), 2)
+        self.assertEqual(self.tipos(d), ["sincrono", "servico"])
+
+    def test_legenda_sem_nada_a_mostrar_e_erro(self):
+        d = rf.Doc()
+        rf.titulo(d, 0, 0, "T")
+        with self.assertRaisesRegex(ValueError, "não tem o que mostrar"):
+            rf.legenda(d, 0, 100)
+
+    # -- lista explícita
+
+    def test_lista_que_traz_exatamente_o_usado_vale_na_ordem_dada(self):
+        d, g, a, b = self.cena()
+        rf.sincrono(d, a, b)
+        g.legenda([("banco", "Banco de dados"), "servico", ("sincrono", "Chamada")])
+        g.montar()
+        self.assertEqual(self.textos(d), ["Banco de dados", "Serviço", "Chamada"])
+
+    def test_lista_troca_o_texto_de_um_tipo(self):
+        d, g, a, b = self.cena()
+        rf.sincrono(d, a, b)
+        g.legenda([("sincrono", "Chamada síncrona"), ("servico", "Container"), "banco"])
+        g.montar()
+        self.assertEqual(self.textos(d), ["Chamada síncrona", "Container", "Banco de dados"])
+
+    def test_lista_que_esquece_um_tipo_usado_falha_dizendo_qual(self):
+        for esquecido, itens in (("banco", ["servico", "sincrono"]), ("sincrono", ["servico", "banco"]),
+                                 ("servico", ["banco", "sincrono"])):
+            with self.subTest(esquecido):
+                d, g, a, b = self.cena()
+                rf.sincrono(d, a, b)
+                g.legenda(itens)
+                with self.assertRaises(ValueError) as erro:
+                    g.montar()
+                self.assertIn(f"'{esquecido}'", str(erro.exception))
+                self.assertIn("não traz o que a cena usa", str(erro.exception))
+
+    def test_lista_com_varios_esquecidos_nomeia_todos(self):
+        d, g, a, b = self.cena()
+        rf.sincrono(d, a, b)
+        g.legenda(["servico"])
+        with self.assertRaisesRegex(ValueError, "'sincrono'.*'banco'|'banco'.*'sincrono'"):
+            g.montar()
+
+    def test_lista_com_tipo_nao_usado_falha_dizendo_qual(self):
+        d, g, a, b = self.cena()
+        rf.sincrono(d, a, b)
+        g.legenda(["sincrono", "servico", "banco", "evento"])
+        with self.assertRaises(ValueError) as erro:
+            g.montar()
+        self.assertIn("não usa", str(erro.exception))
+        self.assertIn("'evento'", str(erro.exception))
+        self.assertNotIn("'banco'", str(erro.exception))
+
+    def test_lista_com_traco_declarado_e_nao_usado_falha(self):
+        d, g, a, b = self.cena()
+        t = rf.traco(d, "opcional", "s", estilo="dashed", cor="#2E7D32")
+        g.legenda([t, "servico", "banco"])
+        with self.assertRaisesRegex(ValueError, "não usa.*'opcional'"):
+            g.montar()
+
+    def test_lista_com_tipo_repetido_ou_desconhecido_falha(self):
+        d = rf.Doc()
+        rf.servico(d, 0, 0)
+        with self.assertRaisesRegex(ValueError, "mais de uma vez"):
+            rf.legenda(d, 0, 200, ["servico", ("servico", "Outro")])
+        with self.assertRaisesRegex(ValueError, "desconhecido: 'quadrado'"):
+            rf.legenda(d, 0, 200, ["servico", "quadrado"])
+
+    def test_lista_explicita_na_legenda_livre_tambem_confere(self):
+        d = rf.Doc()
+        rf.servico(d, 0, 0)
+        with self.assertRaisesRegex(ValueError, "não usa.*'banco'"):
+            rf.legenda(d, 0, 200, ["servico", "banco"])
+        rf.banco(d, 300, 0)
+        rf.legenda(d, 0, 200, ["servico", "banco"])
+
+    # -- a biblioteca e os exemplos
+
+    def test_a_entrada_da_biblioteca_traz_o_modelo_de_seis_itens(self):
+        d = rf.Doc()
+        rf._legenda_modelo(d)
+        self.assertEqual(self.textos(d), ["Chamada síncrona", "Chamada assíncrona", "Serviço", "Banco de dados",
+                                           "Evento", "Canal de eventos"])
+
+    def test_o_exemplo_sem_lista_mostra_o_que_ele_desenha(self):
+        d = rf.exemplo()
+        self.assertEqual(self.textos(d), ["Chamada síncrona", "Chamada assíncrona", "Chamada síncrona nos dois sentidos",
+                                           "Serviço", "Sistema externo", "Banco de dados", "Canal de eventos",
+                                           "Mudança ou risco"])
+
+    def test_o_exemplo_de_estados_tem_a_lista_completa_com_textos_trocados(self):
+        d = rf.exemplo_estados()
+        self.assertIn("Transição", self.textos(d))
+        self.assertIn("Serviço", self.textos(d))
 
 
 class FormasExistentes(unittest.TestCase):

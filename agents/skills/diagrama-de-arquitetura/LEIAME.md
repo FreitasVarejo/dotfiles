@@ -74,8 +74,8 @@ Acrescentadas ao vocabulário do draw.io, para diagramas de estado e de implanta
 - Linha cheia é chamada síncrona; linha pontilhada é assíncrona. Linha cinza tracejada não é
   chamada (relação). O sistema externo
   não usa esse traço: o contorno dele é cinza contínuo, com o corpo cinza-claro.
-- Ponha uma legenda em todo diagrama ambíguo (há uma pronta, e `legenda()` aceita a lista de
-  itens que o diagrama usa).
+- Ponha uma legenda em todo diagrama ambíguo: `legenda()` sai do que o diagrama desenhou (ver
+  "Legenda" abaixo).
 - Cor com moderação, e sempre com mais um sinal além da cor (forma, traço, rótulo). Por isso o
   host é grosso e contínuo e o quantum é fino e tracejado; e a anotação, como o Excalidraw não
   tem itálico, vai em cinza-escuro e ligada por uma seta fina.
@@ -106,7 +106,7 @@ rf.titulo(d, 0, 0, "Meu sistema", "topologia")
 a = rf.servico(d, 0, 100, rotulo="Pedidos")
 b = rf.banco(d, 320, 100, rotulo="Banco")
 rf.sincrono(d, a, b, rotulo="síncrono\nREST")       # presa nas duas pontas, rótulo preso à seta
-rf.legenda(d, 0, 280)                               # ou legenda(d, x, y, [("sincrono", "Chamada"), ...])
+rf.legenda(d, 0, 280)                               # depois dos desenhos; sai do que foi usado
 rf.salvar_cena(d, "meu.excalidraw")
 ```
 
@@ -137,8 +137,18 @@ rf.salvar_cena(d, "meu.excalidraw")
   soltas. O gerador falha se o par (estilo, cor) repetir o de um fixo ou o de outro traço declarado (a mensagem diz
   qual), e se o nome se repetir no mesmo `Doc`. O traço declarado e usado entra sozinho na legenda, com o próprio
   nome; o declarado e não usado fica de fora. Com a lista explícita de `legenda`, o traço entra como item (`t`, ou
-  `(t, "texto")`), e um traço usado que falte nela dá erro dizendo qual. A legenda livre (`rf.legenda(d, x, y)`)
-  só confere os traços usados até a chamada: chame-a depois dos conectores.
+  `(t, "texto")`).
+- **Legenda:** o gerador registra cada forma e cada conector fixo que desenha no `Doc`, e a legenda sem lista mostra
+  exatamente esses tipos: os traços primeiro (síncrono, assíncrono, bidirecional, acesso ao banco, relação, depois
+  os declarados), depois as formas, na ordem de `TEXTO_LEGENDA` (o texto padrão de cada tipo, em `gerador.py`).
+  Fronteiras (`quantum`, `host`) entram quando usadas; título, anotação, `anotacao_seta`, marcadores, estrela,
+  schema, tabela e camadas não têm amostra e ficam de fora. Na `Grade`, `g.legenda()` é montada no `montar()` e já
+  vê tudo; a legenda livre (`rf.legenda(d, x, y)`) só conta o que foi desenhado até a chamada, então chame-a depois.
+  `itens` serve para trocar o texto de um tipo ou a ordem: `[("servico", "Container"), "banco", t]`, em que o tipo
+  sozinho (ou o traço `t`) vale com o texto padrão. Com lista, ela traz todo tipo usado e nenhum que a cena não usa;
+  senão o gerador dá erro dizendo qual falta ou sobra. Legenda sem nada a mostrar também é erro.
+- **Os quatro traços fixos** têm o visual (estilo, cor, largura, ponta) numa tabela só, `TRACOS_FIXOS`; os conectores,
+  a amostra da legenda (a miniatura limita a largura a 6) e a colisão do traço declarado leem dela.
 - `volume` e `tabela` aceitam `pos_rotulo="baixo"` (padrão), `"cima"`, `"esq"` ou `"dir"`:
   escolha o lado por onde nenhuma seta passa. O rótulo é texto solto ao lado da forma.
 - `largura(texto, tam)` e `altura(texto, tam)` medem o texto na Nunito; as larguras padrão das
