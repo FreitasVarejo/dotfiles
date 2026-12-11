@@ -181,13 +181,22 @@ fi
 # 4b. CLI do Excalidraw ----------------------------------------------------------
 # A skill diagrama-de-arquitetura renderiza e confere as cenas com o `excalidraw`
 # (pacote @excalidraw/cli, medido na 1.3.0). Faltar é aviso: só essa skill o usa.
+# Instalado pelo npm do nvm, ele só entra no PATH quando o lazy-load de
+# bash/.bashrc.d/node-toolchain.sh roda; este script não lê o bashrc, então
+# procura também no node padrão do nvm.
 echo ""
 log_info "--- CLI do Excalidraw (skill diagrama-de-arquitetura) ---"
-if command -v excalidraw &>/dev/null; then
-  log_success "excalidraw encontrado: $(excalidraw --version 2>&1 | head -n1) ($(command -v excalidraw))"
+excalidraw_bin=$(command -v excalidraw 2>/dev/null || true)
+if [[ -z "$excalidraw_bin" ]]; then
+  for candidato in "${NVM_DIR:-$HOME/.nvm}"/versions/node/*/bin/excalidraw; do
+    [[ -x "$candidato" ]] && excalidraw_bin="$candidato"
+  done
+fi
+if [[ -n "$excalidraw_bin" ]]; then
+  log_success "excalidraw encontrado: $excalidraw_bin"
 else
-  log_warn "excalidraw não está no PATH: a skill diagrama-de-arquitetura não renderiza nem confere cenas."
-  echo "    -> Instalar: npm install --global @excalidraw/cli"
+  log_warn "excalidraw não encontrado: a skill diagrama-de-arquitetura não renderiza nem confere cenas."
+  echo "    -> Instalar: npm install --global @excalidraw/cli (com o node do nvm)"
 fi
 
 # 5. Deny de permissões ---------------------------------------------------------

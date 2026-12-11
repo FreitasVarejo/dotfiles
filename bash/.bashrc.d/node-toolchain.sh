@@ -2,7 +2,8 @@
 
 # Node.js toolchain via NVM com lazy-load.
 # O startup do nvm.sh custa ~300ms; só pagamos quando o usuário
-# invoca nvm, node, npm, npx, pnpm ou corepack pela primeira vez.
+# invoca nvm, node, npm, npx, pnpm, corepack ou um CLI global do npm que
+# o dotfiles usa (excalidraw, da skill diagrama-de-arquitetura) pela primeira vez.
 
 export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
 
@@ -11,7 +12,7 @@ export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
 dotfiles_nvm_load() {
     # Remove nossos wrappers ANTES de carregar nvm.sh, porque nvm.sh
     # define 'nvm' como função e nossos unset no fim apagariam ela.
-    for _cmd in nvm node npm npx pnpm corepack; do
+    for _cmd in nvm node npm npx pnpm corepack excalidraw; do
         unset -f "$_cmd" 2>/dev/null || true
     done
 
@@ -21,14 +22,14 @@ dotfiles_nvm_load() {
     [ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion"
 
     if type nvm &>/dev/null; then
-        nvm use default 2>/dev/null || nvm use 22 2>/dev/null || true
+        nvm use --silent default 2>/dev/null || nvm use --silent 22 2>/dev/null || true
         corepack enable 2>/dev/null || true
     fi
 
     unset -f dotfiles_nvm_load
 }
 
-for _cmd in nvm node npm npx pnpm corepack; do
+for _cmd in nvm node npm npx pnpm corepack excalidraw; do
     eval "$_cmd() { dotfiles_nvm_load; $_cmd \"\$@\"; }"
 done
 unset _cmd
