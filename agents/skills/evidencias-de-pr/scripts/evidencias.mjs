@@ -11,7 +11,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-const VERSAO = "1.1.0";
+const VERSAO = "2.0.0";
 const PLAYWRIGHT_VERSAO = "1.63.0";
 const SOCK = `evidencia-${process.pid}`; // um servidor tmux por execução: duas capturas não se derrubam
 const MIN_PNG = 5000;

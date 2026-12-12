@@ -46,24 +46,30 @@ Cada mudança da PR ganha um destino:
   interação, de uma falha de API ou de uma sessão expirada, o item leva os
   **passos** até lá, e o último é um `esperar` do texto que a mudança põe na
   tela. Os textos dos passos saem do diff. O que os passos não alcançam vai
-  para o dono fotografar (passo 4).
+  para o dono fotografar (passo 4). Em alvo cujas `notas` dizem que a tela é
+  de um comando (`frontend.comando`), o item leva `seletor` (o elemento do
+  diff) e, para interação, `args` do comando, no lugar de `passos`.
 - **Endpoint:** a chamada que exercita o que mudou, com o status que ela deve
   devolver e a resposta filtrada para o trecho que prova a mudança quando ela
   é longa. Chamada que escreve só entra se o alvo permite e o dono pediu.
-- **Log ou métrica:** uma query do Loki com `{trace_id}`, que amarra o log à
-  chamada do terminal, ou o painel cuja métrica a PR muda. Só em alvo com
-  Grafana.
+- **Log:** uma query do Loki amarrada à chamada do terminal por `{trace_id}`
+  ou, se o alvo tem `api.correlacao`, por `{correlation_id}`. Para provar que
+  um erro **não** ocorreu, `ausencia: true` com `volume`, a query de volume do
+  serviço na mesma janela.
+- **Métrica:** o gráfico da query que a PR muda, por `promql`, ou pelo `id` do
+  painel do dashboard.
 - **Sem prova de UAT:** mudança que o ambiente não mostra (documentação, CI,
   contrato de agente, teste, refatoração sem efeito visível). Leva uma frase
-  dizendo por quê.
+  dizendo por quê. Log e métrica só em alvo com Grafana.
 
-Cada item do roteiro prova uma mudança e leva uma `legenda` que diz, numa
-linha, o que o print mostra em termos da mudança ("A grade mostra o horário em
-24h"), para quem não leu o diff. Item sem mudança correspondente sai; mudanças
-que o mesmo print prova dividem um item.
+Cada item do roteiro prova uma mudança e leva uma **afirmação** em `legenda`:
+algo que o revisor verifica ("A grade mostra o horário em 24h"), não o que foi
+chamado. O `mostra` diz o que o print mostra e por que prova a afirmação; sem
+ele o script o escreve dos fatos que conferiu. Item sem mudança correspondente
+sai; mudanças que o mesmo print prova dividem um item.
 
-A legenda afirma o que o script confere: o texto do `esperar`, o status da
-chamada, a linha de log. O que só a imagem mostra (uma ausência, um
+A afirmação vale o que o script confere: o texto do `esperar`, o status da
+chamada, a linha de log, o volume da ausência. O que só a imagem mostra (um
 alinhamento) vai na lista do passo 4 para o dono olhar.
 
 O que as `notas` ou as listas de permitidos do alvo barram fica de fora, com o
@@ -78,8 +84,13 @@ e a lista do que ficou de fora; você a escreve, e não há pasta nem captura.
 
 ## 3. Capture
 
+Rode `node -v >/dev/null` antes: o `node` do shell do dono pode ser função do
+nvm que imprime "Now using node" no stdout e quebra o JSON do script. O
+manifest está sempre em `<pasta>/manifest.json`; leia dele.
+
 Grave o roteiro num arquivo temporário e rode
-`capturar --alvo <alvo> --roteiro <arquivo> --out <pasta>`.
+`capturar --alvo <alvo> --roteiro <arquivo> --out <pasta> --commit <sha ou imagem testada> --referencia <com o que compara>`.
+Sem `--commit` ou `--referencia`, o cabeçalho da seção omite o campo.
 
 A conferência é o `<pasta>/manifest.json`: `checks.all_ok` e, em cada
 evidência, `ok` e `motivo`. As imagens são para o dono e para a PR; leia o
@@ -93,6 +104,9 @@ manifest e o `evidencias.md`, que traz a transcrição de cada print.
   tela tinha. Corrija o roteiro por essa lista e capture de novo, uma vez.
 - `motivo` falando em sessão ou login do Grafana: o dono roda
   `login --alvo <alvo>` e você captura de novo.
+- `motivo` falando em `{correlation_id}` ou em volume: a resposta não trouxe o
+  cabeçalho, ou o serviço estava parado na janela. Corrija a query ou deixe a
+  evidência de fora.
 - Dependência faltando: `doctor` diz qual e o que fazer.
 
 Pronto quando cada item do roteiro tem `ok: true` no manifest ou está na lista
@@ -110,24 +124,32 @@ Diga, nesta ordem:
    com a rota, a legenda e a mesma pasta: o dono roda no terminal dele, leva a
    tela ao estado e tecla Enter, e a evidência entra na seção.
 
-Com captura, a seção é o `evidencias.md` como o script escreveu, e o que você
-acrescenta ao fim dela são as linhas do item 2. Com mais de uma captura, a
-seção tem um título só: junte os `evidencias.md` na ordem em que capturou,
-cada um a partir da sua linha `Ambiente:`.
+Com captura, a seção é o `evidencias.md` como o script escreveu: cada item é
+`### N. <afirmação>`, um checkbox `- [ ]`, o print e a transcrição recolhida.
+Os checkboxes ficam `[ ]`: só o dono os marca, depois de ver print e
+transcrição. O que você acrescenta ao fim dela são as linhas do item 2. Com
+mais de uma captura, a seção tem um título só: junte os `evidencias.md` na
+ordem em que capturou, cada um a partir da sua linha `Ambiente:`, e renumere
+os `### N.`.
 
 Pronto quando o dono respondeu se publica.
 
 ## 5. Publique, com o OK do dono
 
 A seção entra no fim do corpo da PR, no lugar de uma `## Evidências`
-que já exista; o resto do corpo fica igual.
+que já exista; o resto do corpo fica igual. As imagens do `evidencias.md` são
+nomes de arquivo da pasta (`./terminal.png`): cada uma vira uma URL antes de a
+seção ir ao corpo. Imagem de evidência fica fora da branch.
 
 O `doctor` diz, em `gh_attach`, se o `gh` desta máquina anexa imagem.
 
-- `true`: edite o corpo anexando as imagens da pasta; a sintaxe é a do
-  `--help` do comando de edição da PR.
-- `false`: entregue a pasta e diga que as imagens entram arrastadas no editor
-  da PR. Imagem de evidência fica fora da branch.
+- `gh_attach: true`: edite o corpo com `--attach` anexando as imagens da pasta;
+  a sintaxe é a do `--help` do comando de edição da PR.
+- `gh_attach: false`, e `subir-print` no `PATH` (`command -v subir-print`):
+  suba as imagens da pasta com ele (a sintaxe é a do `--help`) e troque cada
+  nome de arquivo do `evidencias.md` pela URL que ele devolve.
+- Nenhum dos dois: entregue a pasta e diga que as imagens entram arrastadas no
+  editor da PR.
 
 Pronto quando o corpo publicado tem a seção e cada imagem dela é uma URL que
 abre, ou quando o dono recebeu a pasta.

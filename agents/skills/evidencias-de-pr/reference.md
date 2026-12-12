@@ -347,10 +347,11 @@ Ambiente: <descricao do alvo> · Data: <UTC> · Commit: <--commit> · Referênci
 
 ## Testes
 
-`~/dotfiles/agents/tests/test_evidencias_de_pr.py` cobre a validação (inclusive dos passos), os erros de uso do
-`fotografar`, `alvos`, a regra do status esperado e as regras puras dos passos (o que `bloquear` pega, a guarda de rota
-do fim e a transcrição), sem rede, sem navegador e sem `instalar` (a validação roda antes de carregar o playwright).
-Captura real não tem teste.
+`~/dotfiles/agents/tests/test_evidencias_de_pr.py` cobre a validação (passos, ausência, gráfico, comando, formato), os erros
+de uso do `fotografar`, `alvos`, `doctor`, a regra do status esperado, as regras puras (passos, quebra e corte do print, query
+do Loki, query do Explore, contrato do comando, seção do corpo) e o terminal de verdade contra um servidor HTTP local (tmux,
+`xh`, `fx`, `freeze`; pula sem eles). Um teste roda o `print-tela.exemplo.mjs` contra uma página local (pula sem o playwright
+em `~/.local/share/evidencias`). Nada vai à rede externa. Grafana, túnel e SSO não têm teste: só a captura real.
 
 ## Falhas conhecidas
 
@@ -360,5 +361,4 @@ Captura real não tem teste.
 - Sem sessão no Grafana, a evidência sai `ok: false` com `sem sessão: rode login`. O Chromium não abre o mesmo
   perfil em dois processos: feche a janela do `login` antes de `capturar`.
 - Falha do túnel sai como `túnel: ...`.
-- Se o `node` do shell é uma função que imprime algo (nvm: "Now using node"), isso entra no stdout e quebra o JSON:
-  rode `node -v >/dev/null` antes e leia o manifest de `<out>/manifest.json`.
+- O caminho do `fotografar` é sempre o nativo, mesmo em alvo com `frontend.comando`: a página é do dono.
