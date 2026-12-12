@@ -86,7 +86,39 @@ return {
           break
         end
       end
+      -- O Roslyn só manda `$/progress` do restore; o carregamento da solution,
+      -- que numa grande leva minutos, ele encerra com
+      -- workspace/projectInitializationComplete. A lualine mostra esse
+      -- intervalo (config/lsp_progress.lua): começa no primeiro LspAttach do
+      -- cliente e acaba nesse aviso, que segue para o handler do roslyn.nvim.
+      local loading_token = "roslyn-solution"
+      local loading_started = {} ---@type table<integer, true>
+      vim.api.nvim_create_autocmd("LspAttach", {
+        group = vim.api.nvim_create_augroup("roslyn_loading", { clear = true }),
+        callback = function(args)
+          local client = vim.lsp.get_client_by_id(args.data.client_id)
+          -- Sem root_dir o roslyn.nvim não abre solution nem projeto
+          -- (on_init de roslyn.nvim/lsp/roslyn.lua), e o aviso não viria.
+          if client and client.name == "roslyn" and client.config.root_dir and not loading_started[client.id] then
+            loading_started[client.id] = true
+            require("config.lsp_progress").begin(client.id, loading_token, "carregando a solution")
+          end
+        end,
+      })
+
       vim.lsp.config("roslyn", {
+        handlers = {
+          ["workspace/projectInitializationComplete"] = function(err, result, ctx)
+            -- Chegando antes do LspAttach, o begin não acontece depois.
+            loading_started[ctx.client_id] = true
+            require("config.lsp_progress").finish(ctx.client_id, loading_token)
+            local ok, handlers = pcall(require, "roslyn.lsp.handlers")
+            local handler = ok and handlers["workspace/projectInitializationComplete"]
+            if handler then
+              return handler(err, result, ctx)
+            end
+          end,
+        },
         cmd = bin ~= "" and { bin, "--stdio", "--clientProcessId", tostring(vim.uv.os_getpid()) } or nil,
         capabilities = {
           workspace = { didChangeWatchedFiles = { dynamicRegistration = true } },

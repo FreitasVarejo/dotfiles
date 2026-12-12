@@ -92,6 +92,14 @@ vim.api.nvim_create_autocmd("WinEnter", {
   end,
 })
 
+-- Progresso do LSP na lualine (config/lsp_progress.lua guarda o estado).
+vim.api.nvim_create_autocmd("LspProgress", {
+  group = vim.api.nvim_create_augroup("lsp_progress_statusline", { clear = true }),
+  callback = function(ev)
+    require("config.lsp_progress").on_progress(ev)
+  end,
+})
+
 -- Dentro do tmux, cada nvim grava a própria sessão para o snapshot restaurar
 -- depois de uma queda (ver config/revive.lua).
 require("config.revive")

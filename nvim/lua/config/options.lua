@@ -7,6 +7,11 @@ vim.opt.spell = false
 -- Mapeia blocos de código ```shell para usar o parser de bash
 vim.treesitter.language.register("bash", "shell")
 
+-- Sem animações do snacks (rolagem, indent, dim): o LazyVim as liga em
+-- lazyvim/config/options.lua, e cada quadro passa pelo tmux e pelo terminal,
+-- o que parece travamento quando a máquina está sob pressão.
+vim.g.snacks_animate = false
+
 vim.opt.timeoutlen = 300
 vim.opt.ttimeoutlen = 100
 

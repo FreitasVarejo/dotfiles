@@ -52,6 +52,9 @@ return {
     "folke/snacks.nvim",
     opts = {
       image = { enabled = false },
+      -- Rolagem sem animação (ver vim.g.snacks_animate em config/options.lua);
+      -- desligado aqui também para o módulo nem registrar os autocmds dele.
+      scroll = { enabled = false },
       -- O preset nvim-remote do lazygit abre com --remote-tab, uma tab por
       -- arquivo. Aqui o `e` (edit) e o `e` num hunk (editAtLine) abrem o
       -- arquivo na janela de onde o lazygit foi aberto: o comando manda `q` ao
@@ -117,10 +120,11 @@ return {
       -- stylua: ignore
       opts.sections.lualine_x = {
         Snacks.profiler.status(),
+        -- Servidor de LSP carregando (config/lsp_progress.lua); some no fim.
         {
-          function() return require("noice").api.status.mode.get() end,
-          cond = function() return package.loaded["noice"] and require("noice").api.status.mode.has() end,
-          color = function() return { fg = Snacks.util.color("Constant") } end,
+          function() return "󰔟 " .. require("config.lsp_progress").status() end,
+          cond = function() return require("config.lsp_progress").status() ~= "" end,
+          color = function() return { fg = Snacks.util.color("Comment") } end,
         },
         {
           function() return "  " .. require("dap").status() end,
@@ -154,6 +158,14 @@ return {
 
       opts.sections.lualine_y = {}
     end,
+  },
+
+  -- Sem o noice: a linha de comando e as mensagens voltam ao rodapé nativo, e
+  -- as notificações ficam com o snacks.notifier. Ele redesenhava janelas
+  -- flutuantes a cada mensagem e a cada progresso de LSP (tsgo, Roslyn).
+  {
+    "folke/noice.nvim",
+    enabled = false,
   },
 
   -- Browser preview of markdown is not used; render in-buffer instead.
