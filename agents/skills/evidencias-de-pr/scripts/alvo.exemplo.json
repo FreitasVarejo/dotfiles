@@ -83,6 +83,7 @@
       "tetoMs": 60000
     },
     "prometheus": {
+      "datasourceUid": "prometheus",
       "dashboardUid": "exemplo",
       "janelaMin": 30,
       "paineis": [
@@ -92,8 +93,8 @@
         }
       ],
       "seletorQuery": "[data-testid='query-editor-row']",
-      "seletorCarregando": "[data-testid='data-testid Panel loading bar'], [aria-label='Panel loading bar']",
-      "seletorConteudo": "canvas, [data-testid='data-testid Panel data error message']"
+      "seletorGrafico": "[data-testid='data-testid Panel header Graph']",
+      "seletorCarregando": "[data-testid='data-testid Panel loading bar'], [aria-label='Panel loading bar']"
     }
   },
   "perfil": "~/.local/state/evidencias/perfil-exemplo"

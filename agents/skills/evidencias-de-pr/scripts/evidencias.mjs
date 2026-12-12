@@ -20,7 +20,6 @@ const MARGEM_ANTES = 2 * 60000; // a janela do Loki: antes e depois da hora da c
 const MARGEM_DEPOIS = 60000;
 const COLUNAS_DO_PRINT = 120; // linha mais larga que isto quebra antes do print
 const CABECALHOS_PADRAO = ["x-correlation-id", "x-request-id", "date"]; // cabeçalhos da resposta que o print mostra (api.cabecalhosResposta)
-const SELETOR_CONTEUDO = "canvas, [data-testid='data-testid Panel data error message']";
 const SELETOR_CARREGANDO = "[data-testid='data-testid Panel loading bar'], [aria-label='Panel loading bar']";
 
 // ---------- pastas da máquina (XDG) ----------
@@ -461,27 +460,37 @@ function planejar(alvo, opts, roteiro) {
   plano.loki = consultas.map(({ query, legenda, chamada, ausencia, volume }) => ({ query, legenda, ...(chamada !== undefined ? { chamada } : {}), ...(ausencia ? { ausencia, volume } : {}) }));
 
   // --- painéis ---
+  const CHAVES_PAINEL = ["id", "dashboardUid", "titulo", "legenda", "promql", "legendFormat", "datasourceUid"];
+  const validarPainel = (onde, x) => {
+    if (typeof x !== "object" || x === null || Array.isArray(x)) { p.push(`${onde}: deve ser { "promql", "legenda" } ou { "dashboardUid", "id", "legenda" }`); return null; }
+    chavesDoItem(onde, x, CHAVES_PAINEL);
+    const temPromql = x.promql !== undefined, temId = x.id !== undefined;
+    if (temPromql && temId) { p.push(`${onde}: "promql" e "id" não se misturam: ou a query vem do roteiro, ou do painel do dashboard`); return null; }
+    if (!temPromql && !temId) { p.push(`${onde}: falta "promql" (a query) ou "id" (o painel do dashboard)`); return null; }
+    if (temPromql) {
+      semQuebra(onde, "promql", x.promql);
+      if (typeof x.promql !== "string" || x.promql.trim() === "") p.push(`${onde}: "promql" deve ser texto de uma linha, sem quebra de linha`);
+      if (x.legendFormat !== undefined) semQuebra(onde, "legendFormat", x.legendFormat);
+      for (const k of ["dashboardUid", "titulo"]) if (x[k] !== undefined) p.push(`${onde}: "${k}" só vale com "id" (painel de dashboard)`);
+      const ds = x.datasourceUid ?? g?.prometheus?.datasourceUid;
+      if (g?.prometheus && typeof ds !== "string") p.push(`${onde}: "promql" precisa do uid do datasource: "datasourceUid" no item ou grafana.prometheus.datasourceUid no alvo`);
+      return { onde, promql: x.promql, ...(x.legendFormat ? { legendFormat: x.legendFormat } : {}), ...(x.datasourceUid ? { datasourceUid: x.datasourceUid } : {}), legenda: legendaDe(onde, x.legenda) };
+    }
+    if (!Number.isInteger(x.id)) { p.push(`${onde}: "id" deve ser inteiro`); return null; }
+    if (x.legendFormat !== undefined) p.push(`${onde}: "legendFormat" só vale com "promql" (com "id", vem do JSON do painel)`);
+    return { onde, id: x.id, dashboardUid: x.dashboardUid ?? g?.prometheus?.dashboardUid, ...(x.titulo ? { titulo: x.titulo } : {}), ...(x.datasourceUid ? { datasourceUid: x.datasourceUid } : {}), legenda: legendaDe(onde, x.legenda) };
+  };
   let paineis;
-  if (comRoteiro) {
-    paineis = lista(roteiro.paineis).map((x, i) => {
-      const onde = `roteiro.paineis[${i}]`;
-      if (typeof x !== "object" || x === null || Array.isArray(x)) { p.push(`${onde}: deve ser { "id", "dashboardUid"?, "titulo"? }`); return null; }
-      chavesDoItem(onde, x, ["id", "dashboardUid", "titulo", "legenda"]);
-      if (!Number.isInteger(x.id)) { p.push(`${onde}: falta "id" (inteiro)`); return null; }
-      return { onde, id: x.id, dashboardUid: x.dashboardUid ?? g?.prometheus?.dashboardUid, titulo: x.titulo, legenda: legendaDe(onde, x.legenda) };
-    });
-  } else if (g?.prometheus?.paineis) {
-    paineis = g.prometheus.paineis.map((x, i) => ({ onde: `grafana.prometheus.paineis[${i}]`, id: x.id, dashboardUid: x.dashboardUid ?? g.prometheus.dashboardUid, titulo: x.titulo, legenda: null }));
-  } else {
-    paineis = [];
-  }
+  if (comRoteiro) paineis = lista(roteiro.paineis).map((x, i) => validarPainel(`roteiro.paineis[${i}]`, x));
+  else if (g?.prometheus?.paineis) paineis = g.prometheus.paineis.map((x, i) => validarPainel(`grafana.prometheus.paineis[${i}]`, x));
+  else paineis = [];
   paineis = paineis.filter(Boolean);
   if (paineis.length && !g) p.push(`o alvo "${nome}" não tem grafana: não há como capturar painéis`);
   else if (paineis.length && !g.prometheus) p.push(`o alvo "${nome}" não tem grafana.prometheus: não há como capturar painéis`);
   for (const x of paineis) {
-    if (g?.prometheus && typeof x.dashboardUid !== "string") p.push(`${x.onde}: sem "dashboardUid" no painel nem em grafana.prometheus.dashboardUid`);
+    if (g?.prometheus && x.id !== undefined && typeof x.dashboardUid !== "string") p.push(`${x.onde}: sem "dashboardUid" no painel nem em grafana.prometheus.dashboardUid`);
   }
-  plano.paineis = paineis.map(({ id, dashboardUid, titulo, legenda }) => ({ id, dashboardUid, ...(titulo ? { titulo } : {}), legenda }));
+  plano.paineis = paineis.map(({ onde, ...resto }) => resto);
 
   if (opts.painel === undefined && !plano.chamadas.length && !plano.rotas.length && !plano.loki.length && !plano.paineis.length && !p.length) {
     p.push(comRoteiro ? "roteiro sem nenhuma evidência (chamadas, rotas, loki e paineis estão vazios ou ausentes)" : `o padrão do alvo "${nome}" não tem nenhuma evidência: passe --roteiro`);
@@ -1014,7 +1023,6 @@ async function frontend(context, alvo, out, rotulo, item, indice, loginP) {
 // ---------- transcrições (respostas de /api/ds/query que a própria página faz) ----------
 const TETO_LINHAS = 20;
 const TETO_SERIES = 10;
-const SEM_EDICAO = "sem acesso à edição do painel";
 const naoVazio = (p) => tamanhoOk(p, 2000); // recorte de elemento é pequeno: 5 KB só serve para tela inteira
 
 // Escuta as respostas de /api/ds/query desde antes do goto; devolve uma função que espera os corpos.
@@ -1202,6 +1210,7 @@ async function loki(context, alvo, out, ctx, consulta, n) {
   const janela = janelaDoLoki(consulta, ctx);
   const link = linkExploreLoki(g, expr, janela);
   const ev = { id, kind: "loki", legenda: consulta.legenda, path: pngLogs, url: link, query: expr, usa_trace_id: usaTrace, ...(usaCorrelacao ? { usa_correlation_id: true, correlation_id: correlationId } : {}), periodo: { de: iso(janela.de), ate: iso(janela.ate) }, ok: false };
+  if (ctx.tunelErro) return Object.assign(ev, { motivo: `túnel: ${ctx.tunelErro}`, ms: 0 });
   if (motivoQuery) return Object.assign(ev, { motivo: motivoQuery, ms: 0 });
   return comMedida(ev, async () => {
     const page = await context.newPage();
@@ -1292,6 +1301,7 @@ async function lokiAusencia(context, alvo, out, ctx, consulta, n) {
     usa_trace_id: consulta.query.includes("{trace_id}"), ...(correlationId ? { usa_correlation_id: true, correlation_id: correlationId } : {}),
     periodo: { de: iso(janela.de), ate: iso(janela.ate) }, ok: false,
   };
+  if (ctx.tunelErro) return Object.assign(ev, { motivo: `túnel: ${ctx.tunelErro}`, ms: 0 });
   if (motivoQuery) return Object.assign(ev, { motivo: motivoQuery, ms: 0 });
   return comMedida(ev, async () => {
     const host = new URL(g.url).host;
@@ -1362,76 +1372,124 @@ async function lokiAusencia(context, alvo, out, ctx, consulta, n) {
 }
 
 const dashboards = new Map();
-// Alvos (refId, datasource, expressão), título e unidade do painel, do JSON do dashboard.
+// Do JSON do dashboard (pela API do Grafana, na sessão do navegador): as queries do painel (refId, expressão, legendFormat, datasource),
+// o título e a unidade. Não abre a tela de edição: só lê o JSON.
 function painelDoDashboard(context, g, uid, painelId) {
   if (!dashboards.has(uid)) {
     dashboards.set(uid, context.request
       .get(`${g.url}/api/dashboards/uid/${encodeURIComponent(uid)}`)
-      .then((r) => (r.ok() ? r.json() : null), () => null));
+      .then(async (r) => (r.ok() ? r.json() : { erro: `HTTP ${r.status()}` }), (e) => ({ erro: primeiraLinha(e) })));
   }
   return dashboards.get(uid).then((j) => {
-    if (!j) return null;
+    if (j?.erro) return { erro: `a API do Grafana respondeu ${j.erro} em /api/dashboards/uid/${uid}` };
     const todos = (j.dashboard?.panels ?? []).flatMap((p) => [p, ...(p.panels ?? [])]);
     const p = todos.find((x) => x.id === painelId);
-    if (!p) return null;
-    const alvos = (p.targets ?? [])
-      .filter((t) => t.expr ?? t.query)
-      .map((t, i) => {
-        const ds = t.datasource ?? p.datasource;
-        const dsTxt = typeof ds === "string" ? ds : [...new Set([ds?.type, ds?.uid].filter(Boolean))].join(" ") || "datasource não informado";
-        return { refId: t.refId ?? String.fromCharCode(65 + i), datasource: dsTxt, expr: t.expr ?? t.query };
-      });
-    return { alvos, titulo: p.title ?? null, unidade: p.fieldConfig?.defaults?.unit ?? null };
+    if (!p) return { erro: `não achei o painel ${painelId} no dashboard ${uid}` };
+    return { ...consultasDoPainel(p), titulo: p.title ?? null, unidade: p.fieldConfig?.defaults?.unit ?? null };
   });
 }
 
+// Variável do dashboard (`$instance`, `${env}`) que o Explore não conhece; as embutidas (`$__rate_interval`, `$__interval`...) ele entende.
+const VARIAVEL_DO_DASHBOARD = /\$(?:\{(?!__)\w+[^}]*\}|(?!__)\w+)/;
+
+// As queries (Prometheus) de um painel do JSON do dashboard. `datasourceUid` é o do painel ou o do alvo da query.
+function consultasDoPainel(p) {
+  const uidDe = (ds) => (typeof ds === "string" ? ds : ds?.uid) ?? null;
+  const consultas = (p.targets ?? [])
+    .filter((t) => t.expr ?? t.query)
+    .map((t, i) => ({
+      refId: t.refId ?? String.fromCharCode(65 + i),
+      expr: t.expr ?? t.query,
+      legendFormat: t.legendFormat ?? null,
+      datasourceUid: uidDe(t.datasource) ?? uidDe(p.datasource),
+    }));
+  return { consultas };
+}
+
+// A consulta que o Explore recebe: onde ela vai e quais as queries. Devolve { datasourceUid, consultas, motivo }.
+function consultasDoExplore(item, info, pr) {
+  let consultas, uid;
+  if (item.promql !== undefined) {
+    consultas = [{ refId: "A", expr: item.promql, legendFormat: item.legendFormat ?? null }];
+    uid = item.datasourceUid ?? pr.datasourceUid;
+  } else {
+    if (info?.erro) return { motivo: info.erro };
+    consultas = info.consultas;
+    if (!consultas.length) return { motivo: `o painel ${item.id} do dashboard ${item.dashboardUid} não tem query` };
+    uid = item.datasourceUid ?? consultas.map((c) => c.datasourceUid).find((u) => u && !u.startsWith("$")) ?? pr.datasourceUid;
+  }
+  if (!uid) return { motivo: "sem o uid do datasource do Prometheus: ponha grafana.prometheus.datasourceUid no alvo" };
+  const comVariavel = consultas.find((c) => VARIAVEL_DO_DASHBOARD.test(c.expr));
+  if (comVariavel) return { motivo: `a query ${comVariavel.refId} usa uma variável do dashboard (${VARIAVEL_DO_DASHBOARD.exec(comVariavel.expr)[0]}), que o Explore não conhece: use "promql" com o valor` };
+  return { datasourceUid: uid, consultas, motivo: null };
+}
+
+const linkExplorePrometheus = (g, uid, consultas, de, ate) => {
+  const panes = {
+    a: {
+      datasource: uid,
+      queries: consultas.map((c) => ({
+        refId: c.refId, expr: c.expr, range: true, instant: false, editorMode: "code",
+        ...(c.legendFormat ? { legendFormat: c.legendFormat } : {}), datasource: { type: "prometheus", uid },
+      })),
+      range: { from: String(de), to: String(ate) },
+    },
+  };
+  return `${g.url}/explore?schemaVersion=1&orgId=${g.orgId ?? 1}&panes=${encodeURIComponent(JSON.stringify(panes))}`;
+};
+
+// Gráfico do Prometheus pelo Explore, com período absoluto. A query vem do roteiro (`promql`) ou do JSON do painel (`id`).
 async function prometheus(context, alvo, out, ctx, painel, id) {
   const g = alvo.grafana;
   const pr = g.prometheus;
   const pngGrafico = path.join(out, `${id}-grafico.png`);
   const ate = ctx.janelaProm.ate;
   const de = ate - (pr.janelaMin ?? 30) * 60000;
-  // Edição do painel (só leitura: nada é clicado, digitado nem salvo): painel em cima, editor da query embaixo.
-  const link = `${g.url}/d/${encodeURIComponent(painel.dashboardUid)}/_?orgId=${g.orgId ?? 1}&editPanel=${painel.id}&from=${de}&to=${ate}`;
-  const ev = { id, kind: "prometheus", legenda: painel.legenda, painel: painel.id, dashboardUid: painel.dashboardUid, titulo: painel.titulo ?? null, path: pngGrafico, url: link, query: null, ok: false };
+  const doDashboard = painel.promql === undefined;
+  const ev = {
+    id, kind: "prometheus", legenda: painel.legenda, ...(doDashboard ? { painel: painel.id, dashboardUid: painel.dashboardUid } : {}),
+    titulo: painel.titulo ?? null, path: pngGrafico, url: null, query: null, periodo: { de: iso(de), ate: iso(ate) }, ok: false,
+  };
   if (ctx.tunelErro) return Object.assign(ev, { motivo: `túnel: ${ctx.tunelErro}`, ms: 0 });
   return comMedida(ev, async () => {
+    const info = doDashboard ? await painelDoDashboard(context, g, painel.dashboardUid, painel.id) : null;
+    if (info && !info.erro) ev.titulo = painel.titulo ?? info.titulo;
+    const exp = consultasDoExplore(painel, info, pr);
+    if (exp.motivo) { ev.motivo = exp.motivo; return; }
+    const { datasourceUid, consultas } = exp;
+    ev.url = linkExplorePrometheus(g, datasourceUid, consultas, de, ate);
+    if (doDashboard) ev.url_painel = `${g.url}/d/${encodeURIComponent(painel.dashboardUid)}/_?orgId=${g.orgId ?? 1}&viewPanel=${painel.id}&from=${de}&to=${ate}`;
+    ev.query = consultas.map((c) => c.expr).join("\n");
     const page = await context.newPage();
     try {
       const host = new URL(g.url).host;
       const respostas = escutaConsultas(page);
-      await page.goto(link, { waitUntil: "domcontentloaded" });
+      await page.goto(ev.url, { waitUntil: "domcontentloaded" });
       if (!urlOk(page, host)) { ev.motivo = SEM_SESSAO; return; }
-      const info = await painelDoDashboard(context, g, painel.dashboardUid, painel.id);
-      ev.query = info?.alvos.length ? info.alvos.map((a) => a.expr).join("\n") : null;
-      const titulo = painel.titulo ?? info?.titulo;
-      if (!titulo) { ev.motivo = `sem título para o painel ${painel.id}: não achei no dashboard ${painel.dashboardUid} e o roteiro não traz "titulo"`; return; }
-      ev.titulo = titulo;
-      const cabecalho = page.getByTestId(`data-testid Panel header ${titulo}`).first();
-      // Uma segunda chance: em 1 de 10 execuções o painel não apareceu na primeira carga.
-      const espera = () => cabecalho.waitFor({ state: "visible", timeout: 12000 });
+      const grafico = page.locator(pr.seletorGrafico ?? "[data-testid='data-testid Panel header Graph']").first();
+      // Uma segunda chance: o Explore às vezes não monta o painel na primeira carga.
+      const espera = () => grafico.waitFor({ state: "visible", timeout: 15000 });
       await espera().catch(async () => {
-        log(`${ev.id}: painel não apareceu em 12 s, recarregando`);
+        log(`${ev.id}: gráfico não apareceu em 15 s, recarregando`);
         await page.reload({ waitUntil: "domcontentloaded" });
         await espera();
       });
-      await cabecalho.locator(pr.seletorConteudo ?? SELETOR_CONTEUDO).first().waitFor({ state: "visible", timeout: 20000 }).catch(() => log(`${ev.id}: conteúdo do painel não detectado`));
+      await grafico.locator("canvas").first().waitFor({ state: "visible", timeout: 20000 }).catch(() => log(`${ev.id}: gráfico sem canvas`));
       await page.locator(pr.seletorCarregando ?? SELETOR_CARREGANDO).first().waitFor({ state: "hidden", timeout: 30000 });
       const linhas = page.locator(pr.seletorQuery ?? "[data-testid='query-editor-row']");
-      const editor = await linhas.first().waitFor({ state: "visible", timeout: 15000 }).then(() => true, () => false);
-      if (!editor) { ev.motivo = SEM_EDICAO; ev.checks = { url_ok: urlOk(page, host), texto_ok: false, arquivo_ok: false }; return; }
+      await linhas.first().waitFor({ state: "visible", timeout: 15000 });
       // O campo da query é Monaco e carrega depois.
       const some = await page.getByText("Loading editor", { exact: false }).first().waitFor({ state: "hidden", timeout: 8000 }).then(() => true, () => false);
       if (!some) log(`${ev.id}: "Loading editor" ainda visível depois de 8 s`);
-      await cabecalho.screenshot({ path: pngGrafico, ...SHOT });
+      await grafico.screenshot({ path: pngGrafico, ...SHOT });
       const n = await linhas.count();
       const partes = [];
       for (let i = 0; i < n; i++) {
-        const a = info?.alvos[i];
-        const refId = a?.refId ?? String.fromCharCode(65 + i);
+        const c = consultas[i];
+        const refId = c?.refId ?? String.fromCharCode(65 + i);
         const png = path.join(out, n === 1 ? `${id}-query.png` : `${id}-query-${refId}.png`);
         await linhas.nth(i).screenshot({ path: png, ...SHOT });
-        const texto = a ? `${a.refId} (${a.datasource}): ${a.expr}` : (await linhas.nth(i).innerText()).trim();
+        const texto = c ? `${c.refId} (datasource ${datasourceUid}): ${c.expr}${c.legendFormat ? `\nlegenda: ${c.legendFormat}` : ""}` : (await linhas.nth(i).innerText()).trim();
         partes.push({ tipo: "query", path: png, texto });
       }
       const resp = await respostas();
@@ -1439,10 +1497,8 @@ async function prometheus(context, alvo, out, ctx, painel, id) {
       const graf = graficoDaResposta(resp, info?.unidade);
       partes.push({ tipo: "grafico", path: pngGrafico, texto: graf?.texto ?? "" });
       ev.partes = partes;
-      const body = await page.locator("body").innerText();
       ev.checks = {
         url_ok: urlOk(page, host),
-        texto_ok: body.includes(titulo),
         arquivo_ok: partes.every((p) => naoVazio(p.path)),
         query_ok: partes.filter((p) => p.tipo === "query").every((p) => p.texto.trim() !== ""),
         grafico_ok: (graf?.series ?? 0) >= 1,
@@ -1585,9 +1641,10 @@ async function capturar(opts) {
         }
       }
       const repetido = (id) => plano.paineis.filter((x) => x.id === id).length > 1;
+      const idDoPainel = (x, i) => (x.promql !== undefined ? `prometheus-q${i + 1}` : repetido(x.id) ? `prometheus-${x.dashboardUid}-${x.id}` : `prometheus-${x.id}`);
       pGrafana = [
         ...plano.loki.map((q, i) => loki(context, alvo, out, ctx, q, i + 1)),
-        ...plano.paineis.map((x) => prometheus(context, alvo, out, ctx, x, repetido(x.id) ? `prometheus-${x.dashboardUid}-${x.id}` : `prometheus-${x.id}`)),
+        ...plano.paineis.map((x, i) => prometheus(context, alvo, out, ctx, x, idDoPainel(x, i))),
       ];
     }
     const resultados = await Promise.all([pTerm, ...pFront, ...pGrafana].filter(Boolean));
@@ -1644,7 +1701,7 @@ function blocoMd(e, m, plano) {
     terminal: (e) => e.painel ? `Terminal${rot}: painel ${e.painel}` : `Terminal${rot}: ${plano.chamadas.map((c) => `${c.metodo} ${c.caminho}`).join(", ")} com o trace id ${m.trace_id}`,
     frontend: (e) => `Front${rot}: ${e.url_final ?? e.url} em ${e.hora_utc}`,
     loki: (e) => `Logs no Grafana (Loki)${e.usa_trace_id ? `, trace id ${m.trace_id}` : ""}${e.correlation_id ? `, correlation id ${e.correlation_id}` : ""}`,
-    prometheus: (e) => `Métricas no Grafana: ${e.titulo}`,
+    prometheus: (e) => `Métricas no Grafana${e.titulo ? `: ${e.titulo}` : ""}`,
   };
   const rotuloParte = { query: "Query", logs: "Logs", grafico: "Gráfico", volume: "Volume do serviço na mesma janela" };
   const cerca = (t) => { const c = t.includes("```") ? "````" : "```"; return `${c}\n${t}\n${c}\n`; };
@@ -1653,7 +1710,7 @@ function blocoMd(e, m, plano) {
     // Grafana: um título por query; dentro, cada parte é rótulo, print recortado e transcrição; no fim, o link.
     let b = titulo(e) ?? `### ${contexto[e.kind](e)}\n`;
     for (const p of e.partes) b += `\n**${rotuloParte[p.tipo]}**\n\n![${rotuloParte[p.tipo]}](./${path.basename(p.path)})\n\n${cerca(p.texto)}`;
-    return `${b}\nlink: ${e.url}\n${e.url_volume ? `link do volume: ${e.url_volume}\n` : ""}`;
+    return `${b}\nlink: ${e.url}\n${e.url_volume ? `link do volume: ${e.url_volume}\n` : ""}${e.url_painel ? `link do painel: ${e.url_painel}\n` : ""}`;
   }
   const f = path.basename(e.path);
   let b = `${titulo(e) ?? `${contexto[e.kind](e)}\n`}\n![${{ terminal: "Terminal", frontend: `Front ${e.rota}` }[e.kind]}](./${f})\n`;
@@ -2007,7 +2064,7 @@ async function main() {
   return 1;
 }
 
-export { avaliarStatus, esperadoOk, caminhoBloqueado, guardaDeRota, transcricaoDosPassos, lerResposta, terminal, encerrarTerminal, quebrarAnsi, recortarParaPrint, montarConsultaLoki, janelaDoLoki, resumirChamadas, pontosDeVolume };
+export { avaliarStatus, esperadoOk, caminhoBloqueado, guardaDeRota, transcricaoDosPassos, lerResposta, terminal, encerrarTerminal, quebrarAnsi, recortarParaPrint, montarConsultaLoki, janelaDoLoki, resumirChamadas, pontosDeVolume, consultasDoExplore, consultasDoPainel, linkExplorePrometheus };
 
 // Importado (pelos testes), o módulo não roda o main.
 const executado = process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(new URL(import.meta.url));

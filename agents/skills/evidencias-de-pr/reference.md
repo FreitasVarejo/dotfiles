@@ -90,7 +90,7 @@ O terminal mostra o nome da variável, nunca o valor: o script não expande segr
 | `orgId` | padrão 1 |
 | `tunel` | `{ host, container, rede, portaContainer, portaLocal }`: o script lê o IP do container por `ssh <host> docker inspect` e abre `ssh -N -L` como filho (`ControlMaster=no`), morto no fim. Só abre se a captura usa Loki ou painel |
 | `loki` | `datasourceUid`, `query` (padrão, com `{trace_id}`), `seletorLinhas`, `seletorQuery`, `seletorLogs`, `seletorSemLogs` (o painel "Logs" quando a query volta vazia), `seletorVolume` (o painel "Graph" da query de volume), `tetoMs` (60000), `ingestaoMs` (15000: quanto o log leva a chegar ao Loki depois da chamada), `janelaMin` (15, usado sem chamadas) |
-| `prometheus` | `dashboardUid` (padrão do alvo), `janelaMin` (30), `paineis` (`[{ id, titulo }]`, padrão sem roteiro), `seletorQuery`, `seletorCarregando`, `seletorConteudo` |
+| `prometheus` | `datasourceUid` (o do Prometheus, para o `promql` direto e quando o painel não o diz), `dashboardUid` (padrão do alvo), `janelaMin` (30), `paineis` (mesma forma do item de `paineis` do roteiro; padrão sem roteiro), `seletorQuery`, `seletorGrafico` (o painel "Graph" do Explore), `seletorCarregando` |
 
 Todo seletor tem padrão no código, calibrado para o Grafana 11.4; em outro Grafana, recalibrar no alvo. Não há Tempo.
 
@@ -112,7 +112,8 @@ daquele tipo. Sem `--roteiro`, vale o padrão do alvo (`frontend.rotas`, as cham
              { "rota": "/tela", "legenda": "O formulário abre com os campos em 24 h", "bloquear": ["/api/exemplo"], "urlEsperada": "/tela",
                "passos": [ { "clicar": "+ Novo horário" }, { "preencher": "Início", "valor": "20:00" }, { "esperar": "Dia da semana" } ] } ],
   "loki": [ { "legenda": "Log da requisição", "query": "{app=\"x\"} |= \"{trace_id}\"" } ],
-  "paineis": [ { "dashboardUid": "abc", "id": 15, "legenda": "Taxa de requisições" } ]
+  "paineis": [ { "dashboardUid": "abc", "id": 15, "legenda": "Taxa de requisições" },
+               { "promql": "sum(rate(x_total[5m]))", "legendFormat": "req/s", "legenda": "Taxa direto da query" } ]
 }
 ```
 
@@ -123,7 +124,7 @@ daquele tipo. Sem `--roteiro`, vale o padrão do alvo (`frontend.rotas`, as cham
 | `legendaChamadas` | legenda do print de terminal (as chamadas têm uma legenda só) |
 | `rotas` | texto, ou `{ "rota", "legenda", "bloquear", "urlEsperada", "passos" }` (os três últimos: "Passos da tela"); uma evidência `frontend-<n>` por item |
 | `loki` | `query` (obrigatória), `legenda`, `titulo` (sinônimo de `legenda`; valendo os dois, vale `legenda`), `chamada` (inteiro a partir de 1: a chamada de `chamadas` cujo `date` ancora a janela e cujo id de correlação entra na query), `ausencia` e `volume` ("Prova de ausência"). Uma evidência `loki-<n>` por item. `{trace_id}` na query vira o trace id da execução; `{correlation_id}`, o id que a resposta da chamada devolveu (a query é montada depois da resposta) |
-| `paineis` | `id` (inteiro, obrigatório), `dashboardUid` (cai no do alvo), `titulo` (cai no do JSON do dashboard), `legenda`. Uma evidência `prometheus-<id>` por item |
+| `paineis` | Ou `promql` (a query; `legendFormat` e `datasourceUid` opcionais), ou `id` (inteiro; `dashboardUid` cai no do alvo; `titulo` opcional): com `id`, a query e o `legendFormat` saem do JSON do dashboard pela API do Grafana, na sessão do navegador, sem abrir a edição. Os dois juntos, ou nenhum, são erro de uso. `legenda`. Uma evidência `prometheus-<id>` por item com `id` e `prometheus-q<n>` por item com `promql`. O gráfico sai do **Explore do Prometheus** com período absoluto (`janelaMin` até a hora do fim da chamada, ou de agora); a evidência leva o link do Explore, o do painel (só com `id`: `viewPanel`), os dois recortes (a query e o gráfico) e a transcrição do `/api/ds/query` que a página faz. Query com variável do dashboard (`$instance`) reprova com o motivo: o Explore não a conhece (`$__rate_interval` e as embutidas passam) |
 
 Rota e caminho precisam começar por uma única `/` (`//outro.host/x` é recusado) e a URL resolvida precisa ter a
 origem de `frontend.url` ou de `api.base`; a checagem é antes da rede.

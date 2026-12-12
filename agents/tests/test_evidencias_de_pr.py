@@ -18,6 +18,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 sys.dont_write_bytecode = True
 SCRIPT = Path(__file__).resolve().parents[1] / "skills" / "evidencias-de-pr" / "scripts" / "evidencias.mjs"
@@ -41,7 +42,7 @@ ALVO_COMPLETO = {
     "grafana": {
         "url": "http://127.0.0.1:1",
         "loki": {"datasourceUid": "loki", "query": '{app="x"} |= "{trace_id}"'},
-        "prometheus": {"dashboardUid": "abc", "paineis": [{"id": 1, "titulo": "Painel"}]},
+        "prometheus": {"dashboardUid": "abc", "datasourceUid": "prom", "paineis": [{"id": 1, "titulo": "Painel"}]},
     },
 }
 ALVO_SO_API = {"repos": ["outro/repo"], "api": {"base": "http://localhost:5180"}}
@@ -751,6 +752,104 @@ class VolumeDoServico(Base):
     def test_soma_varias_respostas_e_series(self):
         r = self.pontos([self.resp(self.frame([0]), self.frame([2, 0])), self.resp(self.frame([1]))])
         self.assertEqual(r, {"total": 4, "naoZero": 2})
+
+
+class UsoDoGraficoPeloExplore(UsoBase):
+    """`paineis`: ou `promql` direto, ou `id` de um painel de dashboard; o Explore recebe a query."""
+
+    def paineis(self, **item):
+        return {"paineis": [item]}
+
+    def test_promql_e_id_nao_se_misturam(self):
+        self.uso(self.paineis(promql="up", id=1), '"promql" e "id" não se misturam')
+
+    def test_falta_promql_ou_id(self):
+        self.uso(self.paineis(legenda="x"), 'falta "promql" (a query) ou "id"')
+
+    def test_promql_de_uma_linha(self):
+        self.uso(self.paineis(promql="up\n+1"), '"promql" deve ser texto de uma linha')
+        self.uso(self.paineis(promql=""), '"promql" deve ser texto de uma linha')
+
+    def test_campos_que_so_valem_para_uma_das_formas(self):
+        self.uso(self.paineis(promql="up", dashboardUid="abc"), '"dashboardUid" só vale com "id"')
+        self.uso(self.paineis(id=1, legendFormat="x"), '"legendFormat" só vale com "promql"')
+
+    def test_promql_precisa_do_uid_do_datasource(self):
+        alvo = {"grafana": {"url": "http://127.0.0.1:1", "prometheus": {"dashboardUid": "abc"}}}
+        self.alvo("sem-ds", alvo)
+        self.uso(self.paineis(promql="up"), "precisa do uid do datasource", alvo="sem-ds")
+        alvo["grafana"]["prometheus"]["datasourceUid"] = "prom"
+        self.alvo("sem-ds", alvo)  # com o uid no alvo, valida
+        done = self.rodar("capturar", "--alvo", "sem-ds", "--out", str(self.out), "--roteiro", self.roteiro(self.paineis(promql="up")))
+        self.assertNotIn("erro de uso", done.stderr)
+
+    def test_editpanel_saiu_do_codigo(self):
+        self.assertNotIn("editPanel", SCRIPT.read_text(encoding="utf-8"))
+
+    def test_formas_validas_passam_da_validacao(self):
+        for item in ({"promql": "up", "legendFormat": "{{job}}", "legenda": "x"}, {"id": 3, "dashboardUid": "d", "legenda": "x", "titulo": "T"}):
+            done = self.rodar("capturar", "--alvo", "completo", "--out", str(self.out), "--roteiro", self.roteiro(self.paineis(**item)))
+            self.assertNotIn("erro de uso", done.stderr)
+            self.assertIn("playwright não encontrado", done.stderr)
+
+
+class ConsultaDoExplore(Base):
+    """A query que o Explore recebe, tirada do roteiro ou do JSON do painel."""
+
+    PR = {"datasourceUid": "prom-alvo"}
+
+    def consulta(self, item, info=None, pr=PR):
+        return self.js("console.log(JSON.stringify(m.consultasDoExplore(%s, %s, %s)))" % (json.dumps(item), json.dumps(info), json.dumps(pr)))
+
+    def painel(self, **alvo):
+        t = {"refId": "A", "expr": "up", "legendFormat": "{{job}}", "datasource": {"type": "prometheus", "uid": "prom-painel"}, **alvo}
+        return self.js("console.log(JSON.stringify(m.consultasDoPainel(%s)))" % json.dumps({"targets": [t], "datasource": {"uid": "prom-do-painel"}}))
+
+    def test_promql_direto_usa_o_datasource_do_alvo(self):
+        r = self.consulta({"promql": "up", "legendFormat": "x"})
+        self.assertEqual(r["datasourceUid"], "prom-alvo")
+        self.assertEqual(r["consultas"], [{"refId": "A", "expr": "up", "legendFormat": "x"}])
+        self.assertEqual(self.consulta({"promql": "up", "datasourceUid": "outro"})["datasourceUid"], "outro")
+
+    def test_do_painel_leva_expr_e_legend_format_do_json(self):
+        info = self.painel()
+        r = self.consulta({"id": 1, "dashboardUid": "d"}, info)
+        self.assertEqual(r["datasourceUid"], "prom-painel")
+        self.assertEqual(r["consultas"], [{"refId": "A", "expr": "up", "legendFormat": "{{job}}", "datasourceUid": "prom-painel"}])
+
+    def test_datasource_por_variavel_cai_no_do_alvo(self):
+        info = self.painel(datasource={"uid": "${DS_PROM}"})
+        self.assertEqual(self.consulta({"id": 1}, info)["datasourceUid"], "prom-alvo")
+
+    def test_painel_sem_query_ou_dashboard_que_nao_responde(self):
+        self.assertIn("não tem query", self.consulta({"id": 9, "dashboardUid": "d"}, {"consultas": []})["motivo"])
+        self.assertEqual(self.consulta({"id": 1}, {"erro": "não achei o painel 1 no dashboard d"})["motivo"], "não achei o painel 1 no dashboard d")
+
+    def test_variavel_do_dashboard_reprova_com_motivo(self):
+        for expr in ('up{instance="$instance"}', "rate(x[${intervalo}])", "up{a=~$env}"):
+            r = self.consulta({"promql": expr})
+            self.assertIn("variável do dashboard", r["motivo"], expr)
+            self.assertIn('use "promql"', r["motivo"])
+
+    def test_variaveis_embutidas_do_grafana_passam(self):
+        for expr in ("rate(x[$__rate_interval])", "rate(x[$__interval])", "x[${__range}]", "sum(x) / $__range_s"):
+            self.assertIsNone(self.consulta({"promql": expr})["motivo"], expr)
+
+    def test_sem_uid_de_datasource(self):
+        self.assertIn("grafana.prometheus.datasourceUid", self.consulta({"promql": "up"}, None, {})["motivo"])
+
+    def test_link_do_explore_com_periodo_absoluto(self):
+        link = self.js("console.log(JSON.stringify(m.linkExplorePrometheus({ url: 'http://g', orgId: 2 }, 'prom', [{ refId: 'A', expr: 'up', legendFormat: 'x' }, { refId: 'B', expr: 'down' }], 1000, 2000)))")
+        q = urlparse(link)
+        self.assertEqual(q.path, "/explore")
+        parametros = parse_qs(q.query)
+        self.assertEqual((parametros["orgId"], parametros["schemaVersion"]), (["2"], ["1"]))
+        pane = json.loads(parametros["panes"][0])["a"]
+        self.assertEqual(pane["range"], {"from": "1000", "to": "2000"})
+        a, b = pane["queries"]
+        self.assertEqual((a["expr"], a["legendFormat"], a["range"], a["instant"]), ("up", "x", True, False))
+        self.assertNotIn("legendFormat", b)
+        self.assertEqual(a["datasource"], {"type": "prometheus", "uid": "prom"})
 
 
 class SaidaLonga(Base):
