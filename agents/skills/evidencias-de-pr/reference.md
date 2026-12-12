@@ -76,7 +76,6 @@ no roteiro o que ele não tem é erro de uso.
 | `metodosPermitidos` | guarda: ex. `["GET"]` |
 | `caminhosPermitidos` | guarda: lista exata de caminhos |
 | `chamadasPadrao` | `[{ "metodo", "caminho", "esperado"? }]` usadas sem roteiro. Sem ele (e sem roteiro nem `--chamada`) não há chamada, nem trace id, nem terminal |
-| `maxLinhas` | teto, em linhas, da transcrição do terminal; padrão 60. Acima dele a evidência de terminal falha |
 
 O terminal mostra o nome da variável, nunca o valor: o script não expande segredo no Node. Ele exporta no shell do tmux, antes do
 `preparo`, `EVID_TMP` (pasta temporária da execução, apagada no fim) e `EVID_SESSAO` (`$EVID_TMP/sessao.json`, o arquivo de sessão do
@@ -233,7 +232,7 @@ Enter vem por pipe (`(sleep 6; echo) | EVID_SEM_JANELA=1 node evidencias.mjs fot
 ## Saída
 
 Em `--out` (padrão `~/.local/state/evidencias/out/<carimbo>/`): `manifest.json` (também no stdout), `log.txt`,
-`evidencias.md`, os PNG, `terminal.ans` (texto do terminal, com cores) e `terminal.svg`.
+`evidencias.md`, os PNG, `terminal.ans` (o que o print mostra: o texto com cores, quebrado em 120 colunas e cortado em 100 linhas), `terminal.txt` (a transcrição inteira, sem cores) e `terminal.svg`.
 
 `manifest.json`: `versao_script`, `alvo`, `roteiro` (o conteúdo usado, ou `null`), `rotulo`, `capturado_em`,
 `traceparent` e `trace_id` (`null` sem chamada), `out`, `window`, `evidence` (lista), `checks`
@@ -247,8 +246,7 @@ true` (mais `rotulo`, se veio) na do `fotografar`.
 `evidencias.md` começa em `## Evidências de testes`, seguido de
 `Capturado em <descricao do alvo>, <data hora UTC>, trace id <id>` (sem o trace id se não houve chamada). As imagens
 são referenciadas pelo nome do arquivo; só entram as evidências com `ok: true`. Abaixo do print do terminal vai
-um bloco de código com a transcrição (`texto`); a evidência de terminal falha se ela passar de `api.maxLinhas`
-(padrão 60) linhas: use `fx` ou `grep` na chamada. Abaixo da imagem de uma tela com `passos` (ou `bloquear`) vai um bloco
+um bloco de código com a transcrição inteira (`texto`); se o print cortou, uma linha em itálico diz `mostra 100 de N linhas`. `N` conta as linhas depois da quebra em 120 colunas. No manifest, `linhas` é `{ total, mostradas }`. Abaixo da imagem de uma tela com `passos` (ou `bloquear`) vai um bloco
 com a transcrição como foi executada, uma linha por passo (`1. clicar "+ Novo horário"`), precedida por
 `bloqueado: /api/exemplo` quando há; seguem os verbos `preencher "Início" com "20:00"`, `selecionar "Quarta" em "Dia da
 semana"`, `tecla Escape`, `apagarCookies` e `esperar "texto"`. Depois dele, a linha `link:` num bloco, como sempre.

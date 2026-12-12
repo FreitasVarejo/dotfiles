@@ -9,6 +9,7 @@ alvos com nomes genéricos. Captura de verdade não se testa aqui (precisa de UA
 import http.server
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -612,6 +613,46 @@ class RespostaDoXh(Base):
             self.assertEqual(self.ler(texto), {"status": None, "cabecalhos": {}})
 
 
+class SaidaLonga(Base):
+    """O print do terminal: linha larga quebra em colunas, e o corte vem em linhas."""
+
+    def js_json(self, expr):
+        return self.js("console.log(JSON.stringify(%s))" % expr)
+
+    def test_quebra_em_colunas(self):
+        self.assertEqual(self.js_json('m.quebrarAnsi("abcdefghijklmnop", 10)'), ["abcdefghij", "klmnop"])
+        self.assertEqual(self.js_json('m.quebrarAnsi("abcdefghij", 10)'), ["abcdefghij"], "exatamente na largura não quebra")
+        self.assertEqual(self.js_json('m.quebrarAnsi("a\\n\\nb", 10)'), ["a", "", "b"])
+        self.assertEqual(self.js_json('m.quebrarAnsi("", 10)'), [""])
+
+    def test_sequencias_ansi_nao_contam_nem_se_partem(self):
+        r = self.js_json(r'm.quebrarAnsi("\u001b[31mabcdefghij\u001b[0mklm", 10)')
+        self.assertEqual(r, ["\x1b[31mabcdefghij\x1b[0m", "klm"])
+        r = self.js_json(r'm.quebrarAnsi("\u001b[38;5;81mabcdef\u001b[0mghijkl", 10)')
+        self.assertEqual(r, ["\x1b[38;5;81mabcdef\x1b[0mghij", "kl"])
+
+    def test_recorte_para_o_print(self):
+        texto = "\n".join(f"linha {i}" for i in range(250)) + "\n"
+        r = self.js_json("m.recortarParaPrint(%s)" % json.dumps(texto))
+        self.assertEqual((r["total"], r["mostradas"]), (250, 100))
+        self.assertEqual(len(r["texto"].rstrip("\n").split("\n")), 100)
+        self.assertTrue(r["texto"].startswith("linha 0\n"))
+        curto = self.js_json("m.recortarParaPrint('a\\nb\\n')")
+        self.assertEqual((curto["total"], curto["mostradas"]), (2, 2))
+
+    def test_linha_larga_conta_como_varias_no_corte(self):
+        texto = "x" * 250 + "\n"  # 120 + 120 + 10
+        r = self.js_json("m.recortarParaPrint(%s)" % json.dumps(texto))
+        self.assertEqual(r["total"], 3)
+        self.assertEqual([len(l) for l in r["texto"].rstrip("\n").split("\n")], [120, 120, 10])
+
+    def test_max_linhas_do_alvo_e_ignorado(self):
+        """O campo antigo não invalida o alvo: só deixou de valer."""
+        self.alvo("velho", {"api": {"base": "http://localhost:1", "maxLinhas": 5}})
+        done = self.rodar("alvos")
+        self.assertEqual([a["nome"] for a in json.loads(done.stdout)["alvos"]], ["velho"])
+
+
 class ServidorDeTeste:
     """Servidor HTTP local (nada de rede externa): guarda o que recebeu e devolve cabeçalhos configurados."""
 
@@ -667,7 +708,7 @@ class TerminalComXh(Base):
         const ctx = { out: %s, traceId: "ab".repeat(16) };
         try {
           const r = await m.terminal(alvo, plano, {}, ctx);
-          console.log(JSON.stringify({ ansi: r.ansi, statuses: r.statuses, cmds: r.cmds }));
+          console.log(JSON.stringify({ ansi: r.ansi, statuses: r.statuses, cmds: r.cmds, linhas: r.linhas }));
         } finally { await m.encerrarTerminal(ctx); }
         """ % (json.dumps(alvo_api), json.dumps(chamadas), json.dumps(str(self.out)))
         return self.js(corpo, PATH=PATH_COM_BIN)
@@ -711,6 +752,19 @@ class TerminalComXh(Base):
         self.assertNotIn("Authorization", ansi, "chamada sem token não ganha a linha de origem")
         self.assertEqual(ansi.count("primeiro"), 1, "o corpo aparece só pelo filtro")
         self.assertIn("fx b1.json", r["cmds"][1])
+
+    def test_resposta_longa_o_print_corta_e_a_transcricao_fica_inteira(self):
+        itens = [{"id": i, "texto": "palavra " * 30 if i % 5 == 0 else "curto"} for i in range(80)]
+        srv = self.servidor(corpo=json.dumps({"itens": itens}).encode())
+        r = self.chamar({"base": srv.base}, [{"metodo": "GET", "caminho": "/lista"}])
+        impresso = (self.out / "terminal.ans").read_text(encoding="utf-8").rstrip("\n").split("\n")
+        self.assertEqual(len(impresso), 100)
+        self.assertEqual((r["linhas"]["mostradas"], r["linhas"]["total"] > 100), (100, True))
+        transcricao = (self.out / "terminal.txt").read_text(encoding="utf-8")
+        self.assertIn('"id": 79', transcricao, "o fim da resposta está na transcrição inteira")
+        self.assertNotIn('"id": 79', "\n".join(impresso))
+        larguras = [len(re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", "", l)) for l in impresso]
+        self.assertLessEqual(max(larguras), 120)
 
     def test_servidor_morto_nao_tem_status(self):
         srv = self.servidor()

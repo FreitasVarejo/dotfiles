@@ -15,7 +15,8 @@ const VERSAO = "1.1.0";
 const PLAYWRIGHT_VERSAO = "1.63.0";
 const SOCK = `evidencia-${process.pid}`; // um servidor tmux por execução: duas capturas não se derrubam
 const MIN_PNG = 5000;
-const MAX_LINHAS = 60; // teto da transcrição do terminal (api.maxLinhas)
+const LINHAS_DO_PRINT = 100; // o print do terminal mostra no máximo estas linhas; a transcrição inteira vai no <details>
+const COLUNAS_DO_PRINT = 120; // linha mais larga que isto quebra antes do print
 const CABECALHOS_PADRAO = ["x-correlation-id", "x-request-id", "date"]; // cabeçalhos da resposta que o print mostra (api.cabecalhosResposta)
 const SELETOR_CONTEUDO = "canvas, [data-testid='data-testid Panel data error message']";
 const SELETOR_CARREGANDO = "[data-testid='data-testid Panel loading bar'], [aria-label='Panel loading bar']";
@@ -138,7 +139,6 @@ function validarAlvo(alvo) {
     const a = alvo.api;
     if (typeof a.base !== "string") p.push(`alvo ${n}: api.base ausente`);
     else if (!urlValida(a.base)) p.push(`alvo ${n}: api.base não é uma URL (recebi ${JSON.stringify(a.base)})`);
-    if (a.maxLinhas !== undefined && !(Number.isInteger(a.maxLinhas) && a.maxLinhas > 0)) p.push(`alvo ${n}: api.maxLinhas deve ser inteiro positivo`);
     if (a.chamadasPadrao !== undefined && !Array.isArray(a.chamadasPadrao)) p.push(`alvo ${n}: api.chamadasPadrao deve ser lista de { metodo, caminho }`);
     else {
       (a.chamadasPadrao ?? []).forEach((c, i) => {
@@ -493,6 +493,33 @@ function lerResposta(txt) {
   return { status, cabecalhos };
 }
 
+// Quebra uma linha com sequências ANSI em linhas de no máximo `largura` colunas visíveis. As sequências não contam e não se partem;
+// o estado das cores segue para a linha de baixo (quem lê o texto, o freeze, trata tudo como um fluxo só).
+const SEQUENCIA_ANSI = /\x1b\[[0-9;?]*[ -\/]*[@-~]/y;
+function quebrarLinhaAnsi(linha, largura) {
+  const linhas = [];
+  let atual = "", visiveis = 0;
+  for (let i = 0; i < linha.length;) {
+    SEQUENCIA_ANSI.lastIndex = i;
+    const m = SEQUENCIA_ANSI.exec(linha);
+    if (m) { atual += m[0]; i += m[0].length; continue; }
+    const c = String.fromCodePoint(linha.codePointAt(i));
+    if (visiveis === largura) { linhas.push(atual); atual = ""; visiveis = 0; }
+    atual += c;
+    visiveis++;
+    i += c.length;
+  }
+  linhas.push(atual);
+  return linhas;
+}
+const quebrarAnsi = (texto, largura) => texto.split("\n").flatMap((l) => quebrarLinhaAnsi(l, largura));
+
+// O que o print do terminal mostra: o texto quebrado em `colunas` e cortado em `max` linhas. `total` é o que haveria sem o corte.
+function recortarParaPrint(ansi, colunas = COLUNAS_DO_PRINT, max = LINHAS_DO_PRINT) {
+  const linhas = quebrarAnsi(ansi.replace(/\s+$/, ""), colunas);
+  return { texto: linhas.slice(0, max).join("\n") + "\n", total: linhas.length, mostradas: Math.min(max, linhas.length) };
+}
+
 async function terminal(alvo, plano, opts, ctx) {
   const { out, traceId } = ctx;
   const { chamadas } = plano;
@@ -501,7 +528,7 @@ async function terminal(alvo, plano, opts, ctx) {
   let statuses = [];
   if (opts.painel) {
     const base = opts["tmux-socket"] ? ["-L", opts["tmux-socket"]] : [];
-    ansi = await run("tmux", [...base, "capture-pane", "-p", "-e", "-S", "-", "-t", opts.painel]);
+    ansi = await run("tmux", [...base, "capture-pane", "-p", "-e", "-J", "-S", "-", "-t", opts.painel]);
     cmds = [`tmux capture-pane -p -e -t ${opts.painel}`];
     ansi = ansi.replace(/\s+$/, "") + "\n";
   } else {
@@ -556,7 +583,7 @@ async function terminal(alvo, plano, opts, ctx) {
     await tmux(["kill-server"]).catch(() => {});
     // PROMPT_COMMAND sinaliza o canal "p" antes de cada prompt: é o fim de cada comando (sem sleep, sem digitar à frente)
     await tmux(
-      ["-f", "/dev/null", "new-session", "-d", "-s", "ev", "-x", "110", "-y", "36", "-c", tmp,
+      ["-f", "/dev/null", "new-session", "-d", "-s", "ev", "-x", "240", "-y", "36", "-c", tmp,
         "env", "-u", "NO_COLOR", "COLORTERM=truecolor", "CLICOLOR_FORCE=1", "PS1=$ ", "PS2=  ", "HISTFILE=/dev/null", "PROMPT_COMMAND=tmux wait-for -S p",
         `EVID_TMP=${tmp}`, `EVID_SESSAO=${path.join(tmp, "sessao.json")}`, `XH_CONFIG_DIR=${path.join(tmp, "xhconf")}`, `PATH=${tmp}:${process.env.PATH}`,
         "bash", "--norc", "--noprofile"],
@@ -625,16 +652,19 @@ async function terminal(alvo, plano, opts, ctx) {
       const r = lerResposta(lido("txt") ?? "");
       return { code: r.status, cabecalhos: r.cabecalhos, rc: rc === null ? null : Number(rc.trim()) };
     });
-    ansi = (await tmux(["capture-pane", "-p", "-e", "-S", "-", "-t", "ev"])).replace(/\s+$/, "") + "\n";
+    // -J junta o que o terminal quebrou: a quebra do print é nossa, em COLUNAS_DO_PRINT
+    ansi = (await tmux(["capture-pane", "-p", "-e", "-J", "-S", "-", "-t", "ev"])).replace(/\s+$/, "") + "\n";
     await tmux(["kill-server"]).catch(() => {});
     ctx.tmuxSubiu = false;
   }
-  fs.writeFileSync(path.join(out, "terminal.ans"), ansi);
+  const recorte = recortarParaPrint(ansi);
+  fs.writeFileSync(path.join(out, "terminal.ans"), recorte.texto);
+  fs.writeFileSync(path.join(out, "terminal.txt"), semAnsi(ansi) + "\n");
   const svg = path.join(out, "terminal.svg");
   const freeze = achar("freeze");
   if (!freeze) throw new Error(`freeze não encontrado no PATH nem em ${path.join(DADOS, "bin")}: rode "doctor"`);
-  await run(freeze, ["-c", "full", "--language", "ansi", "-o", svg], { input: ansi });
-  return { ansi, cmds, janela, svg, statuses };
+  await run(freeze, ["-c", "full", "--language", "ansi", "-o", svg], { input: recorte.texto });
+  return { ansi, cmds, janela, svg, statuses, linhas: { total: recorte.total, mostradas: recorte.mostradas } };
 }
 
 // Derruba o tmux privado (se ficou de pé), apaga o socket e a pasta temporária da execução (sessão do xh incluída).
@@ -1323,9 +1353,8 @@ async function capturar(opts) {
       return comMedida(ev, async () => {
         await svgParaPng(context, term.svg, png);
         const texto = semAnsi(term.ansi);
-        ev.texto = texto; // a transcrição do que o print mostra
-        const nLinhas = texto.split("\n").length;
-        const teto = opts.painel ? Infinity : (alvo.api?.maxLinhas ?? MAX_LINHAS);
+        ev.texto = texto; // a transcrição inteira; o print mostra as primeiras linhas dela (quebradas em colunas)
+        ev.linhas = term.linhas;
         // status de cada chamada, vindo do wrapper do xh (não do texto do painel)
         const avaliacoes = opts.painel ? [] : plano.chamadas.map((c, i) => ({ chamada: `${c.metodo} ${c.caminho}`, ...avaliarStatus(c, term.statuses[i]?.code, term.statuses[i]?.rc) }));
         if (avaliacoes.length) ev.chamadas = avaliacoes.map(({ chamada, ok, status, esperado }) => ({ chamada, status, esperado, ok }));
@@ -1333,11 +1362,9 @@ async function capturar(opts) {
           arquivo_ok: tamanhoOk(png),
           trace_id_ok: opts.painel ? true : texto.includes(traceId),
           status_ok: avaliacoes.every((a) => a.ok),
-          linhas_ok: nLinhas <= teto,
         };
         ev.ok = Object.values(ev.checks).every(Boolean);
         const motivos = avaliacoes.filter((a) => !a.ok).map((a) => a.motivo);
-        if (!ev.checks.linhas_ok) motivos.push(`transcrição do terminal com ${nLinhas} linhas, acima do teto de ${teto} (api.maxLinhas): print ilegível não é prova; use "fx" ou "grep" na chamada para mostrar só o que interessa`);
         if (motivos.length) ev.motivo = motivos.join("; ");
         else if (!ev.ok) ev.motivo = `checagens: ${JSON.stringify(ev.checks)}`;
       });
@@ -1433,7 +1460,10 @@ function blocoMd(e, m, plano) {
   }
   const f = path.basename(e.path);
   let b = `${titulo(e) ?? `${contexto[e.kind](e)}\n`}\n![${{ terminal: "Terminal", frontend: `Front ${e.rota}` }[e.kind]}](./${f})\n`;
-  if (e.kind === "terminal") return `${b}\n${cerca(e.texto)}`;
+  if (e.kind === "terminal") {
+    const corte = e.linhas && e.linhas.total > e.linhas.mostradas ? `\n_O print mostra ${e.linhas.mostradas} de ${e.linhas.total} linhas; a transcrição inteira está abaixo._\n` : "";
+    return `${b}${corte}\n${cerca(e.texto)}`;
+  }
   // Front: o que a tela fez para chegar ali (passos executados, ou "preparada à mão"), depois o link como sempre.
   const feito = e.manual
     ? ["preparada à mão pelo dono"]
@@ -1780,7 +1810,7 @@ async function main() {
   return 1;
 }
 
-export { avaliarStatus, esperadoOk, caminhoBloqueado, guardaDeRota, transcricaoDosPassos, lerResposta, terminal, encerrarTerminal };
+export { avaliarStatus, esperadoOk, caminhoBloqueado, guardaDeRota, transcricaoDosPassos, lerResposta, terminal, encerrarTerminal, quebrarAnsi, recortarParaPrint };
 
 // Importado (pelos testes), o módulo não roda o main.
 const executado = process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(new URL(import.meta.url));
