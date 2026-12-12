@@ -21,13 +21,13 @@ node evidencias.mjs doctor                          # JSON, só leitura; exit 0 
 node evidencias.mjs instalar                        # playwright 1.63.0 e Chromium em ~/.local/share/evidencias
 node evidencias.mjs alvos [--repo owner/name]       # JSON, só leitura
 node evidencias.mjs login --alvo <a>                # janela do Chromium: logar no Grafana, uma vez por perfil
-node evidencias.mjs capturar --alvo <a> [--roteiro <arquivo.json>] [--out <pasta>]
+node evidencias.mjs capturar --alvo <a> [--roteiro <arquivo.json>] [--out <pasta>] [--commit <sha ou imagem>] [--referencia <texto>]
 node evidencias.mjs capturar --alvo <a> [--rota /x ...] [--chamada "GET /x" ...] [--rotulo txt]
 node evidencias.mjs fotografar --alvo <a> --rota </x> --legenda "<uma linha>" --out <pasta> [--rotulo txt]
 ```
 
 `--alvo` é um nome (resolve `~/.config/evidencias/alvos/<nome>.json`) ou um caminho (`/` ou `.json` no valor).
-`--roteiro` não se mistura com `--rota`, `--chamada` e `--rotulo`. `--chamada` aceita `"METODO /caminho [status esperado]"`. `--painel <alvo tmux> [--tmux-socket <s>]`
+`--roteiro` não se mistura com `--rota`, `--chamada` e `--rotulo`. `--commit` (o commit ou a imagem testada) e `--referencia` (com o que se compara: a produção, a `main`) são uma linha cada e valem com roteiro; sem eles o cabeçalho da seção omite o campo. `--chamada` aceita `"METODO /caminho [status esperado]"`. `--painel <alvo tmux> [--tmux-socket <s>]`
 troca as chamadas pela captura de um painel do tmux que já existe (não se mistura com chamadas).
 `instalar` não instala `freeze`, `fx`, `xh` nem `tmux`: diz onde pô-los (o `xh` é o binário de release de https://github.com/ducaale/xh/releases).
 
@@ -49,7 +49,7 @@ no roteiro o que ele não tem é erro de uso.
 | --- | --- | --- |
 | `nome` | texto | vai para o manifest; se faltar, o nome do arquivo |
 | `repos` | lista de `owner/name` | repos que este alvo serve (`alvos --repo` filtra) |
-| `descricao` | texto, uma linha | entra na linha `Capturado em ...` do `evidencias.md` |
+| `descricao` | texto, uma linha | é o `Ambiente:` do cabeçalho do `evidencias.md` |
 | `notas` | lista de textos | para o agente ler (limites do ambiente) |
 | `perfil` | caminho | perfil persistente do navegador; padrão `~/.local/state/evidencias/perfil-<nome>` |
 
@@ -121,7 +121,8 @@ daquele tipo. Sem `--roteiro`, vale o padrão do alvo (`frontend.rotas`, as cham
 | --- | --- |
 | `rotulo` | texto; vai na linha de contexto e na faixa do print do front |
 | `chamadas` | `metodo` (padrão GET), `caminho` (começa por uma única `/`), `corpo` opcional (só POST, PUT, PATCH, DELETE): vira `xh <M> <url> --raw '<json>' content-type:application/json`. Opcionais, no máximo um dos dois filtros: `fx` (expressão passada ao `fx` no lugar do `.`; resposta JSON) ou `grep` (a resposta sai por `grep -E '<padrão>' <arquivo>`; resposta em texto), digitados entre aspas simples, uma linha, e o comando aparece no print (o filtro roda sobre o corpo da resposta; com filtro, o corpo não aparece duas vezes). `anonima: true` tira a sessão do alvo daquela chamada (o `preparo` roda igual). `esperado`: o status que a chamada deve devolver, um inteiro de 100 a 599 (`401`) ou uma lista (`[200, 404]`); sem ele vale qualquer 2xx. Todas saem num print de terminal só, com um `traceparent` por chamada |
-| `legendaChamadas` | legenda do print de terminal (as chamadas têm uma legenda só) |
+| `legendaChamadas` | a afirmação do print de terminal (as chamadas têm uma só) |
+| `mostraChamadas` | o `mostra` do print de terminal |
 | `rotas` | texto, ou `{ "rota", "legenda", "bloquear", "urlEsperada", "passos" }` (os três últimos: "Passos da tela"); uma evidência `frontend-<n>` por item |
 | `loki` | `query` (obrigatória), `legenda`, `titulo` (sinônimo de `legenda`; valendo os dois, vale `legenda`), `chamada` (inteiro a partir de 1: a chamada de `chamadas` cujo `date` ancora a janela e cujo id de correlação entra na query), `ausencia` e `volume` ("Prova de ausência"). Uma evidência `loki-<n>` por item. `{trace_id}` na query vira o trace id da execução; `{correlation_id}`, o id que a resposta da chamada devolveu (a query é montada depois da resposta) |
 | `paineis` | Ou `promql` (a query; `legendFormat` e `datasourceUid` opcionais), ou `id` (inteiro; `dashboardUid` cai no do alvo; `titulo` opcional): com `id`, a query e o `legendFormat` saem do JSON do dashboard pela API do Grafana, na sessão do navegador, sem abrir a edição. Os dois juntos, ou nenhum, são erro de uso. `legenda`. Uma evidência `prometheus-<id>` por item com `id` e `prometheus-q<n>` por item com `promql`. O gráfico sai do **Explore do Prometheus** com período absoluto (`janelaMin` até a hora do fim da chamada, ou de agora); a evidência leva o link do Explore, o do painel (só com `id`: `viewPanel`), os dois recortes (a query e o gráfico) e a transcrição do `/api/ds/query` que a página faz. Query com variável do dashboard (`$instance`) reprova com o motivo: o Explore não a conhece (`$__rate_interval` e as embutidas passam) |
@@ -203,11 +204,16 @@ query devolve linha, ou se o volume é só zero. Antes de afirmar a ausência o 
 Query **sem** `ausencia` que volta vazia reprova assim que o Grafana responde "No logs found", sem esperar o `tetoMs`; só a que
 depende de um id da chamada (`{trace_id}`, `{correlation_id}`) espera a ingestão antes de desistir.
 
-### Legenda
+### Afirmação (`legenda`) e `mostra`
 
-Uma linha, sem quebra de linha (com quebra, erro de uso). Sem `legenda`, o título da evidência no `evidencias.md`
-é a linha de contexto (URL e hora, ou trace id). Com `legenda`, o título (`### legenda`) é ela, e a linha de
-contexto desce para logo abaixo, em texto normal. O manifest leva o campo `legenda` (`null` sem ela).
+A `legenda` é a **afirmação** da evidência: o que o revisor pode verificar ("o faturamento bate com o Data Analytics"), não o
+que foi chamado. Uma linha, sem quebra de linha (com quebra, erro de uso). Ela vira o título `### N. <afirmação>`; sem
+ela, o título é a linha de contexto (a chamada, a URL e a hora, ou o Grafana).
+
+O `mostra` (opcional, uma linha, em cada item de `rotas`, `loki` e `paineis` e em `mostraChamadas`) é o texto do checkbox
+`- [ ] <o que o print mostra e por que prova a afirmação>`. Sem ele o script o escreve a partir dos fatos que conferiu: o status
+e o id de correlação das chamadas, o texto do último `esperar` da tela, o número de linhas que o Loki devolveu, os pontos de volume
+da ausência, o número de séries do gráfico. O manifest leva `mostra` e `mostra_gerada` (`true` quando foi o script) em cada evidência.
 
 ### Validação
 
@@ -241,8 +247,8 @@ fechado sem linha é erro de uso (o comando precisa de um terminal). Não há gu
 **Acrescenta** à `--out`: se a pasta já tem `manifest.json` e `evidencias.md` (de um `capturar` ou de outro `fotografar`),
 a evidência entra no fim dos dois (`frontend-<n>` seguinte, `kind: "frontend"`, `manual: true`, `checks`), e
 `checks.all_ok` e `falhas` são recalculados; se não tem nenhum dos dois, cria ambos com o cabeçalho do `capturar`. Só
-um dos dois arquivos é erro de uso. No `evidencias.md` a evidência leva, abaixo da imagem, a linha `preparada à mão pelo
-dono` no lugar da transcrição dos passos. Os `checks` são `http_ok`, `url_ok`, `rota_ok` e `arquivo_ok`.
+um dos dois arquivos é erro de uso. No `evidencias.md` a transcrição recolhida leva a linha `preparada à mão pelo
+dono` no lugar dos passos. Os `checks` são `http_ok`, `url_ok`, `rota_ok` e `arquivo_ok`.
 
 Exit 0: gravou. 2: a guarda de rota reprovou (nada é gravado na pasta; a evidência com o `motivo` sai no stdout).
 1: erro de uso ou do script.
@@ -256,21 +262,48 @@ Em `--out` (padrão `~/.local/state/evidencias/out/<carimbo>/`): `manifest.json`
 `evidencias.md`, os PNG, `terminal.ans` (o que o print mostra: o texto com cores, quebrado em 120 colunas e cortado em 100 linhas), `terminal.txt` (a transcrição inteira, sem cores) e `terminal.svg`.
 
 `manifest.json`: `versao_script`, `alvo`, `roteiro` (o conteúdo usado, ou `null`), `rotulo`, `capturado_em`,
-`traceparent` e `trace_id` (`null` sem chamada), `out`, `window`, `evidence` (lista), `checks`
+`commit` e `referencia` (`null` sem as opções), `traceparent` e `trace_id` (`null` sem chamada), `out`, `window`, `evidence` (lista), `checks`
 (`all_ok`, `falhas`), `timings_ms`. Cada item de `evidence` tem `id`, `kind` (`terminal`, `frontend`, `loki`,
-`prometheus`), `legenda`, `ok`, `checks`, `motivo` (se falhou), `path` (o print principal), na do terminal `texto`
+`prometheus`), `legenda`, `mostra`, `mostra_gerada`, `ok`, `checks`, `motivo` (se falhou), `path` (o print principal), na do terminal `texto`
 (a transcrição do que o print mostra, sem ANSI: comandos, linha `HTTP ...` e corpo) e, nas do Grafana,
 `partes` (`query`, `logs` ou `grafico`, cada uma com `path` e `texto`) e `url` (o link). Na do front: `bloquear`, `url_esperada` e `passos` (o que rodou, cada um com o verbo, `texto` e `ok`;
 o que veio depois do passo que falhou não consta) quando o item os tem, `visiveis` quando um passo falhou, e `manual:
 true` (mais `rotulo`, se veio) na do `fotografar`.
 
-`evidencias.md` começa em `## Evidências de testes`, seguido de
-`Capturado em <descricao do alvo>, <data hora UTC>, trace id <id>` (sem o trace id se não houve chamada). As imagens
-são referenciadas pelo nome do arquivo; só entram as evidências com `ok: true`. Abaixo do print do terminal vai
-um bloco de código com a transcrição inteira (`texto`); se o print cortou, uma linha em itálico diz `mostra 100 de N linhas`. `N` conta as linhas depois da quebra em 120 colunas. No manifest, `linhas` é `{ total, mostradas }`. Abaixo da imagem de uma tela com `passos` (ou `bloquear`) vai um bloco
-com a transcrição como foi executada, uma linha por passo (`1. clicar "+ Novo horário"`), precedida por
-`bloqueado: /api/exemplo` quando há; seguem os verbos `preencher "Início" com "20:00"`, `selecionar "Quarta" em "Dia da
-semana"`, `tecla Escape`, `apagarCookies` e `esperar "texto"`. Depois dele, a linha `link:` num bloco, como sempre.
+### `evidencias.md`
+
+Segue o `EVIDENCIAS.md` do fluxo do trabalho. Só entram as evidências com `ok: true`, e as imagens são referenciadas pelo nome do
+arquivo (`![Terminal](./terminal.png)`).
+
+```
+## Evidências
+
+Ambiente: <descricao do alvo> · Data: <UTC> · Commit: <--commit> · Referência: <--referencia> · Trace id: <id>
+
+### 1. <afirmação>
+
+- [ ] <mostra>
+
+![Terminal](./terminal.png)
+
+<details><summary>Transcrição: GET /api/x</summary>
+
+(bloco de código com a transcrição)
+
+</details>
+```
+
+- O cabeçalho é uma linha; o campo que falta (`Commit`, `Referência`, `Trace id`) é omitido.
+- O checkbox nasce `[ ]`: só o dono o marca, depois de ver o print e a transcrição.
+- Terminal: o print mostra as primeiras 100 linhas; se cortou, uma linha em itálico diz `mostra 100 de N linhas` (`N` conta
+  as linhas depois da quebra em 120 colunas; no manifest, `linhas` é `{ total, mostradas }`), e o `<details>` leva a transcrição
+  inteira (`texto`).
+- Tela: o `<details>` leva `bloqueado: ...`, uma linha por passo (`1. clicar "+ Novo horário"`, `preencher "Início" com "20:00"`,
+  `selecionar "Quarta" em "Dia da semana"`, `tecla Escape`, `apagarCookies`, `esperar "texto"`), ou `preparada à mão pelo dono`,
+  e `link:` e `hora:`.
+- Grafana: cada parte (`query`, `logs`, `gráfico`, `volume`) é um print visível com a sua transcrição recolhida; no fim,
+  `[abrir no Explore](url)` (e o do volume, e o do painel quando há), `Período: ... (UTC)` e `Query:`.
+- O `fotografar` acrescenta ao fim com o próximo `### N.`.
 
 | Exit | Significa |
 | --- | --- |

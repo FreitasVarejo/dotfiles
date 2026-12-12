@@ -852,6 +852,148 @@ class ConsultaDoExplore(Base):
         self.assertEqual(a["datasource"], {"type": "prometheus", "uid": "prom"})
 
 
+class UsoDoFormatoDaSecao(UsoBase):
+    """`mostra`, `mostraChamadas`, `--commit` e `--referencia`: texto de uma linha."""
+
+    def test_mostra_com_quebra_de_linha(self):
+        self.uso({"rotas": [{"rota": "/", "mostra": "a\nb"}]}, 'roteiro.rotas[0]: "mostra" deve ser texto de uma linha')
+        self.uso({"loki": [{"query": "q", "mostra": "a\nb"}]}, 'roteiro.loki[0]: "mostra" deve ser texto de uma linha')
+        self.uso({"paineis": [{"promql": "up", "mostra": ""}]}, 'roteiro.paineis[0]: "mostra" deve ser texto de uma linha')
+        self.uso({"chamadas": [{"caminho": "/api/health"}], "mostraChamadas": "a\nb"}, "roteiro.mostraChamadas")
+
+    def test_commit_e_referencia_de_uma_linha(self):
+        self.uso({"rotas": ["/"]}, "--commit deve ser texto de uma linha", extra=["--commit", "a\nb"])
+        self.uso({"rotas": ["/"]}, "--referencia deve ser texto de uma linha", extra=["--referencia", " "])
+
+    def test_commit_e_referencia_valem_com_roteiro(self):
+        done = self.rodar("capturar", "--alvo", "completo", "--out", str(self.out), "--roteiro", self.roteiro({"rotas": ["/"]}), "--commit", "abc1234", "--referencia", "main")
+        self.assertNotIn("erro de uso", done.stderr)
+        self.assertIn("playwright não encontrado", done.stderr)
+
+
+class SecaoDoCorpo(Base):
+    """O `evidencias.md`: título, cabeçalho, `### N.`, checkbox, print visível e transcrição recolhida."""
+
+    ALVO = {"nome": "uat", "descricao": "ambiente de UAT"}
+    CAPTURADO = "2026-12-12T15:03:44.000Z"
+
+    def manifest(self, evidencias, **campos):
+        return {"capturado_em": self.CAPTURADO, "trace_id": None, "commit": None, "referencia": None, "rotulo": None, "evidence": evidencias, **campos}
+
+    def terminal(self, **kw):
+        return {"id": "terminal", "kind": "terminal", "ok": True, "legenda": "A API exige login", "path": "/x/terminal.png", "texto": "$ xh GET /a\nHTTP/1.1 401\n",
+                "chamadas": [{"chamada": "GET /api/session", "status": 401, "esperado": "401", "ok": True}], **kw}
+
+    def md(self, manifest, alvo=ALVO):
+        return self.js("console.log(JSON.stringify(m.gerarMd(%s, %s)))" % (json.dumps(manifest), json.dumps(alvo)))
+
+    def test_titulo_e_cabecalho_com_todos_os_campos(self):
+        md = self.md(self.manifest([], commit="abc1234", referencia="produção", trace_id="t" * 32))
+        self.assertTrue(md.startswith("## Evidências\n\n"))
+        self.assertNotIn("Evidências de testes", md)
+        self.assertIn(f"Ambiente: ambiente de UAT · Data: 2026-12-12 15:03 UTC · Commit: abc1234 · Referência: produção · Trace id: {'t' * 32}\n", md)
+
+    def test_cabecalho_omite_o_campo_que_falta(self):
+        md = self.md(self.manifest([]))
+        self.assertIn("Ambiente: ambiente de UAT · Data: 2026-12-12 15:03 UTC\n", md)
+        for campo in ("Commit", "Referência", "Trace id"):
+            self.assertNotIn(campo, md)
+        md = self.md(self.manifest([], referencia="main"))
+        self.assertIn("Data: 2026-12-12 15:03 UTC · Referência: main\n", md)
+        self.assertNotIn("Commit", md)
+
+    def test_sem_descricao_o_ambiente_e_o_nome_do_alvo(self):
+        self.assertIn("Ambiente: uat ·", self.md(self.manifest([]), {"nome": "uat"}))
+
+    def test_item_com_afirmacao_checkbox_print_e_transcricao_recolhida(self):
+        md = self.md(self.manifest([self.terminal()], trace_id="t" * 32))
+        self.assertIn("### 1. A API exige login\n\n- [ ] O print mostra GET /api/session devolveu HTTP 401 (esperado 401)", md)
+        self.assertIn("\n\n![Terminal](./terminal.png)\n", md)
+        self.assertIn("<details><summary>Transcrição: GET /api/session</summary>\n\n```\n$ xh GET /a\nHTTP/1.1 401\n\n```\n\n</details>", md)
+        self.assertLess(md.index("![Terminal]"), md.index("<details>"), "o print vem antes da transcrição, e fora dela")
+
+    def test_numera_so_as_que_entram_e_pula_as_reprovadas(self):
+        evs = [self.terminal(), self.terminal(ok=False, legenda="Falhou"), self.terminal(legenda="Outra")]
+        md = self.md(self.manifest(evs))
+        self.assertIn("### 1. A API exige login", md)
+        self.assertIn("### 2. Outra", md)
+        self.assertNotIn("Falhou", md)
+        self.assertNotIn("### 3.", md)
+
+    def test_mostra_do_roteiro_vale_no_lugar_da_gerada(self):
+        md = self.md(self.manifest([self.terminal(mostra="O 401 prova que o endpoint exige login.")]))
+        self.assertIn("- [ ] O 401 prova que o endpoint exige login.\n", md)
+        self.assertNotIn("O print mostra", md)
+
+    def test_sem_afirmacao_o_titulo_e_o_contexto(self):
+        md = self.md(self.manifest([self.terminal(legenda=None)]))
+        self.assertIn("### 1. Terminal: GET /api/session\n", md)
+
+    def test_print_cortado_diz_quantas_linhas(self):
+        md = self.md(self.manifest([self.terminal(linhas={"total": 340, "mostradas": 100})]))
+        self.assertIn("_O print mostra 100 de 340 linhas; a transcrição inteira está abaixo._", md)
+        self.assertNotIn("mostra 100 de", self.md(self.manifest([self.terminal(linhas={"total": 30, "mostradas": 30})])))
+
+    def test_item_do_grafana_leva_link_periodo_e_query(self):
+        loki = {"id": "loki-1", "kind": "loki", "ok": True, "legenda": "O log traz o id", "url": "http://g/explore?x=1", "query": '{a="b"} |= "id"',
+                "periodo": {"de": "2026-12-12T15:01:00Z", "ate": "2026-12-12T15:04:00Z"}, "linhas_achadas": 1, "usa_trace_id": True,
+                "path": "/x/loki-1-logs.png", "partes": [{"tipo": "query", "path": "/x/loki-1-query.png", "texto": '{a="b"} |= "id"'}, {"tipo": "logs", "path": "/x/loki-1-logs.png", "texto": "linha"}]}
+        md = self.md(self.manifest([loki], trace_id="t" * 32))
+        self.assertIn("![Query](./loki-1-query.png)", md)
+        self.assertIn("![Logs](./loki-1-logs.png)", md)
+        self.assertEqual(md.count("<details>"), 2)
+        self.assertIn("[abrir no Explore](http://g/explore?x=1) · Período: 2026-12-12T15:01:00Z a 2026-12-12T15:04:00Z (UTC)\n\nQuery: `{a=\"b\"} |= \"id\"`", md)
+        self.assertIn(f"- [ ] A query devolveu 1 linha de log, com o trace id {'t' * 32}.", md)
+
+    def test_grafico_leva_o_link_do_painel(self):
+        prom = {"id": "prometheus-15", "kind": "prometheus", "ok": True, "legenda": "Taxa estável", "url": "http://g/explore", "url_painel": "http://g/d/x/_?viewPanel=15",
+                "query": "up", "series": 2, "path": "/x/p.png", "partes": [{"tipo": "grafico", "path": "/x/p.png", "texto": "t"}]}
+        md = self.md(self.manifest([prom]))
+        self.assertIn("[abrir no Explore](http://g/explore) · [abrir o painel](http://g/d/x/_?viewPanel=15)", md)
+        self.assertIn("O gráfico mostra 2 séries", md)
+
+    def test_query_de_varias_linhas_vai_em_cerca(self):
+        prom = {"id": "p", "kind": "prometheus", "ok": True, "legenda": "x", "url": "u", "query": "a\nb", "path": "/x/p.png", "partes": []}
+        self.assertIn("Query:\n\n```\na\nb\n```\n", self.md(self.manifest([prom])))
+
+    def test_ausencia_conta_os_pontos_do_volume(self):
+        loki = {"id": "loki-1", "kind": "loki", "ok": True, "ausencia": True, "legenda": "Nada de erro", "url": "u", "url_volume": "uv", "query": "q", "volume_pontos": {"total": 9, "naoZero": 7},
+                "path": "/x/l.png", "partes": [{"tipo": "volume", "path": "/x/v.png", "texto": "v"}]}
+        md = self.md(self.manifest([loki]))
+        self.assertIn("A query não devolveu nenhuma linha, e o volume do serviço na mesma janela tem 7 pontos não zero (de 9)", md)
+        self.assertIn("[abrir o volume no Explore](uv)", md)
+
+    def test_tela_leva_os_passos_e_o_link_na_transcricao(self):
+        tela = {"id": "frontend-1", "kind": "frontend", "ok": True, "legenda": "Abre em 24h", "rota": "/tela", "path": "/x/frontend-1.png", "url": "http://h/tela", "url_final": "http://h/tela",
+                "hora_utc": "2026-12-12 15:00:00 UTC", "passos": [{"clicar": "Novo"}, {"esperar": "Início"}]}
+        md = self.md(self.manifest([tela]))
+        self.assertIn("- [ ] O print mostra /tela depois de 2 passos, com o texto \"Início\" visível.", md)
+        self.assertIn("<details><summary>Transcrição: tela e passos</summary>\n\n```\n1. clicar \"Novo\"\n2. esperar \"Início\"\nlink: http://h/tela\nhora: 2026-12-12 15:00:00 UTC\n```", md)
+
+    def test_resumo_do_details_escapa_html(self):
+        md = self.md(self.manifest([self.terminal(chamadas=[{"chamada": "GET /a<b>&c", "status": 200, "esperado": "2xx", "ok": True}])]))
+        self.assertIn("<summary>Transcrição: GET /a&lt;b>&amp;c</summary>", md)
+
+    def test_cerca_maior_quando_o_texto_tem_cerca(self):
+        md = self.md(self.manifest([self.terminal(texto="a\n```\nb")]))
+        self.assertIn("````\na\n```\nb\n````", md)
+
+    def test_codigo_em_linha_com_crase(self):
+        f = lambda t: self.js("console.log(JSON.stringify(m.blocoMd(%s, %s, 1)))" % (json.dumps({"id": "l", "kind": "loki", "ok": True, "legenda": "x", "url": "u", "query": t, "path": "/x/l.png", "partes": []}), json.dumps(self.manifest([]))))
+        self.assertIn("Query: `` a`b ``", f("a`b"))
+        self.assertIn("Query: `a b`", f("a b"))
+
+    def test_proximo_numero_para_o_fotografar_acrescentar(self):
+        n = lambda md: self.js("console.log(JSON.stringify(m.proximoNumero(%s)))" % json.dumps(md))
+        self.assertEqual(n("## Evidências\n\n### 1. a\n\n### 2. b\n\ntexto ### 9. nao\n"), 3)
+        self.assertEqual(n("## Evidências\n"), 1)
+
+    def test_linhas_de_log_contam_as_que_o_teto_deixou_de_fora(self):
+        c = lambda t: self.js("console.log(JSON.stringify(m.contarLinhasDeLog(%s)))" % json.dumps(t))
+        self.assertEqual(c("a\nb\n"), 2)
+        self.assertEqual(c("a\nb\n(mais 30 linhas não mostradas)"), 32)
+
+
 class SaidaLonga(Base):
     """O print do terminal: linha larga quebra em colunas, e o corte vem em linhas."""
 

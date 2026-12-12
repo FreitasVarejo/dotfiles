@@ -1,13 +1,13 @@
 ---
 name: evidencias-de-pr
-description: Captura as evidências de teste de uma PR no ambiente de UAT (tela do front, chamada de API no terminal, query com log ou gráfico do Grafana) e monta a seção `## Evidências de testes` do corpo dela. Use quando o dono pedir as evidências de uma PR, de uma branch ou de uma mudança que vai virar PR.
+description: Captura as evidências de teste de uma PR no ambiente de UAT (tela do front, chamada de API no terminal, query com log ou gráfico do Grafana) e monta a seção `## Evidências` do corpo dela. Use quando o dono pedir as evidências de uma PR, de uma branch ou de uma mudança que vai virar PR.
 metadata:
   surfaces: "code"
 ---
 
 # Evidências de teste na PR
 
-A seção `## Evidências de testes` fecha o corpo da PR com **provas** tiradas do
+A seção `## Evidências` fecha o corpo da PR com **provas** tiradas do
 ambiente de UAT: cada uma mostra uma mudança da PR funcionando, para quem
 revisa e para quem só quer entender o que o código faz.
 
@@ -73,7 +73,7 @@ Pronto quando toda mudança da PR tem um destino: um item do roteiro, "sem prova
 de UAT" ou "ficou de fora", os dois últimos com a razão.
 
 Se nenhuma mudança virou item do roteiro, pule para o passo 4. A seção, então,
-é o título `## Evidências de testes`, a linha `Sem evidência de UAT: <a razão>`
+é o título `## Evidências`, a linha `Sem evidência de UAT: <a razão>`
 e a lista do que ficou de fora; você a escreve, e não há pasta nem captura.
 
 ## 3. Capture
@@ -113,13 +113,13 @@ Diga, nesta ordem:
 Com captura, a seção é o `evidencias.md` como o script escreveu, e o que você
 acrescenta ao fim dela são as linhas do item 2. Com mais de uma captura, a
 seção tem um título só: junte os `evidencias.md` na ordem em que capturou,
-cada um a partir da sua linha `Capturado em`.
+cada um a partir da sua linha `Ambiente:`.
 
 Pronto quando o dono respondeu se publica.
 
 ## 5. Publique, com o OK do dono
 
-A seção entra no fim do corpo da PR, no lugar de uma `## Evidências de testes`
+A seção entra no fim do corpo da PR, no lugar de uma `## Evidências`
 que já exista; o resto do corpo fica igual.
 
 O `doctor` diz, em `gh_attach`, se o `gh` desta máquina anexa imagem.
