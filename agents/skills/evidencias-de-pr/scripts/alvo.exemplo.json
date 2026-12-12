@@ -1,0 +1,100 @@
+{
+  "nome": "exemplo",
+  "repos": [
+    "owner/repo"
+  ],
+  "descricao": "homologação do exemplo",
+  "notas": [
+    "O Loki não recebe o log deste ambiente: sem evidência de logs.",
+    "Resposta com dado pessoal não vai para print."
+  ],
+  "frontend": {
+    "url": "http://localhost:5173",
+    "login": {
+      "metodo": "POST",
+      "caminho": "/auth/dev-login",
+      "esperado": 200
+    },
+    "entrar": "/entrar",
+    "rotas": [
+      "/",
+      "/tela"
+    ],
+    "rotasPermitidas": [
+      "/",
+      "/tela"
+    ],
+    "permiteEscrita": false,
+    "viewport": {
+      "width": 390,
+      "height": 844
+    }
+  },
+  "api": {
+    "base": "https://api.exemplo.com",
+    "preparo": [
+      "export EVID_COOKIES=\"$EVID_TMP/cookies\"",
+      "curl -sS -o /dev/null -c \"$EVID_COOKIES\" -X POST https://api.exemplo.com/auth/login"
+    ],
+    "argsCurl": [
+      "-b",
+      "$EVID_COOKIES"
+    ],
+    "metodosPermitidos": [
+      "GET"
+    ],
+    "caminhosPermitidos": [
+      "/api/health",
+      "/api/session"
+    ],
+    "chamadasPadrao": [
+      {
+        "metodo": "GET",
+        "caminho": "/api/health",
+        "esperado": 200
+      },
+      {
+        "metodo": "GET",
+        "caminho": "/api/session",
+        "esperado": [
+          200,
+          401
+        ]
+      }
+    ],
+    "maxLinhas": 60
+  },
+  "grafana": {
+    "url": "http://127.0.0.1:13000",
+    "tunel": {
+      "host": "servidor",
+      "container": "grafana",
+      "rede": "proxy_net",
+      "portaContainer": 3000,
+      "portaLocal": 13000
+    },
+    "orgId": 1,
+    "loki": {
+      "datasourceUid": "loki",
+      "query": "{compose_project=\"exemplo\"} |= \"{trace_id}\"",
+      "seletorLinhas": "[data-testid='logRows'], [class*='logs-row'], [class*='LogRow']",
+      "seletorQuery": "[data-testid='query-editor-row']",
+      "seletorLogs": "[data-testid='logRows']",
+      "tetoMs": 60000
+    },
+    "prometheus": {
+      "dashboardUid": "exemplo",
+      "janelaMin": 30,
+      "paineis": [
+        {
+          "id": 1,
+          "titulo": "Requisições por segundo"
+        }
+      ],
+      "seletorQuery": "[data-testid='query-editor-row']",
+      "seletorCarregando": "[data-testid='data-testid Panel loading bar'], [aria-label='Panel loading bar']",
+      "seletorConteudo": "canvas, [data-testid='data-testid Panel data error message']"
+    }
+  },
+  "perfil": "~/.local/state/evidencias/perfil-exemplo"
+}

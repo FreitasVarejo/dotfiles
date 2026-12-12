@@ -1,0 +1,550 @@
+"""O script da skill `evidencias-de-pr` (agents/skills/evidencias-de-pr/scripts/evidencias.mjs): validação do
+alvo e do roteiro (inclusive os passos das telas), os erros de uso do `fotografar`, o comando `alvos`, a regra do
+status esperado e as regras puras dos passos (bloquear, guarda de rota, transcrição).
+
+Sem rede, sem navegador e sem `instalar`: a validação roda antes de carregar o playwright, então estes testes
+passam numa máquina que nunca o instalou. Cada teste monta HOME e XDG_* temporários; o que o teste grava são
+alvos com nomes genéricos. Captura de verdade não se testa aqui (precisa de UAT, tmux e Chromium)."""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+SCRIPT = Path(__file__).resolve().parents[1] / "skills" / "evidencias-de-pr" / "scripts" / "evidencias.mjs"
+NODE = shutil.which("node")
+
+ALVO_COMPLETO = {
+    "nome": "completo",
+    "repos": ["owner/repo"],
+    "descricao": "ambiente de exemplo",
+    "notas": ["uma nota"],
+    "frontend": {"url": "http://localhost:5173", "rotas": ["/", "/tela"], "rotasPermitidas": ["/", "/tela"]},
+    "api": {
+        "base": "http://localhost:5180",
+        "metodosPermitidos": ["GET"],
+        "caminhosPermitidos": ["/api/health", "/api/lista"],
+    },
+    "grafana": {
+        "url": "http://127.0.0.1:1",
+        "loki": {"datasourceUid": "loki", "query": '{app="x"} |= "{trace_id}"'},
+        "prometheus": {"dashboardUid": "abc", "paineis": [{"id": 1, "titulo": "Painel"}]},
+    },
+}
+ALVO_SO_API = {"repos": ["outro/repo"], "api": {"base": "http://localhost:5180"}}
+ALVO_COM_ENTRAR = {
+    "nome": "com-entrar",
+    "frontend": {"url": "http://localhost:5173", "rotasPermitidas": ["/", "/tela"], "entrar": "/entrar"},
+}
+
+
+@unittest.skipUnless(NODE, "node não encontrado: o script só se testa com ele")
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="evid-pr-")).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.home = self.tmp / "home"
+        self.config = self.tmp / "config"
+        self.state = self.tmp / "state"
+        self.data = self.tmp / "data"
+        for d in (self.home, self.config, self.state, self.data):
+            d.mkdir()
+        self.alvos = self.config / "evidencias" / "alvos"
+        self.alvos.mkdir(parents=True)
+
+    def alvo(self, nome, conteudo):
+        texto = conteudo if isinstance(conteudo, str) else json.dumps(conteudo)
+        (self.alvos / f"{nome}.json").write_text(texto, encoding="utf-8")
+
+    def roteiro(self, conteudo):
+        arq = self.tmp / "roteiro.json"
+        arq.write_text(conteudo if isinstance(conteudo, str) else json.dumps(conteudo), encoding="utf-8")
+        return str(arq)
+
+    def rodar(self, *args):
+        env = dict(
+            os.environ,
+            HOME=str(self.home),
+            XDG_CONFIG_HOME=str(self.config),
+            XDG_STATE_HOME=str(self.state),
+            XDG_DATA_HOME=str(self.data),
+        )
+        return subprocess.run([NODE, "--no-warnings", str(SCRIPT), *args], capture_output=True, text=True, env=env, timeout=60)
+
+    def js(self, body):
+        """Roda `body` (módulo ESM) com `m` = o módulo do script; o que ele imprime é JSON."""
+        script = 'import * as m from "%s"\n%s' % (SCRIPT.as_uri(), body)
+        done = subprocess.run(
+            [NODE, "--no-warnings", "--input-type=module", "-e", script],
+            capture_output=True, text=True, env=dict(os.environ, HOME=str(self.home)), timeout=60,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)
+
+
+class UsoBase(Base):
+    """Erro de uso: exit 1, a mensagem certa, e nada criado (nem pasta de saída, nem pasta de dados)."""
+
+    def setUp(self):
+        super().setUp()
+        self.alvo("completo", ALVO_COMPLETO)
+        self.alvo("so-api", ALVO_SO_API)
+        self.alvo("com-entrar", ALVO_COM_ENTRAR)
+        self.out = self.tmp / "saida"
+
+    def uso(self, roteiro, *trechos, alvo="completo", extra=()):
+        args = ["capturar", "--alvo", alvo, "--out", str(self.out)]
+        if roteiro is not None:
+            args += ["--roteiro", self.roteiro(roteiro)]
+        done = self.rodar(*args, *extra)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertEqual(done.stdout, "")
+        self.assertIn("erro de uso", done.stderr)
+        for t in trechos:
+            self.assertIn(t, done.stderr)
+        self.assertFalse(self.out.exists(), "criou a pasta de saída")
+        self.assertFalse((self.state / "evidencias").exists(), "criou a pasta de estado")
+        self.assertEqual(list(self.data.iterdir()), [], "mexeu na pasta de dados")
+        return done.stderr
+
+
+class UsoDeCapturar(UsoBase):
+    def test_chave_desconhecida_no_topo(self):
+        self.uso({"foo": 1, "rotas": ["/"]}, 'chave desconhecida "foo"')
+
+    def test_chave_desconhecida_dentro_de_item(self):
+        self.uso({"chamadas": [{"caminho": "/api/health", "foo": 1}]}, "roteiro.chamadas[0]", 'chave desconhecida "foo"')
+        self.uso({"rotas": [{"rota": "/", "titulo": "x"}]}, "roteiro.rotas[0]", 'chave desconhecida "titulo"')
+        self.uso({"loki": [{"query": "q", "x": 1}]}, "roteiro.loki[0]", 'chave desconhecida "x"')
+        self.uso({"paineis": [{"id": 1, "y": 2}]}, "roteiro.paineis[0]", 'chave desconhecida "y"')
+
+    def test_roteiro_que_nao_e_objeto(self):
+        for texto in ("null", "[]", "3", '"texto"'):
+            self.uso(texto, "o JSON deve ser um objeto")
+
+    def test_roteiro_json_quebrado(self):
+        self.uso("{ quebrado", "JSON inválido")
+
+    def test_roteiro_vazio(self):
+        self.uso({}, "roteiro sem nenhuma evidência")
+        self.uso({"rotulo": "x", "chamadas": [], "rotas": []}, "roteiro sem nenhuma evidência")
+
+    def test_rota_fora_de_rotas_permitidas(self):
+        self.uso({"rotas": ["/perfil"]}, "rota /perfil recusada", "frontend.rotasPermitidas")
+
+    def test_rota_com_outro_host(self):
+        self.uso({"rotas": ["//outro.host/x"]}, "uma única")
+
+    def test_metodo_e_caminho_fora_das_listas(self):
+        err = self.uso({"chamadas": [{"metodo": "POST", "caminho": "/api/health"}]}, "api.metodosPermitidos")
+        self.assertNotIn("api.caminhosPermitidos", err)
+        self.uso({"chamadas": [{"caminho": "/api/outra"}]}, "api.caminhosPermitidos")
+
+    def test_caminho_de_chamada_com_outro_host(self):
+        self.uso({"chamadas": [{"caminho": "//outro.host/api"}]}, "uma única")
+
+    def test_fx_com_grep(self):
+        self.uso({"chamadas": [{"caminho": "/api/health", "fx": ".a", "grep": "b"}]}, '"fx" e "grep" não se misturam')
+
+    def test_filtro_com_quebra_de_linha(self):
+        self.uso({"chamadas": [{"caminho": "/api/health", "grep": "a\nb"}]}, "sem quebra de linha")
+
+    def test_legenda_com_quebra_de_linha(self):
+        self.uso({"rotas": [{"rota": "/", "legenda": "a\nb"}]}, "legenda deve ser texto de uma linha")
+        self.uso({"chamadas": [{"caminho": "/api/health"}], "legendaChamadas": "a\nb"}, "roteiro.legendaChamadas")
+
+    def test_trace_id_sem_chamada(self):
+        self.uso({"loki": [{"query": '{app="x"} |= "{trace_id}"'}]}, "{trace_id}", "nenhuma chamada")
+
+    def test_pedir_o_que_o_alvo_nao_tem(self):
+        self.uso({"rotas": ["/"]}, 'o alvo "so-api" não tem frontend', alvo="so-api")
+        self.uso({"loki": [{"query": "q"}]}, 'o alvo "so-api" não tem grafana', alvo="so-api")
+        self.uso({"paineis": [{"id": 1}]}, 'o alvo "so-api" não tem grafana', alvo="so-api")
+
+    def test_esperado_invalido(self):
+        for valor in (99, 600, "200", [], [200, "x"], 200.5, True):
+            self.uso({"chamadas": [{"caminho": "/api/health", "esperado": valor}]}, '"esperado" deve ser inteiro de 100 a 599')
+
+    def test_roteiro_com_flags_de_captura(self):
+        self.uso({"rotas": ["/"]}, "--rota não se mistura com --roteiro", extra=["--rota", "/"])
+        self.uso({"rotas": ["/"]}, "--rotulo não se mistura com --roteiro", extra=["--rotulo", "x"])
+        self.uso({"rotas": ["/"]}, "--chamada não se mistura com --roteiro", extra=["--chamada", "GET /api/health"])
+
+    def test_lista_todos_os_problemas_de_uma_vez(self):
+        err = self.uso({"foo": 1, "rotas": ["/perfil"], "chamadas": [{"metodo": "POST", "caminho": "/api/health"}]})
+        for trecho in ('chave desconhecida "foo"', "rota /perfil recusada", "api.metodosPermitidos"):
+            self.assertIn(trecho, err)
+
+    def test_alvo_inexistente(self):
+        self.uso({"rotas": ["/"]}, 'alvo "nao-existe" não existe', alvo="nao-existe")
+
+    def test_alvo_que_nao_e_objeto(self):
+        self.alvo("nulo", "null")
+        self.uso({"rotas": ["/"]}, "o JSON deve ser um objeto", alvo="nulo")
+
+    def test_alvo_com_json_quebrado(self):
+        self.alvo("quebrado", "{ nope")
+        self.uso({"rotas": ["/"]}, "JSON inválido", alvo="quebrado")
+
+    def test_alvo_com_url_invalida(self):
+        self.alvo("sem-url", {"frontend": {"url": "isto nao e url"}, "api": {"base": "x"}, "grafana": {"url": "y"}})
+        self.uso({"rotas": ["/"]}, "frontend.url não é uma URL", "api.base não é uma URL", "grafana.url não é uma URL", alvo="sem-url")
+
+    def test_alvo_com_esperado_invalido_nas_chamadas_padrao(self):
+        self.alvo("padrao", {"api": {"base": "http://localhost:1", "chamadasPadrao": [{"caminho": "/x", "esperado": 42}]}})
+        self.uso(None, "api.chamadasPadrao[0].esperado", alvo="padrao")
+
+    def test_sem_roteiro_e_sem_chamada_padrao_nao_ha_evidencia_de_api(self):
+        self.alvo("so-api-sem-padrao", {"api": {"base": "http://localhost:1"}})
+        self.uso(None, "não tem nenhuma evidência", alvo="so-api-sem-padrao")
+
+
+class UsoDeCapturarComPassos(UsoBase):
+    """Os campos novos de um item de `rotas`: bloquear, urlEsperada e passos."""
+
+    def tela(self, **campos):
+        return {"rotas": [{"rota": "/tela", **campos}]}
+
+    def passos(self, *passos):
+        return self.tela(passos=list(passos))
+
+    ESPERA = {"esperar": "Pronto"}
+
+    def test_chave_desconhecida_no_item_e_no_passo(self):
+        self.uso(self.tela(passo=[]), "roteiro.rotas[0]", 'chave desconhecida "passo"')
+        self.uso(self.passos({"clicar": "A", "foo": 1}, self.ESPERA), "roteiro.rotas[0].passos[0]", 'chave desconhecida "foo"')
+
+    def test_passo_sem_verbo(self):
+        self.uso(self.passos({}, self.ESPERA), "roteiro.rotas[0].passos[0]", "sem verbo")
+        self.uso(self.passos({"valor": "x"}, self.ESPERA), "sem verbo")
+
+    def test_passo_com_dois_verbos(self):
+        self.uso(self.passos({"clicar": "A", "esperar": "B"}, self.ESPERA), "mais de um verbo (clicar, esperar)")
+
+    def test_verbo_desconhecido(self):
+        self.uso(self.passos({"pular": "A"}, self.ESPERA), 'verbo desconhecido "pular"', "valem: clicar, preencher")
+
+    def test_passo_que_nao_e_objeto(self):
+        self.uso(self.passos("clicar", self.ESPERA), "roteiro.rotas[0].passos[0]", "deve ser um objeto")
+
+    def test_passos_que_nao_e_lista_ou_vazio(self):
+        for valor in ([], "x", {"esperar": "a"}, None, 3):
+            self.uso(self.tela(passos=valor), "passos: deve ser uma lista não vazia")
+
+    def test_preencher_e_selecionar_sem_valor(self):
+        self.uso(self.passos({"preencher": "Início"}, self.ESPERA), '"preencher" precisa de "valor"')
+        self.uso(self.passos({"selecionar": "Dia"}, self.ESPERA), '"selecionar" precisa de "valor"')
+
+    def test_valor_so_com_preencher_ou_selecionar(self):
+        self.uso(self.passos({"clicar": "A", "valor": "x"}, self.ESPERA), '"valor" só vale com preencher ou selecionar')
+
+    def test_n_e_papel(self):
+        for n in (0, -1, 1.5, "2", True, None):
+            self.uso(self.passos({"clicar": "A", "n": n}, self.ESPERA), '"n" deve ser inteiro a partir de 1')
+        self.uso(self.passos({"clicar": "A", "papel": "heading"}, self.ESPERA), '"papel" deve ser um de: button')
+        self.uso(self.passos({"tecla": "Tab", "n": 1}, self.ESPERA), '"n" só vale com clicar')
+        self.uso(self.passos({"tecla": "Tab", "papel": "link"}, self.ESPERA), '"papel" só vale com clicar')
+
+    def test_texto_com_quebra_de_linha(self):
+        for verbo in ("clicar", "esperar", "tecla"):
+            self.uso(self.passos({verbo: "a\nb"}, self.ESPERA), f'"{verbo}" deve ser texto de uma linha')
+        self.uso(self.passos({"preencher": "A", "valor": "a\nb"}, self.ESPERA), '"valor" deve ser texto de uma linha')
+        self.uso(self.passos({"clicar": "", "x": 1}, self.ESPERA), '"clicar" deve ser texto de uma linha')
+
+    def test_apagar_cookies_so_com_true(self):
+        for valor in (False, "sim", 1):
+            self.uso(self.passos({"apagarCookies": valor}, self.ESPERA), '"apagarCookies" deve ser true')
+
+    def test_passos_sem_esperar_no_fim(self):
+        self.uso(self.passos({"clicar": "A"}), 'o último passo tem de ser "esperar"')
+        self.uso(self.passos({"esperar": "A"}, {"clicar": "B"}), 'o último passo tem de ser "esperar"')
+
+    def test_bloquear_que_nao_e_lista_de_caminhos(self):
+        for valor in ("/api/x", [], [1], ["api/x"], ["//host/x"], ["/api/x?a=1"], ["/ok", "x"], {"a": 1}):
+            self.uso(self.tela(bloquear=valor), '"bloquear" deve ser uma lista não vazia de caminhos')
+
+    def test_url_esperada(self):
+        for valor in ("tela", "//host", 3, "/entrar?a=1"):
+            self.uso(self.tela(urlEsperada=valor), '"urlEsperada" deve ser um caminho')
+        self.uso(self.tela(urlEsperada="/perfil"), "urlEsperada /perfil recusada", "frontend.rotasPermitidas")
+
+    def test_permite_escrita_do_alvo_deve_ser_booleano(self):
+        self.alvo("escrita-ruim", {"frontend": {"url": "http://localhost:5173", "permiteEscrita": "sim"}})
+        self.uso({"rotas": ["/"]}, "frontend.permiteEscrita deve ser true ou false", alvo="escrita-ruim")
+
+    def test_lista_todos_os_problemas_dos_passos_de_uma_vez(self):
+        err = self.uso(self.tela(bloquear="x", urlEsperada="/perfil", passos=[{}, {"clicar": "A", "esperar": "B"}, {"preencher": "x"}]))
+        for trecho in ('"bloquear" deve ser', "urlEsperada /perfil recusada", "passos[0]", "passos[1]", "passos[2]", "precisa de"):
+            self.assertIn(trecho, err)
+
+    def test_item_valido_passa_da_validacao(self):
+        """Sem erro de uso: o que sobra é só a falta do playwright (a pasta de dados é vazia neste teste)."""
+        item = {
+            "rota": "/tela", "legenda": "Abre", "bloquear": ["/api/x"], "urlEsperada": "/entrar",
+            "passos": [
+                {"clicar": "A", "papel": "button", "n": 2}, {"preencher": "Início", "valor": "20:00"}, {"selecionar": "Dia", "valor": "Quarta"},
+                {"tecla": "Escape"}, {"apagarCookies": True}, {"esperar": "Pronto"},
+            ],
+        }
+        for alvo in ("completo", "com-entrar"):
+            item_alvo = dict(item, urlEsperada="/tela" if alvo == "completo" else "/entrar")
+            done = self.rodar("capturar", "--alvo", alvo, "--out", str(self.out), "--roteiro", self.roteiro({"rotas": [item_alvo]}))
+            self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+            self.assertNotIn("erro de uso", done.stderr)
+            self.assertIn("playwright não encontrado", done.stderr)
+            self.assertFalse(self.out.exists())
+
+    def test_url_esperada_entrar_so_vale_se_o_alvo_diz_qual_e(self):
+        self.uso(self.tela(urlEsperada="/entrar"), "urlEsperada /entrar recusada", alvo="completo")
+
+
+class UsoDeFotografar(Base):
+    """`fotografar`: o que se recusa antes de abrir navegador (exit 1, nada criado)."""
+
+    def setUp(self):
+        super().setUp()
+        self.alvo("completo", ALVO_COMPLETO)
+        self.alvo("so-api", ALVO_SO_API)
+        self.out = self.tmp / "saida"
+
+    def uso(self, *trechos, alvo="completo", args=None):
+        if args is None:
+            args = ["--rota", "/tela", "--legenda", "Uma linha", "--out", str(self.out)]
+        done = self.rodar("fotografar", "--alvo", alvo, *args)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertEqual(done.stdout, "")
+        self.assertIn("erro de uso", done.stderr)
+        for t in trechos:
+            self.assertIn(t, done.stderr)
+        self.assertFalse(self.out.exists(), "criou a pasta de saída")
+        self.assertFalse((self.state / "evidencias").exists(), "criou a pasta de estado")
+        self.assertEqual(list(self.data.iterdir()), [], "mexeu na pasta de dados")
+        return done.stderr
+
+    def test_falta_rota(self):
+        self.uso("falta --rota", args=["--legenda", "x", "--out", str(self.out)])
+
+    def test_falta_legenda(self):
+        self.uso("falta --legenda", args=["--rota", "/tela", "--out", str(self.out)])
+
+    def test_falta_out(self):
+        self.uso("falta --out", args=["--rota", "/tela", "--legenda", "x"])
+
+    def test_legenda_com_quebra_de_linha(self):
+        self.uso("--legenda deve ser texto de uma linha", args=["--rota", "/tela", "--legenda", "a\nb", "--out", str(self.out)])
+        self.uso("--legenda deve ser texto de uma linha", args=["--rota", "/tela", "--legenda", "  ", "--out", str(self.out)])
+
+    def test_rotulo_com_quebra_de_linha(self):
+        self.uso("--rotulo deve ser texto de uma linha", args=["--rota", "/tela", "--legenda", "x", "--rotulo", "a\nb", "--out", str(self.out)])
+
+    def test_rota_fora_de_rotas_permitidas(self):
+        self.uso("--rota: /perfil recusada", "frontend.rotasPermitidas",
+                 args=["--rota", "/perfil", "--legenda", "x", "--out", str(self.out)])
+
+    def test_rota_com_outro_host_ou_sem_barra(self):
+        self.uso("uma única", args=["--rota", "//outro.host/x", "--legenda", "x", "--out", str(self.out)])
+        self.uso("uma única", args=["--rota", "tela", "--legenda", "x", "--out", str(self.out)])
+
+    def test_uma_rota_so(self):
+        self.uso("--rota só pode vir uma vez", args=["--rota", "/", "--rota", "/tela", "--legenda", "x", "--out", str(self.out)])
+
+    def test_alvo_sem_frontend(self):
+        self.uso('o alvo "so-api" não tem frontend', alvo="so-api")
+
+    def test_alvo_inexistente(self):
+        self.uso('alvo "nao-existe" não existe', alvo="nao-existe")
+
+    def test_lista_todos_os_problemas_de_uma_vez(self):
+        err = self.uso(args=["--rota", "/perfil", "--legenda", "a\nb"])
+        for trecho in ("falta --out", "--rota: /perfil recusada", "--legenda deve ser texto de uma linha"):
+            self.assertIn(trecho, err)
+
+    def test_pasta_com_so_um_dos_dois_arquivos(self):
+        self.out.mkdir()
+        (self.out / "manifest.json").write_text("{}", encoding="utf-8")
+        done = self.rodar("fotografar", "--alvo", "completo", "--rota", "/tela", "--legenda", "x", "--out", str(self.out))
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertIn("manifest.json sem evidencias.md", done.stderr)
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["manifest.json"])
+
+    def test_manifest_que_nao_e_manifest(self):
+        self.out.mkdir()
+        (self.out / "manifest.json").write_text("[]", encoding="utf-8")
+        (self.out / "evidencias.md").write_text("", encoding="utf-8")
+        done = self.rodar("fotografar", "--alvo", "completo", "--rota", "/tela", "--legenda", "x", "--out", str(self.out))
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertIn("não é um manifest", done.stderr)
+
+    def test_pedido_valido_so_para_no_playwright_ausente(self):
+        done = self.rodar("fotografar", "--alvo", "completo", "--rota", "/tela", "--legenda", "x", "--out", str(self.out))
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertNotIn("erro de uso", done.stderr)
+        self.assertIn("playwright não encontrado", done.stderr)
+        self.assertFalse(self.out.exists())
+
+
+class RegrasDosPassos(Base):
+    """As regras puras: bloquear, guarda de rota do caminho final e a transcrição dos passos."""
+
+    def avaliar(self, expressao):
+        return self.js("console.log(JSON.stringify(%s))" % expressao)
+
+    def test_caminho_bloqueado(self):
+        bloquear = ["/api/exemplo", "/api/outro"]
+        casos = {
+            "/api/exemplo": True,
+            "/api/exemplo/1": True,
+            "/api/exemplo?x=1": True,
+            "/api/exemplo/": True,
+            "/api/outro/a/b?x=1": True,
+            "/api/exemplos": False,
+            "/api/exemplo-2": False,
+            "/api": False,
+            "/x/api/exemplo": False,
+            "/": False,
+        }
+        for caminho, esperado in casos.items():
+            r = self.avaliar("m.caminhoBloqueado(%s, %s)" % (json.dumps(caminho), json.dumps(bloquear)))
+            self.assertEqual(r, esperado, caminho)
+        self.assertFalse(self.avaliar("m.caminhoBloqueado('/a', undefined)"))
+        self.assertFalse(self.avaliar("m.caminhoBloqueado('/a', [])"))
+
+    def test_guarda_de_rota(self):
+        frontend = {"rotasPermitidas": ["/", "/tela"], "entrar": "/entrar"}
+
+        def guarda(caminho, fe=frontend):
+            return self.avaliar("m.guardaDeRota(%s, %s)" % (json.dumps(caminho), json.dumps(fe)))
+
+        for bom in ("/", "/tela", "/tela/", "/entrar", "/entrar/"):
+            self.assertTrue(guarda(bom)["ok"], bom)
+        for ruim in ("/perfil", "/tela/outra", "/entrar/recusado", "/telas"):
+            r = guarda(ruim)
+            self.assertFalse(r["ok"], ruim)
+            self.assertEqual(r["motivo"], f"caminho final {ruim} fora das rotas permitidas [/, /tela] (frontend.rotasPermitidas)")
+        self.assertTrue(guarda("/qualquer", {})["ok"], "sem rotasPermitidas não há guarda")
+        self.assertFalse(guarda("/entrar", {"rotasPermitidas": ["/"]})["ok"], "sem `entrar` no alvo, a tela de entrar não passa")
+
+    def test_transcricao_dos_passos(self):
+        passos = [
+            {"clicar": "+ Novo horário"}, {"clicar": "Salvar", "papel": "button", "n": 2}, {"preencher": "Início", "valor": "20:00"},
+            {"selecionar": "Dia da semana", "valor": "Quarta"}, {"tecla": "Escape"}, {"apagarCookies": True}, {"esperar": "Dia da semana", "ok": True},
+        ]
+        self.assertEqual(
+            self.avaliar("m.transcricaoDosPassos(%s)" % json.dumps(passos)),
+            [
+                '1. clicar "+ Novo horário"',
+                '2. clicar "Salvar" (papel button, n 2)',
+                '3. preencher "Início" com "20:00"',
+                '4. selecionar "Quarta" em "Dia da semana"',
+                "5. tecla Escape",
+                "6. apagarCookies",
+                '7. esperar "Dia da semana"',
+            ],
+        )
+
+
+class Alvos(Base):
+    def setUp(self):
+        super().setUp()
+        self.alvo("bom", ALVO_COMPLETO)
+        self.alvo("outro", ALVO_SO_API)
+        self.alvo("quebrado", "{ nope")
+        self.alvo("invalido", {"repos": "owner/repo", "api": {"base": 1}})
+
+    def listar(self, *extra):
+        done = self.rodar("alvos", *extra)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)
+
+    def test_lista_os_bons_e_separa_os_invalidos(self):
+        r = self.listar()
+        self.assertEqual([a["nome"] for a in r["alvos"]], ["bom", "outro"])
+        self.assertEqual(sorted(Path(i["arquivo"]).name for i in r["invalidos"]), ["invalido.json", "quebrado.json"])
+        erros = {Path(i["arquivo"]).name: i["erro"] for i in r["invalidos"]}
+        self.assertIn("JSON inválido", erros["quebrado.json"])
+        self.assertIn("repos deve ser lista", erros["invalido.json"])
+
+    def test_campos_de_cada_alvo(self):
+        bom = self.listar()["alvos"][0]
+        self.assertEqual(bom["repos"], ["owner/repo"])
+        self.assertEqual(bom["descricao"], "ambiente de exemplo")
+        self.assertEqual(bom["notas"], ["uma nota"])
+        self.assertEqual((bom["frontend"], bom["api"], bom["grafana"]), (True, True, True))
+        self.assertEqual(bom["rotasPermitidas"], ["/", "/tela"])
+        self.assertEqual(bom["metodosPermitidos"], ["GET"])
+        self.assertEqual(bom["caminhosPermitidos"], ["/api/health", "/api/lista"])
+        outro = self.listar()["alvos"][1]
+        self.assertEqual((outro["frontend"], outro["api"], outro["grafana"]), (False, True, False))
+        self.assertIsNone(outro["rotasPermitidas"])
+
+    def test_filtro_por_repo(self):
+        r = self.listar("--repo", "owner/repo")
+        self.assertEqual([a["nome"] for a in r["alvos"]], ["bom"])
+        self.assertEqual(len(r["invalidos"]), 2, "o alvo quebrado não some com o filtro")
+        self.assertEqual(self.listar("--repo", "OWNER/Repo")["alvos"][0]["nome"], "bom")
+        self.assertEqual(self.listar("--repo", "ninguem/nada")["alvos"], [])
+
+    def test_sem_pasta_de_alvos(self):
+        shutil.rmtree(self.config)
+        self.assertEqual(self.listar(), {"alvos": [], "invalidos": []})
+
+    def test_nao_cria_pasta_nenhuma(self):
+        self.listar()
+        self.assertFalse((self.state / "evidencias").exists())
+        self.assertEqual(list(self.data.iterdir()), [])
+
+
+class StatusEsperado(Base):
+    """A regra que compara o status impresso pelo curl com o esperado da chamada."""
+
+    def avaliar(self, esperado, code, rc=None):
+        chamada = {"metodo": "GET", "caminho": "/api/x"}
+        if esperado is not None:
+            chamada["esperado"] = esperado
+        return self.js(
+            "console.log(JSON.stringify(m.avaliarStatus(%s, %s, %s)))"
+            % (json.dumps(chamada), json.dumps(code), json.dumps(rc))
+        )
+
+    def test_sem_esperado_vale_qualquer_2xx(self):
+        for code in (200, 201, 204, 299):
+            self.assertTrue(self.avaliar(None, code)["ok"], code)
+        for code in (100, 301, 401, 500):
+            r = self.avaliar(None, code)
+            self.assertFalse(r["ok"], code)
+            self.assertEqual(r["motivo"], f"GET /api/x devolveu {code}, esperado 2xx")
+
+    def test_esperado_inteiro(self):
+        self.assertTrue(self.avaliar(401, 401)["ok"])
+        r = self.avaliar(401, 200)
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["motivo"], "GET /api/x devolveu 200, esperado 401")
+
+    def test_esperado_lista(self):
+        self.assertTrue(self.avaliar([200, 404], 404)["ok"])
+        r = self.avaliar([200, 404], 500)
+        self.assertEqual(r["motivo"], "GET /api/x devolveu 500, esperado 200 ou 404")
+
+    def test_sem_status_nunca_passa(self):
+        for code in (None, 0):
+            r = self.avaliar(None, code, 7)
+            self.assertFalse(r["ok"])
+            self.assertEqual(r["motivo"], "GET /api/x não respondeu (curl sem status, saiu com 7)")
+        self.assertFalse(self.avaliar(200, None)["ok"])
+        self.assertIn("não respondeu", self.avaliar([200], 0)["motivo"])
+
+    def test_forma_do_esperado(self):
+        f = lambda v: self.js("console.log(JSON.stringify(m.esperadoOk(%s)))" % json.dumps(v))
+        for bom in (100, 200, 599, [200], [200, 404]):
+            self.assertTrue(f(bom), bom)
+        for ruim in (99, 600, "200", [], [200, "x"], 200.5, None, True):
+            self.assertFalse(f(ruim), ruim)
+
+
+if __name__ == "__main__":
+    unittest.main()

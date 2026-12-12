@@ -1,0 +1,276 @@
+# Referência: alvo, roteiro, comandos e saída
+
+Script: `scripts/evidencias.mjs` (Node ESM). Modelo de alvo: `scripts/alvo.exemplo.json`.
+
+## Onde fica cada coisa
+
+| O quê | Onde (respeita `XDG_*`) |
+| --- | --- |
+| playwright, Chromium, `bin/` (`freeze`, `fx`) | `~/.local/share/evidencias/` |
+| um alvo por arquivo | `~/.config/evidencias/alvos/<nome>.json` (nunca entra no repo) |
+| perfis do navegador | `~/.local/state/evidencias/perfil-*` (guardam sessão: credencial, não se copia) |
+| saída padrão | `~/.local/state/evidencias/out/<carimbo>/` |
+
+`freeze` e `fx` são procurados no `PATH` e depois em `~/.local/share/evidencias/bin/`.
+`tmux`, `curl` e (só com túnel) `ssh` vêm do sistema.
+
+## Comandos
+
+```bash
+node evidencias.mjs doctor                          # JSON, só leitura; exit 0 se dá para capturar, 1 se falta algo
+node evidencias.mjs instalar                        # playwright 1.63.0 e Chromium em ~/.local/share/evidencias
+node evidencias.mjs alvos [--repo owner/name]       # JSON, só leitura
+node evidencias.mjs login --alvo <a>                # janela do Chromium: logar no Grafana, uma vez por perfil
+node evidencias.mjs capturar --alvo <a> [--roteiro <arquivo.json>] [--out <pasta>]
+node evidencias.mjs capturar --alvo <a> [--rota /x ...] [--chamada "GET /x" ...] [--rotulo txt]
+node evidencias.mjs fotografar --alvo <a> --rota </x> --legenda "<uma linha>" --out <pasta> [--rotulo txt]
+```
+
+`--alvo` é um nome (resolve `~/.config/evidencias/alvos/<nome>.json`) ou um caminho (`/` ou `.json` no valor).
+`--roteiro` não se mistura com `--rota`, `--chamada` e `--rotulo`. `--chamada` aceita `"METODO /caminho [status esperado]"`. `--painel <alvo tmux> [--tmux-socket <s>]`
+troca as chamadas pela captura de um painel do tmux que já existe (não se mistura com chamadas).
+`instalar` não instala `freeze`, `fx` nem `tmux`: diz onde pô-los.
+
+`doctor` devolve `node`, `playwright`, `chromium` (presente ou não), `tmux`, `freeze`, `fx`, `curl`, `ssh`, `gh`,
+`gh_attach` (o `gh pr edit --help` cita `--attach`; `gh_attach_comando` diz qual comando foi olhado), `alvos`, `faltando` (o que impede capturar, uma linha
+de remédio cada) e `avisos`.
+
+`alvos` devolve `{ "alvos": [...], "invalidos": [...] }`. Cada alvo: `nome`, `repos`, `descricao`, `notas`,
+`frontend`, `api`, `grafana` (booleanos), `rotasPermitidas`, `metodosPermitidos`, `caminhosPermitidos` (lista ou
+`null`). `invalidos` é a lista de `{ "arquivo", "erro" }` dos arquivos com JSON quebrado ou alvo mal formado (com
+`--repo`, eles continuam na lista). Leia as `notas` antes de montar o roteiro.
+
+## Alvo
+
+Um JSON por ambiente. `frontend`, `api` e `grafana` são opcionais: ausente ou `null` = o ambiente não tem, e pedir
+no roteiro o que ele não tem é erro de uso.
+
+| Campo | Tipo | Significado |
+| --- | --- | --- |
+| `nome` | texto | vai para o manifest; se faltar, o nome do arquivo |
+| `repos` | lista de `owner/name` | repos que este alvo serve (`alvos --repo` filtra) |
+| `descricao` | texto, uma linha | entra na linha `Capturado em ...` do `evidencias.md` |
+| `notas` | lista de textos | para o agente ler (limites do ambiente) |
+| `perfil` | caminho | perfil persistente do navegador; padrão `~/.local/state/evidencias/perfil-<nome>` |
+
+### `frontend`
+
+| Campo | Significado |
+| --- | --- |
+| `url` | base do front (obrigatório) |
+| `rotas` | rotas capturadas quando não há roteiro (padrão `["/"]`) |
+| `rotasPermitidas` | guarda: lista exata; rota fora dela é recusada, e o caminho final de uma tela com passos (ou do `fotografar`) também |
+| `viewport` | `{ "width", "height" }` da página |
+| `login` | `{ "metodo", "caminho", "esperado" }`: chamada que abre a sessão antes das páginas (pelo contexto, que divide os cookies com elas) |
+| `entrar` | rota da tela de entrar; cair nela reprova a evidência (salvo com `urlEsperada` igual a ela) e ela passa pela guarda do caminho final mesmo fora de `rotasPermitidas` |
+| `permiteEscrita` | `true` libera requisição que não seja `GET`, `HEAD` ou `OPTIONS` nos passos das telas; padrão `false` (ver "Passos da tela") |
+
+### `api`
+
+| Campo | Significado |
+| --- | --- |
+| `base` | base da API (obrigatório) |
+| `preparo` | linhas de shell rodadas no tmux privado antes do `clear`, fora do print (login que grava cookie, `export` de token lido de um guardador de segredo). Não vão para o log |
+| `argsCurl` | argumentos extras em cada `curl`, **visíveis** no print (`["-b", "$EVID_COOKIES"]`, `["-H", "Authorization: Bearer $UAT_TOKEN"]`). Argumento com espaço é digitado entre aspas duplas |
+| `metodosPermitidos` | guarda: ex. `["GET"]` |
+| `caminhosPermitidos` | guarda: lista exata de caminhos |
+| `chamadasPadrao` | `[{ "metodo", "caminho", "esperado"? }]` usadas sem roteiro. Sem ele (e sem roteiro nem `--chamada`) não há chamada, nem trace id, nem terminal |
+| `maxLinhas` | teto, em linhas, da transcrição do terminal; padrão 60. Acima dele a evidência de terminal falha |
+
+O terminal mostra o nome da variável, nunca o valor: o script não expande segredo no Node. Ele exporta `EVID_TMP`
+(pasta temporária da execução, apagada no fim) no shell do tmux antes do `preparo`.
+
+### `grafana`
+
+| Campo | Significado |
+| --- | --- |
+| `url` | base do Grafana (obrigatório); com `tunel`, aponta para a porta local |
+| `orgId` | padrão 1 |
+| `tunel` | `{ host, container, rede, portaContainer, portaLocal }`: o script lê o IP do container por `ssh <host> docker inspect` e abre `ssh -N -L` como filho (`ControlMaster=no`), morto no fim. Só abre se a captura usa Loki ou painel |
+| `loki` | `datasourceUid`, `query` (padrão, com `{trace_id}`), `seletorLinhas`, `seletorQuery`, `seletorLogs`, `tetoMs` (60000), `janelaMin` (15, usado sem chamadas) |
+| `prometheus` | `dashboardUid` (padrão do alvo), `janelaMin` (30), `paineis` (`[{ id, titulo }]`, padrão sem roteiro), `seletorQuery`, `seletorCarregando`, `seletorConteudo` |
+
+Todo seletor tem padrão no código, calibrado para o Grafana 11.4; em outro Grafana, recalibrar no alvo. Não há Tempo.
+
+## Roteiro
+
+O que **esta** captura prova. Com `--roteiro`, captura só o que está listado; chave ausente ou lista vazia = nada
+daquele tipo. Sem `--roteiro`, vale o padrão do alvo (`frontend.rotas`, as chamadas padrão, `grafana.loki.query`,
+`grafana.prometheus.paineis`).
+
+```json
+{
+  "rotulo": "PR 123",
+  "legendaChamadas": "A API devolve a lista",
+  "chamadas": [ { "metodo": "GET", "caminho": "/api/exemplo", "fx": ".itens[0]", "esperado": 200 },
+                { "metodo": "GET", "caminho": "/metrics", "grep": "^prefixo_" },
+                { "metodo": "GET", "caminho": "/api/publico", "anonima": true },
+                { "metodo": "POST", "caminho": "/api/x", "corpo": { "a": 1 } } ],
+  "rotas": [ "/tela", { "rota": "/outra", "legenda": "A tela mostra o horário em 24h" },
+             { "rota": "/tela", "legenda": "O formulário abre com os campos em 24 h", "bloquear": ["/api/exemplo"], "urlEsperada": "/tela",
+               "passos": [ { "clicar": "+ Novo horário" }, { "preencher": "Início", "valor": "20:00" }, { "esperar": "Dia da semana" } ] } ],
+  "loki": [ { "legenda": "Log da requisição", "query": "{app=\"x\"} |= \"{trace_id}\"" } ],
+  "paineis": [ { "dashboardUid": "abc", "id": 15, "legenda": "Taxa de requisições" } ]
+}
+```
+
+| Chave | Regra |
+| --- | --- |
+| `rotulo` | texto; vai na linha de contexto e na faixa do print do front |
+| `chamadas` | `metodo` (padrão GET), `caminho` (começa por uma única `/`), `corpo` opcional (só POST, PUT, PATCH, DELETE): vira `curl -X <m> -H 'content-type: application/json' -d '<json>'`. Opcionais, no máximo um dos dois filtros: `fx` (expressão passada ao `fx` no lugar do `.`; resposta JSON) ou `grep` (a resposta sai por `grep -E '<padrão>' <arquivo>`; resposta em texto), digitados entre aspas simples, uma linha, e o comando aparece no print. `anonima: true` tira os `argsCurl` do alvo daquela chamada (o `preparo` roda igual). `esperado`: o status que a chamada deve devolver, um inteiro de 100 a 599 (`401`) ou uma lista (`[200, 404]`); sem ele vale qualquer 2xx. `HEAD` sai como `curl -I` Todas saem num print de terminal só, com um `traceparent` por chamada |
+| `legendaChamadas` | legenda do print de terminal (as chamadas têm uma legenda só) |
+| `rotas` | texto, ou `{ "rota", "legenda", "bloquear", "urlEsperada", "passos" }` (os três últimos: "Passos da tela"); uma evidência `frontend-<n>` por item |
+| `loki` | `query` (obrigatória), `legenda`, `titulo` (sinônimo de `legenda`; valendo os dois, vale `legenda`). Uma evidência `loki-<n>` por item. `{trace_id}` na query vira o trace id da execução |
+| `paineis` | `id` (inteiro, obrigatório), `dashboardUid` (cai no do alvo), `titulo` (cai no do JSON do dashboard), `legenda`. Uma evidência `prometheus-<id>` por item |
+
+Rota e caminho precisam começar por uma única `/` (`//outro.host/x` é recusado) e a URL resolvida precisa ter a
+origem de `frontend.url` ou de `api.base`; a checagem é antes da rede.
+
+### Passos da tela
+
+Para a mudança que só aparece depois de um clique, de uma falha de API ou de uma sessão expirada. Um item de `rotas`
+aceita, além de `rota` e `legenda`:
+
+| Campo | Regra |
+| --- | --- |
+| `bloquear` | lista não vazia de caminhos (começam por uma única `/`, sem query). Valem **antes** de abrir a rota: a requisição da página cujo caminho é igual a um deles, ou começa por ele seguido de `/` ou `?`, é abortada (`/api/exemplo` bloqueia `/api/exemplo`, `/api/exemplo/1` e `/api/exemplo?x=1`, não `/api/exemplos`). Serve para provar a tela de falha |
+| `passos` | lista de passos, rodados em ordem depois de a rota carregar e antes do print. **O último tem de ser `esperar`**: é a asserção de que a tela chegou ao estado que a mudança promete |
+| `urlEsperada` | caminho (sem query) em que a página deve estar na hora do print; o caminho final tem de ser igual a ele (a barra final não conta). Sem ele, vale a regra de sempre: a rota pedida, e cair na tela de entrar reprova. Com ele igual a `frontend.entrar`, a regra da tela de entrar não se aplica (prova de sessão expirada). Fora de `rotasPermitidas` (e diferente de `entrar`) é erro de uso |
+
+Cada passo é um objeto com **exatamente um verbo**:
+
+| Verbo | Faz |
+| --- | --- |
+| `clicar` (texto) | acha por nome acessível exato entre os papéis `button`, `link`, `tab`, `menuitem`, `checkbox`, `radio`, `switch`, `option` e, se não houver, por texto exato. Opcionais: `papel` (restringe a um papel, sem o recurso ao texto) e `n` (1 = o primeiro, quando há mais de um; em ordem de tela) |
+| `preencher` (rótulo) + `valor` | campo pelo rótulo (`getByLabel`), depois pelo placeholder |
+| `selecionar` (rótulo) + `valor` | opção de um `<select>` pelo texto visível, o `<select>` achado pelo rótulo |
+| `tecla` | uma tecla do Playwright (`Escape`, `Enter`, `Tab`...) |
+| `apagarCookies: true` | limpa os cookies do contexto que valem para a origem de `frontend.url`; os de outras origens do perfil ficam. O item que o usa roda depois dos outros, sozinho, com login novo antes |
+| `esperar` (texto) | espera o texto (trecho, sem diferenciar caixa) ficar visível |
+
+Textos são de uma linha. Cada passo tem teto de 5 s.
+
+**Passo que falha reprova a evidência** (não é erro do script) e não tira print. O `motivo` diz o número, o verbo, o
+alvo e o que houve: `passo 1 (clicar "+ Novo horário"): nenhum elemento com esse nome`, ou
+`passo 1 (clicar "Duplo"): 2 elementos; use "papel" ou "n"`. A evidência ganha `visiveis`: até 40 itens `papel "nome"`
+do que está visível e é interativo naquele momento (botões, links, abas, campos com o rótulo), para corrigir o roteiro
+sem abrir imagem.
+
+Guardas:
+
+- **Rota no fim.** Se o alvo tem `frontend.rotasPermitidas`, o caminho final (depois dos passos) tem de estar na lista
+  ou ser `frontend.entrar`; fora disso a evidência reprova sem print (`caminho final /x fora das rotas permitidas [...]`).
+  Vale para toda tela de alvo com `rotasPermitidas`, com ou sem passos: um redirecionamento também pode parar fora da lista.
+- **Passos não escrevem.** Enquanto a página do item com `passos` existe, requisição dela que não seja `GET`, `HEAD` ou
+  `OPTIONS` é abortada e a evidência reprova: `a página tentou POST /api/x: passos não escrevem neste alvo`. O alvo
+  libera com `frontend.permiteEscrita: true`. O `frontend.login` é do contexto, não da página, e continua valendo. É
+  rede de proteção: não clique no que grava.
+
+Checagens do item: `passos_ok`, `escrita_ok` (com passos e sem `permiteEscrita`), `rota_ok` (a guarda do fim) e, com
+`urlEsperada`, `url_ok` compara o caminho final com ela.
+
+### Status das chamadas
+
+A checagem `status_ok` do terminal exige, para **cada** chamada, que o status devolvido seja o `esperado` (ou um
+2xx, sem `esperado`). Sem resposta (`HTTP 000`, curl que não conectou) nunca passa. O status vem de um wrapper do
+`curl` que o script põe no `PATH` do tmux privado: ele grava a linha `HTTP` e o exit de cada chamada em
+`$EVID_TMP/st` e não muda o print; o Node lê esses arquivos, não o texto do painel. O `motivo` diz a chamada, o
+que veio e o esperado: `GET /api/x devolveu 500, esperado 2xx`, ou `GET /api/x não respondeu (curl sem status,
+saiu com 7)`. A evidência de terminal do manifest traz `chamadas`: `{ chamada, status, esperado, ok }` por chamada.
+
+Checagem do Loki: query com `{trace_id}` exige o trace id numa linha de log; as outras exigem pelo menos uma linha.
+Query com `{trace_id}` sem nenhuma chamada no roteiro é erro de uso.
+
+### Legenda
+
+Uma linha, sem quebra de linha (com quebra, erro de uso). Sem `legenda`, o título da evidência no `evidencias.md`
+é a linha de contexto (URL e hora, ou trace id). Com `legenda`, o título (`### legenda`) é ela, e a linha de
+contexto desce para logo abaixo, em texto normal. O manifest leva o campo `legenda` (`null` sem ela).
+
+### Validação
+
+O alvo e o roteiro são validados inteiros antes de abrir navegador, túnel ou rede, e o erro de uso lista **todos**
+os problemas. Entram: alvo ou roteiro com JSON inválido, alvo que não é objeto, `frontend.url`, `api.base` ou
+`grafana.url` que não é URL, `esperado` que não é inteiro de 100 a 599 nem lista deles, roteiro que não é objeto (`null`, lista, texto, número), chave desconhecida
+(no topo ou dentro de um item de `chamadas`, `rotas`, `loki` e `paineis`), `fx` junto com `grep`, filtro com quebra
+de linha, rota ou caminho que não começa por uma única `/` ou que sai da origem, `--roteiro` misturado com `--rota`/`--chamada`/`--rotulo`,
+legenda com quebra de linha, pedir `frontend`, `api` ou `grafana` que o alvo não tem, rota fora de `rotasPermitidas`,
+método fora de `metodosPermitidos`, caminho fora de `caminhosPermitidos`, `{trace_id}` sem chamada, e roteiro sem
+nenhuma evidência. Nos itens de `rotas`: chave desconhecida no item ou no passo, `bloquear` que não é lista de caminhos,
+`urlEsperada` que não é caminho ou está fora de `rotasPermitidas`, `passos` que não é lista não vazia, passo sem verbo ou
+com dois, verbo desconhecido, `preencher` ou `selecionar` sem `valor`, `valor` com outro verbo, `n` que não é inteiro a
+partir de 1, `papel` fora dos clicáveis, texto com quebra de linha, `apagarCookies` diferente de `true`, e `passos` sem
+`esperar` no fim. `frontend.permiteEscrita` que não é booleano invalida o alvo.
+
+## Fotografar: o dono prepara a tela
+
+Para o que os passos não alcançam (um estado que só se monta à mão). O script abre o navegador **com janela**, no
+perfil e no viewport do alvo, faz o `frontend.login` (se houver) e abre a rota; escreve no stderr uma linha pedindo que
+se leve a tela ao estado certo e se tecle Enter neste terminal, e espera uma linha no stdin. No Enter confere a guarda de
+rota do caminho final (a mesma dos passos: `rotasPermitidas` ou `entrar`), tira o print com a faixa de carimbo e fecha.
+
+```bash
+node evidencias.mjs fotografar --alvo <a> --rota </x> --legenda "<uma linha>" --out <pasta> [--rotulo txt]
+```
+
+Todas as opções menos `--rotulo` são obrigatórias; `--rota` vale uma vez e tem de estar em `rotasPermitidas`. Stdin
+fechado sem linha é erro de uso (o comando precisa de um terminal). Não há guarda de escrita: a página é do dono.
+
+**Acrescenta** à `--out`: se a pasta já tem `manifest.json` e `evidencias.md` (de um `capturar` ou de outro `fotografar`),
+a evidência entra no fim dos dois (`frontend-<n>` seguinte, `kind: "frontend"`, `manual: true`, `checks`), e
+`checks.all_ok` e `falhas` são recalculados; se não tem nenhum dos dois, cria ambos com o cabeçalho do `capturar`. Só
+um dos dois arquivos é erro de uso. No `evidencias.md` a evidência leva, abaixo da imagem, a linha `preparada à mão pelo
+dono` no lugar da transcrição dos passos. Os `checks` são `http_ok`, `url_ok`, `rota_ok` e `arquivo_ok`.
+
+Exit 0: gravou. 2: a guarda de rota reprovou (nada é gravado na pasta; a evidência com o `motivo` sai no stdout).
+1: erro de uso ou do script.
+
+`EVID_SEM_JANELA=1` abre o navegador sem janela. É coisa de teste: sem janela o dono não tem como preparar a tela, e o
+Enter vem por pipe (`(sleep 6; echo) | EVID_SEM_JANELA=1 node evidencias.mjs fotografar ...`).
+
+## Saída
+
+Em `--out` (padrão `~/.local/state/evidencias/out/<carimbo>/`): `manifest.json` (também no stdout), `log.txt`,
+`evidencias.md`, os PNG, `terminal.ans` (texto do terminal, com cores) e `terminal.svg`.
+
+`manifest.json`: `versao_script`, `alvo`, `roteiro` (o conteúdo usado, ou `null`), `rotulo`, `capturado_em`,
+`traceparent` e `trace_id` (`null` sem chamada), `out`, `window`, `evidence` (lista), `checks`
+(`all_ok`, `falhas`), `timings_ms`. Cada item de `evidence` tem `id`, `kind` (`terminal`, `frontend`, `loki`,
+`prometheus`), `legenda`, `ok`, `checks`, `motivo` (se falhou), `path` (o print principal), na do terminal `texto`
+(a transcrição do que o print mostra, sem ANSI: comandos, linha `HTTP ...` e corpo) e, nas do Grafana,
+`partes` (`query`, `logs` ou `grafico`, cada uma com `path` e `texto`) e `url` (o link). Na do front: `bloquear`, `url_esperada` e `passos` (o que rodou, cada um com o verbo, `texto` e `ok`;
+o que veio depois do passo que falhou não consta) quando o item os tem, `visiveis` quando um passo falhou, e `manual:
+true` (mais `rotulo`, se veio) na do `fotografar`.
+
+`evidencias.md` começa em `## Evidências de testes`, seguido de
+`Capturado em <descricao do alvo>, <data hora UTC>, trace id <id>` (sem o trace id se não houve chamada). As imagens
+são referenciadas pelo nome do arquivo; só entram as evidências com `ok: true`. Abaixo do print do terminal vai
+um bloco de código com a transcrição (`texto`); a evidência de terminal falha se ela passar de `api.maxLinhas`
+(padrão 60) linhas: use `fx` ou `grep` na chamada. Abaixo da imagem de uma tela com `passos` (ou `bloquear`) vai um bloco
+com a transcrição como foi executada, uma linha por passo (`1. clicar "+ Novo horário"`), precedida por
+`bloqueado: /api/exemplo` quando há; seguem os verbos `preencher "Início" com "20:00"`, `selecionar "Quarta" em "Dia da
+semana"`, `tecla Escape`, `apagarCookies` e `esperar "texto"`. Depois dele, a linha `link:` num bloco, como sempre.
+
+| Exit | Significa |
+| --- | --- |
+| 0 | tudo ok (`doctor`: dá para capturar) |
+| 2 | `capturar` rodou e alguma evidência falhou (`checks.falhas`); `fotografar` reprovou na guarda de rota |
+| 1 | erro de uso ou do script (mensagem no stderr; `doctor`: falta algo) |
+
+## Testes
+
+`~/dotfiles/agents/tests/test_evidencias_de_pr.py` cobre a validação (inclusive dos passos), os erros de uso do
+`fotografar`, `alvos`, a regra do status esperado e as regras puras dos passos (o que `bloquear` pega, a guarda de rota
+do fim e a transcrição), sem rede, sem navegador e sem `instalar` (a validação roda antes de carregar o playwright).
+Captura real não tem teste.
+
+## Falhas conhecidas
+
+- O servidor tmux de cada execução tem socket próprio (`evidencia-<pid>`), morto e apagado no fim: duas capturas
+  não se derrubam. O perfil do navegador, porém, não abre em dois processos: nunca rode duas capturas do mesmo alvo
+  ao mesmo tempo.
+- Sem sessão no Grafana, a evidência sai `ok: false` com `sem sessão: rode login`. O Chromium não abre o mesmo
+  perfil em dois processos: feche a janela do `login` antes de `capturar`.
+- Falha do túnel sai como `túnel: ...`.
+- Se o `node` do shell é uma função que imprime algo (nvm: "Now using node"), isso entra no stdout e quebra o JSON:
+  rode `node -v >/dev/null` antes e leia o manifest de `<out>/manifest.json`.
