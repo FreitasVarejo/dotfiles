@@ -1,6 +1,6 @@
 ---
 name: implementar
-description: Implementa tasks do freitask que estão em Refinada ou Em implementação até Em homologação — uma, várias ou todas as disponíveis, em lote. Tria o que dá para fazer agora, executa uma task por vez num subagente pelo contrato do repo e propõe no fim o push, a PR, a label e o merge (quando o contrato tem o script dele) para o OK do dono. Use quando o dono pedir para implementar ou pegar uma task pelo id ou pelo nome, um lote delas, ou as que estão refinadas.
+description: Implementa tasks do freitask que estão em Refinada ou Em implementação até Em homologação — uma, várias ou todas as disponíveis, em lote. Tria o que dá para fazer agora, executa uma task por vez num subagente pelo contrato do repo e propõe no fim o push, a PR, a label e o merge (quando o contrato tem o script dele e não o reserva ao dono) para o OK do dono. Use quando o dono pedir para implementar ou pegar uma task pelo id ou pelo nome, um lote delas, ou as que estão refinadas.
 argument-hint: "[<id>...] (vazio: todas em Refinada e Em implementação)"
 allowed-tools:
   - Bash(~/.claude/skills/implementar/scripts/lote)
@@ -84,7 +84,8 @@ subagente por vez, em qualquer máquina.
 1. **Abra.** Task em Refinada, ou em Em homologação reprovada:
    `freitask set <id> --status example --desc "DD/MM: em implementação pelo /implementar"`.
 2. **Leia o contrato do repo**: `AGENTS.md` e `docs/agents/` da raiz do clone
-   que o `lote` mostrou. Ele diz a branch, a worktree, a faixa, a forma dos
+   que o `lote` mostrou, e o que o `AGENTS.md` aponta para a entrega (CI,
+   aceite, merge). O contrato diz a branch, a worktree, a faixa, a forma dos
    commits e quantos agentes. O que ele dá à orquestradora (o commit do contrato
    antes das áreas, o merge das sub-branches, marcar item) é seu; o que ele dá a
    agente de área ou a revisor vai para um subagente. Contrato calado sobre isso:
@@ -143,7 +144,10 @@ entram as tasks cujo contrato manda abrir PR, e o plano só tem:
 - a label ou o passo que o contrato pede para Em homologação;
 - o merge, pelo script que o contrato do repo nomeia, rodado em background do
   clone principal na branch padrão atualizada, com o número da PR. A fase da
-  task depois dele é do script.
+  task depois dele é do script. Contrato que diz que o merge espera o dono (o
+  ok dele depois de ler a evidência, num dia que ele fixa): o plano não leva
+  este item, porque o "ok" do plano não é esse ok; o comando e o lugar da
+  evidência vão em "Espera você", no passo 5.
 
 O push na branch padrão é da `/fechar`. Sem script de merge no contrato, o merge
 é do dono.
@@ -165,5 +169,7 @@ Relatório:
 - **Plano**: o que rodou, o que falhou, o que ficou; o item em background
   segue em andamento até o aviso de que saiu.
 - **Espera você**: homologar (o roteiro está na task), as perguntas do "Para
-  retomar" e os achados, cada um com o destino proposto.
+  retomar" e os achados, cada um com o destino proposto. Com merge que espera o
+  dono (passo 4), o comando dele, com o número da PR quando já existe, e onde
+  está a evidência que ele lê antes, como o contrato a localiza.
 - O push do repo sem esteira e a limpeza de worktree saem na `/fechar`.
