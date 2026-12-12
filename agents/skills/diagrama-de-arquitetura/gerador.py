@@ -451,8 +451,9 @@ def schema(d, x, y, w=110, h=80, rotulo="Schema"):
     return _cilindro(d, x, y, w, h, rotulo, BRANCO, BRANCO, VERMELHO, TRACO, estilo="dashed")
 
 
-def canal(d, x, y, w=110, h=44, rotulo="", traco=TRACO):
-    """Canal de eventos: tubo azul com a ponta direita clara e a seta cinza fina acima. Devolve o tubo."""
+def canal(d, x, y, w=110, h=44, rotulo="", traco=TRACO, pos_rotulo="baixo"):
+    """Canal de eventos: tubo azul com a ponta direita clara e a seta cinza fina acima. Devolve o tubo.
+    `pos_rotulo`: "baixo" (padrão), "cima", "esq" ou "dir"; escolha o lado por onde nenhuma seta passa."""
     _usa(d, "canal")
     th = round(h * 0.5)
     ty = y + h - th
@@ -464,7 +465,7 @@ def canal(d, x, y, w=110, h=44, rotulo="", traco=TRACO):
             strokeWidth=2, startArrowhead=None, endArrowhead="triangle", startBinding=None, endBinding=None,
             lastCommittedPoint=None, elbowed=False,
         )
-        d.rotulo_fora(tubo, rotulo)
+        d.rotulo_fora(tubo, rotulo, pos=pos_rotulo, caixa=(x, y, w, h))
     return tubo
 
 

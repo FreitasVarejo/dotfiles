@@ -151,7 +151,7 @@ rf.salvar_cena(d, "meu.excalidraw")
   senão o gerador dá erro dizendo qual falta ou sobra. Legenda sem nada a mostrar também é erro.
 - **Os quatro traços fixos** têm o visual (estilo, cor, largura, ponta) numa tabela só, `TRACOS_FIXOS`; os conectores,
   a amostra da legenda (a miniatura limita a largura a 6) e a colisão do traço declarado leem dela.
-- `volume` e `tabela` aceitam `pos_rotulo="baixo"` (padrão), `"cima"`, `"esq"` ou `"dir"`:
+- `volume`, `tabela` e `canal` aceitam `pos_rotulo="baixo"` (padrão), `"cima"`, `"esq"` ou `"dir"`:
   escolha o lado por onde nenhuma seta passa. O rótulo é texto solto ao lado da forma.
 - `largura(texto, tam)` e `altura(texto, tam)` medem o texto na Nunito; as larguras padrão das
   formas cabem os rótulos curtos, e rótulo longo pede `w` maior.

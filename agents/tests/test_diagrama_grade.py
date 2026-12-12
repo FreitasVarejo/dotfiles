@@ -1045,6 +1045,58 @@ class AnotacaoSeta(unittest.TestCase):
         self.assertEqual(len(pts), 4)
 
 
+class CanalComRotulo(unittest.TestCase):
+    """`canal` aceita `pos_rotulo`, como `volume` e `tabela`."""
+
+    def texto(self, d):
+        return [e for e in d.els if e["type"] == "text" and e["text"] == "fila"][0]
+
+    def test_cada_lado_poe_o_texto_do_lado_certo(self):
+        achados = {}
+        for pos in ("baixo", "cima", "esq", "dir"):
+            d = rf.Doc()
+            rf.canal(d, 200, 200, rotulo="fila", pos_rotulo=pos)
+            achados[pos] = self.texto(d)
+        c = (200, 200, 110, 44)
+        self.assertGreaterEqual(achados["baixo"]["y"], c[1] + c[3])
+        self.assertLessEqual(achados["cima"]["y"] + achados["cima"]["height"], c[1])
+        self.assertLessEqual(achados["esq"]["x"] + achados["esq"]["width"], c[0])
+        self.assertGreaterEqual(achados["dir"]["x"], c[0] + c[2])
+
+    def test_o_padrao_continua_embaixo(self):
+        d = rf.Doc()
+        rf.canal(d, 200, 200, rotulo="fila")
+        self.assertGreaterEqual(self.texto(d)["y"], 244)
+
+    def test_lado_desconhecido_e_erro(self):
+        with self.assertRaisesRegex(ValueError, "pos_rotulo"):
+            rf.canal(rf.Doc(), 0, 0, rotulo="fila", pos_rotulo="meio")
+
+    def test_na_grade_o_texto_solto_fica_onde_a_grade_mediu(self):
+        for pos in ("cima", "esq", "dir"):
+            d, g = nova()
+            c = g.peca(rf.canal, 2, 2, rotulo="fila", pos_rotulo=pos)
+            g.peca(rf.servico, 1, 1, rotulo="A")
+            g.peca(rf.servico, 3, 3, rotulo="B")
+            g.montar()
+            esperado = rf._rotulo_fora(rf.canal, c.kw, c.caixa)
+            t = self.texto(d)
+            self.assertAlmostEqual(t["x"], esperado[0], delta=0.6)
+            self.assertAlmostEqual(t["y"], esperado[1], delta=0.6)
+
+    def test_rotulo_do_lado_alarga_o_vao_em_que_cai(self):
+        d, g = nova(vao_col=10)
+        g.peca(rf.canal, 1, 1, rotulo="fila de pedidos criados", pos_rotulo="dir")
+        g.peca(rf.servico, 1, 2, rotulo="S")
+        g.montar()
+        t = self.texto_longo(d)
+        self.assertLessEqual(t["x"] + t["width"], g.xs[1])
+
+    @staticmethod
+    def texto_longo(d):
+        return [e for e in d.els if e["type"] == "text" and e["text"] == "fila de pedidos criados"][0]
+
+
 class FormasExistentes(unittest.TestCase):
     def test_sistema_externo_tem_contorno_continuo_cinza(self):
         d = rf.Doc()
