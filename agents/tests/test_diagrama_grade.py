@@ -1097,6 +1097,94 @@ class CanalComRotulo(unittest.TestCase):
         return [e for e in d.els if e["type"] == "text" and e["text"] == "fila de pedidos criados"][0]
 
 
+class RotuloEmCimaDaBorda(unittest.TestCase):
+    """O rótulo de uma seta não pode cair em cima da borda de uma fronteira (parte dentro, parte fora); a seta
+    cruzar a borda é legítimo."""
+    ROTULO = "enfileira mensagem"
+
+    def cena(self, **seta):
+        """API dentro do quantum "Síncrono", Worker fora, na coluna ao lado; seta síncrona API -> Worker."""
+        d, g = nova()
+        api = g.peca(rf.servico, 1, 1, rotulo="API")
+        worker = g.peca(rf.servico, 1, 2, rotulo="Worker")
+        f = g.fronteira(rf.quantum, [api], "Síncrono")
+        rf.sincrono(d, api, worker, rotulo=self.ROTULO, **seta)
+        return d, g, f
+
+    def caixa_do_rotulo(self, d):
+        setas = {e["id"] for e in d.els if e["type"] == "arrow"}
+        t = [e for e in d.els if e["type"] == "text" and e.get("containerId") in setas][0]
+        return t["x"], t["y"], t["width"], t["height"]
+
+    def test_rotulo_sobre_a_borda_direita_e_erro_com_os_nomes_e_o_que_fazer(self):
+        d, g, f = self.cena(de="s", para="w")   # sai por baixo e chega pela esquerda: o rótulo cai no trecho que cruza a borda
+        with self.assertRaises(ValueError) as e:
+            g.montar()
+        msg = str(e.exception)
+        self.assertIn(repr(self.ROTULO), msg)
+        self.assertIn("'Síncrono'", msg)
+        self.assertIn("'API'", msg)
+        self.assertIn("'Worker'", msg)
+        for pista in ("de=", "para=", "via", "pelo", "célula"):
+            self.assertIn(pista, msg)
+
+    def test_a_seta_cruza_a_borda_e_o_rotulo_fica_fora_dela_passa(self):
+        d, g, f = self.cena()
+        g.montar()
+        x, y, w, h = f.rect
+        setas = [e for e in d.els if e["type"] == "arrow"]
+        px = [setas[0]["x"] + p[0] for p in setas[0]["points"]]
+        self.assertLess(min(px), x + w)   # a seta nasce dentro da fronteira...
+        self.assertGreater(max(px), x + w)   # ...e termina fora: cruza a borda
+        tx, _, tw, _ = self.caixa_do_rotulo(d)
+        self.assertGreaterEqual(tx, x + w)   # só o rótulo fica inteiro fora
+
+    def test_rotulo_inteiro_dentro_da_fronteira_passa(self):
+        d, g = nova()
+        a = g.peca(rf.servico, 1, 1, rotulo="API")
+        b = g.peca(rf.servico, 1, 2, rotulo="Cache")
+        g.fronteira(rf.quantum, [a, b], "Síncrono")
+        rf.sincrono(d, a, b, rotulo=self.ROTULO)
+        g.montar()   # não levanta
+
+    def test_com_via_o_rotulo_tambem_e_conferido(self):
+        d, g, f = self.cena(via=[(100, 100), (260, 100)])   # o meio do trecho do rótulo cai em x = 180, a borda
+        with self.assertRaises(ValueError) as e:
+            g.montar()
+        self.assertIn("'Síncrono'", str(e.exception))
+
+    def test_com_pelo_o_rotulo_tambem_e_conferido(self):
+        d, g = nova()
+        a = g.peca(rf.servico, 1, 1, rotulo="API")
+        b = g.peca(rf.servico, 2, 2, rotulo="Worker")
+        g.peca(rf.servico, 1, 3, rotulo="Outro")
+        g.fronteira(rf.quantum, [a], "Síncrono")
+        rf.sincrono(d, a, b, rotulo=self.ROTULO, pelo=[rf.vao_cols(1, 2)])
+        g.montar()   # o rótulo fica no vão, fora da borda: passa
+
+    def direita(self):
+        d, g = nova()
+        a = g.peca(rf.servico, 1, 1, rotulo="API")
+        f = g.fronteira(rf.quantum, [a], "Síncrono")
+        g.montar()
+        return f.rect[0] + f.rect[2]
+
+    def roca_a_borda(self, avanco):
+        """Via que põe o rótulo `avanco` px para dentro da borda direita (a caixa começa em borda - avanco)."""
+        borda = self.direita()
+        meio = borda - avanco + rf.largura(self.ROTULO, 14) / 2
+        d, g, f = self.cena(via=[(meio - 80, 100), (meio + 80, 100)])
+        return g
+
+    def test_o_que_so_roca_a_borda_nao_e_erro(self):
+        self.roca_a_borda(rf.FOLGA_BORDA_ROTULO - 1).montar()   # não levanta
+
+    def test_a_folga_e_pequena_e_alem_dela_e_erro(self):
+        with self.assertRaises(ValueError):
+            self.roca_a_borda(rf.FOLGA_BORDA_ROTULO + 2).montar()
+        self.assertLessEqual(rf.FOLGA_BORDA_ROTULO, 4)
+
+
 class FormasExistentes(unittest.TestCase):
     def test_sistema_externo_tem_contorno_continuo_cinza(self):
         d = rf.Doc()

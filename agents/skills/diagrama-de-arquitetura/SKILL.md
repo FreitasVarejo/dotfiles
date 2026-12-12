@@ -139,6 +139,9 @@ Do `check`:
   dividam o mesmo ponto; ou mude uma peça de célula.
 - Erro de peça intrusa numa fronteira: mude a peça de célula; a lista de membros
   fica como está.
+- Erro de rótulo em cima da borda de uma fronteira (o `montar()` diz o rótulo da seta e a
+  fronteira; o `check` não acusa): mude o lado ou a fração de saída e de chegada
+  (`de=`, `para=`), desvie a seta com `pelo` ou `via`, ou mude uma peça de célula.
 - `tight_text` (rótulo preso a uma caixa) e `shape_overlap` entre fronteiras que
   se cruzam de propósito são esperados; qualquer outro aviso se corrige.
 

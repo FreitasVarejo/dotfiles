@@ -228,6 +228,12 @@ rf.salvar_cena(d, "meu.excalidraw")
   desta) ganha margem a mais nos lados que as duas dividem, e a de cima leva o rótulo; duas que se cruzam
   sem uma conter a outra e dividem um lado afastam a declarada depois. `rotulo_em="baixo"` põe o rótulo
   embaixo (as setas que sobem não passam por ele).
+  No fim do `montar()`, com o layout assentado, o gerador também confere o rótulo de cada seta contra a borda de
+  cada fronteira: se a borda atravessa a caixa do rótulo (uma parte dentro do retângulo e outra fora, ou a linha
+  da borda passando por ela), dá erro com o rótulo da seta e o nome da fronteira. Vale para toda seta, com ou sem
+  `via` e `pelo`; a seta cruzar a borda continua legítimo, só o rótulo é conferido, e `FOLGA_BORDA_ROTULO` (2 px
+  por lado) perdoa o que só roça. O `excalidraw check` não acusa esse caso. Conserto: mude o lado ou a fração de
+  saída e de chegada (`de=`, `para=`), desvie a seta (`via`, `pelo`) ou mude uma peça de célula.
 
 ## Limites
 

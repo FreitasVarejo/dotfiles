@@ -1187,6 +1187,7 @@ MAX_RODADAS = 12         # o vão se acerta em rodadas (medir, desenhar a seco, 
 MARGEM_FRONTEIRA = 20    # folga entre as células dos membros e a moldura da fronteira
 VAO_TITULO = 50          # distância MÍNIMA entre o fim do título (e do subtítulo) e o topo da grade
 FOLGA_TITULO = 30        # distância mínima entre o fim do título e o que se projeta acima da grade (moldura, texto solto)
+FOLGA_BORDA_ROTULO = 2   # px de cada lado do rótulo de seta que a borda de uma fronteira pode roçar sem erro
 PASSO_ANINHADO = 16      # margem a mais da fronteira que contém outra, onde as duas se encostariam
 LARG_NOTA = 280          # largura em que uma anotação sem span quebra
 DESLOC_VAO = 14          # distância entre duas setas que passam pelo mesmo vão
@@ -1309,6 +1310,7 @@ class Grade:
     def __init__(self, d, x=40, y=20, vao_col=VAO_COL, vao_raia=VAO_RAIA, margem=MARGEM_FRONTEIRA):
         self.d, self.x, self.y, self.vao_col, self.vao_raia, self.margem = d, x, y, vao_col, vao_raia, margem
         self.pecas, self.fronteiras, self._setas = [], [], []
+        self._rotulos = []
         self._titulo = self._legenda = None
         self.vaos_col, self.vaos_raia = [], []
         self._est = {}
@@ -1367,7 +1369,8 @@ class Grade:
     def montar(self):
         """Mede, acerta os vãos, posiciona, confere as fronteiras e desenha: título, fronteiras (atrás), peças,
         setas, legenda. Os vãos se acertam em rodadas: mede com os vãos de agora, desenha a seco, vê o que passa
-        por cada vão (rótulos de seta, texto solto, bordas de fronteira) e cresce os que não cabem."""
+        por cada vão (rótulos de seta, texto solto, bordas de fronteira) e cresce os que não cabem. No fim confere
+        que nenhum rótulo de seta cai em cima da borda de uma fronteira."""
         if self.montada:
             raise ValueError("a grade já foi montada")
         if not self.pecas:
@@ -1386,6 +1389,7 @@ class Grade:
         self._layout()
         self._conferir_intrusos()
         self._desenhar(self.d)
+        self._conferir_rotulos()
         self.montada = True
         return self
 
@@ -1510,6 +1514,26 @@ class Grade:
                     raise ValueError(
                         f"a peça {p.nome!r} cai dentro da fronteira {f.nome!r} sem ser membro dela: ponha-a em "
                         f"`membros` ou mude a raia ou a coluna dela (ou de quem está em volta)")
+
+    def _conferir_rotulos(self):
+        """Com o layout assentado, o rótulo de cada seta (a caixa já posicionada) não pode ficar em cima da borda
+        de uma fronteira: uma parte dentro do retângulo e outra fora, ou a linha da borda passando por ele. A seta
+        cruzar a borda é legítimo; só o rótulo é conferido, e `FOLGA_BORDA_ROTULO` perdoa o que só roça."""
+        s = FOLGA_BORDA_ROTULO
+        for a, b, rotulo, t in self._rotulos:
+            em_linha = " ".join(rotulo.split("\n"))
+            bx0, by0, bx1, by1 = t["x"] + s, t["y"] + s, t["x"] + t["width"] - s, t["y"] + t["height"] - s
+            for f in self.fronteiras:
+                x, y, w, h = f.rect
+                if min(bx1, x + w) - max(bx0, x) <= 0 or min(by1, y + h) - max(by0, y) <= 0:
+                    continue   # a caixa nem toca o retângulo
+                if x <= bx0 and bx1 <= x + w and y <= by0 and by1 <= y + h:
+                    continue   # a caixa está inteira dentro dele
+                raise ValueError(
+                    f"o rótulo {em_linha!r} da seta {a.nome!r} -> {b.nome!r} cai em cima da borda "
+                    f"da fronteira {f.nome!r}: parte dele dentro e parte fora. Mova o rótulo (escolha o lado e a fração "
+                    f"de saída e de chegada com `de=` e `para=`) ou a rota da seta (`via` ou `pelo`), ou mude uma "
+                    f"peça de célula")
 
     # -- os vãos
     def _borda_vao(self, tipo, k):
@@ -1688,6 +1712,7 @@ class Grade:
                 kw["w"], kw["h"] = w, h
             p.res = p.forma(d, x, y, **kw)
             p.el = p.res if isinstance(p.res, dict) else p.res[0]
+        rotulos = []
         usos = {}
         for s in self._setas:
             for v in s[7]:
@@ -1700,8 +1725,12 @@ class Grade:
                 vistos[v] = k + 1
                 rota.append(self._vao(v, (k - (usos[v] - 1) / 2) * DESLOC_VAO))
             seta = _conector(d, a.el, b.el, rotulo, de, para, via, reta, rota=rota or None, **estilo)
-            if rotulo and not rota:
-                self._centrar_rotulo(seta, d.els[-1])
+            if rotulo:
+                rotulos.append((a, b, rotulo, d.els[-1]))
+                if not rota:
+                    self._centrar_rotulo(seta, d.els[-1])
+        if completo:
+            self._rotulos = rotulos
         if completo and self._legenda:
             itens, pos, tit = self._legenda
             bx, by, bw, bh = _uniao([p.total for p in self.pecas] + [f.rect for f in self.fronteiras])
