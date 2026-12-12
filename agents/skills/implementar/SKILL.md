@@ -115,15 +115,20 @@ subagente por vez, em qualquer máquina.
        sai do roteiro.
      - Sem verificador, ou sem `A<n>` na task: o roteiro à mão que voltou,
        inteiro.
+   - `## Para a PR`, quando o contrato diz que a task de lote não abre PR (e a
+     task não é das que ele deixa fora do lote): o bloco que o subagente
+     devolveu, gravado onde e no formato que o contrato dá, e só com todo item
+     marcado. Task parcial não leva o bloco.
    - `## Para retomar`, quando sobrou item, pergunta, falha ou critério
      divergente: os passos em ordem, cada um com o comando ou o arquivo. A
      próxima sessão não terá esta conversa.
 6. **Fase.** Em homologação é quando o contrato do repo diz; se ele a liga a um
-   passo para fora (PR, label), a task espera o plano, abaixo. Contrato
-   calado: Em homologação (`freitask set <id> --status question`) quando todo
-   item tem commit e PASSA, e o push fica para a `/fechar`. Parcial ou falhou
-   sem PR a abrir, e com critério divergente em qualquer caso: fica em Em
-   implementação, e o lote segue para a próxima.
+   passo para fora (PR, label), a task espera o plano, abaixo; se a liga à
+   gravação do `## Para a PR`, é quando você o grava. Contrato calado: Em
+   homologação (`freitask set <id> --status question`) quando todo item tem
+   commit e PASSA, e o push fica para a `/fechar`. Parcial ou falhou sem PR a
+   abrir, e com critério divergente em qualquer caso: fica em Em implementação,
+   e o lote segue para a próxima.
 
 O achado fora do checklist vai para o relatório final, com o destino que o
 contrato do repo dá. Contrato calado: task nova pela skill `freitask`, com OK
@@ -136,7 +141,9 @@ vault diz qual.
 
 Depois da última task, um plano numerado (`P1`, `P2`…) com o que sai da
 máquina, cada item com o comando pronto e o motivo, na ordem em que roda. Só
-entram as tasks cujo contrato manda abrir PR, e o plano só tem:
+entram as tasks cujo contrato manda abrir PR (a task de lote sem PR própria,
+passo 3.5, não entra: nem push, nem PR, e a PR do lote é de quem o contrato
+diz), e o plano só tem:
 
 - o push da branch `<id>`: `git -C <clone> push -u origin <id>`;
 - a PR, pelo template do repo, citando a task e com o roteiro de homologação no
@@ -171,5 +178,7 @@ Relatório:
 - **Espera você**: homologar (o roteiro está na task), as perguntas do "Para
   retomar" e os achados, cada um com o destino proposto. Com merge que espera o
   dono (passo 4), o comando dele, com o número da PR quando já existe, e onde
-  está a evidência que ele lê antes, como o contrato a localiza.
+  está a evidência que ele lê antes, como o contrato a localiza. Com task de
+  lote sem PR (passo 4), a task com o `## Para a PR` gravado, para quem monta a
+  PR do lote copiar.
 - O push do repo sem esteira e a limpeza de worktree saem na `/fechar`.

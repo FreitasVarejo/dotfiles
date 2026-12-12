@@ -26,6 +26,9 @@ Itens: <todos os `- [ ]` da task | os itens N e M>.
 <Só na homologação reprovada: o que falhou, nas palavras do dono.>
 <Só com obstáculo relatado por task anterior do lote: o que o ambiente recusou
 ou exigiu e o comando que funcionou.>
+<Só com contrato que diz que a task de lote não abre PR: devolva no relatório
+o bloco `## Para a PR`, escrito como <o doc ou a skill que o contrato aponta>
+manda; leia-o antes de começar. Você não grava na task.>
 <Só em task de investigação: antes de mexer no código, a skill
 `diagnosing-bugs`; a causa confirmada vai na mensagem do commit.>
 
@@ -47,6 +50,7 @@ Relatório, nesta forma:
   verificar que prova.
 - Git: a branch, a worktree, os commits à frente do origin e o que está sujo.
 - Testar à mão: o roteiro que o verificar escreveu, ou "nada visível".
+- <Só com o campo do `## Para a PR`:> Para a PR: o bloco, pronto para gravar.
 - Perguntas: cada decisão que travou um item.
 - Obstáculos: o que o ambiente recusou ou exigiu e o comando que funcionou, uma
   linha cada.
