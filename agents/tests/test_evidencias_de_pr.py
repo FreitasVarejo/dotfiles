@@ -82,8 +82,8 @@ class Base(unittest.TestCase):
             XDG_CONFIG_HOME=str(self.config),
             XDG_STATE_HOME=str(self.state),
             XDG_DATA_HOME=str(self.data),
-            **env_extra,
         )
+        env.update(env_extra)
         return subprocess.run([NODE, "--no-warnings", str(SCRIPT), *args], capture_output=True, text=True, env=env, timeout=60)
 
     def js(self, body, **env_extra):
@@ -994,6 +994,236 @@ class SecaoDoCorpo(Base):
         self.assertEqual(c("a\nb\n(mais 30 linhas não mostradas)"), 32)
 
 
+class UsoDaTelaPorComando(UsoBase):
+    """`frontend.comando` no alvo, e `seletor`/`args` no item de `rotas`: só valem juntos."""
+
+    COMANDO = ["print-tela", "--url", "{url}", "--seletor", "{seletor}", "--saida", "{saida}"]
+
+    def setUp(self):
+        super().setUp()
+        self.alvo("delegado", {"nome": "delegado", "frontend": {"url": "http://localhost:5173", "rotasPermitidas": ["/", "/tela"], "comando": self.COMANDO}})
+
+    def test_comando_deve_ser_lista_de_strings_nao_vazia(self):
+        for valor in ("print-tela", [], [""], [1], None):
+            self.alvo("ruim", {"frontend": {"url": "http://localhost:5173", "comando": valor}})
+            self.uso({"rotas": ["/"]}, "frontend.comando deve ser uma lista não vazia de strings", alvo="ruim")
+
+    def test_comando_precisa_de_saida_e_so_conhece_os_marcadores_da_lista(self):
+        self.alvo("sem-saida", {"frontend": {"url": "http://localhost:5173", "comando": ["x", "{url}"]}})
+        self.uso({"rotas": ["/"]}, "frontend.comando precisa de {saida}", alvo="sem-saida")
+        self.alvo("marcador", {"frontend": {"url": "http://localhost:5173", "comando": ["x", "{saida}", "{pagina}"]}})
+        self.uso({"rotas": ["/"]}, "marcador {pagina}, que não existe", "{url}, {rota}, {seletor}, {saida}", alvo="marcador")
+
+    def test_seletor_e_args_sem_comando_no_alvo(self):
+        self.uso({"rotas": [{"rota": "/", "seletor": "#a"}]}, '"seletor" só vale quando o alvo delega a tela a um comando')
+        self.uso({"rotas": [{"rota": "/", "args": ["-p", "x.js"]}]}, '"args" só vale quando o alvo delega a tela a um comando')
+
+    def test_passos_e_bloquear_so_no_caminho_nativo(self):
+        for campo in ({"passos": [{"esperar": "x"}]}, {"bloquear": ["/api/x"]}):
+            chave = next(iter(campo))
+            self.uso({"rotas": [{"rota": "/", **campo}]}, f'"{chave}" só vale no caminho nativo', "frontend.comando", alvo="delegado")
+
+    def test_mistura_lista_tudo_de_uma_vez(self):
+        err = self.uso({"rotas": [{"rota": "/", "passos": [{"esperar": "x"}], "bloquear": ["/api/x"]}]}, alvo="delegado")
+        self.assertIn('"passos" só vale no caminho nativo', err)
+        self.assertIn('"bloquear" só vale no caminho nativo', err)
+
+    def test_args_e_seletor_invalidos(self):
+        for valor in ("-p x", [1], ["a\nb"], {"a": 1}):
+            self.uso({"rotas": [{"rota": "/", "args": valor}]}, '"args" deve ser lista de strings de uma linha', alvo="delegado")
+        self.uso({"rotas": [{"rota": "/", "seletor": "a\nb"}]}, '"seletor" deve ser texto de uma linha', alvo="delegado")
+
+    def test_item_valido_passa_da_validacao(self):
+        done = self.rodar("capturar", "--alvo", "delegado", "--out", str(self.out),
+                          "--roteiro", self.roteiro({"rotas": [{"rota": "/tela", "legenda": "x", "seletor": "#a", "args": ["-p", "passos.js"], "urlEsperada": "/tela"}, "/"]}))
+        self.assertNotIn("erro de uso", done.stderr)
+        self.assertIn("playwright não encontrado", done.stderr)
+
+    def test_rota_fora_de_rotas_permitidas_vale_tambem_para_o_comando(self):
+        self.uso({"rotas": [{"rota": "/perfil", "seletor": "#a"}]}, "rota /perfil recusada", alvo="delegado")
+
+
+class ContratoDoComando(Base):
+    """Os marcadores e a última linha do stdout, sem rodar comando nenhum."""
+
+    def montar(self, comando, ctx, args=None):
+        return self.js("console.log(JSON.stringify(m.montarComando(%s, %s, %s)))" % (json.dumps(comando), json.dumps(ctx), json.dumps(args or [])))
+
+    def ler(self, stdout):
+        return self.js("console.log(JSON.stringify(m.lerSaidaDoComando(%s)))" % json.dumps(stdout))
+
+    def test_marcadores_e_args_extras(self):
+        ctx = {"url": "http://h/tela", "rota": "/tela", "seletor": "#card", "saida": "/out/frontend-1.png"}
+        r = self.montar(["node", "x.mjs", "--url={url}", "{rota}", "-s", "{seletor}", "{saida}"], ctx, ["-p", "passos.js"])
+        self.assertEqual(r, ["node", "x.mjs", "--url=http://h/tela", "/tela", "-s", "#card", "/out/frontend-1.png", "-p", "passos.js"])
+
+    def test_seletor_ausente_vira_texto_vazio(self):
+        r = self.montar(["x", "--seletor", "{seletor}"], {"url": "u", "rota": "/", "seletor": None, "saida": "s"})
+        self.assertEqual(r, ["x", "--seletor", ""])
+
+    def test_valor_com_espaco_e_aspas_continua_um_argumento(self):
+        r = self.montar(["x", "{seletor}"], {"url": "u", "rota": "/", "seletor": "div > p[title=\"a b\"]", "saida": "s"})
+        self.assertEqual(r, ["x", "div > p[title=\"a b\"]"])
+
+    def test_le_a_ultima_linha_do_stdout(self):
+        saida = 'carregando...\n{"nao": "esta"}\n{"png": "/o/a.png", "largura": 390, "altura": 120.5, "url": "http://h/tela"}\n\n'
+        self.assertEqual(self.ler(saida), {"json": {"png": "/o/a.png", "largura": 390, "altura": 120.5, "url": "http://h/tela"}})
+
+    def test_erros_do_contrato(self):
+        casos = {
+            "": "não escreveu nada no stdout",
+            "so texto\n": "não é JSON",
+            "[1]\n": "deve ser um objeto JSON",
+            '{"png": "a.png"}\n': "não traz: url (texto), largura (número positivo), altura (número positivo)",
+            '{"png": "", "url": "u", "largura": 0, "altura": 1}\n': "não traz: png (texto), largura (número positivo)",
+            '{"png": "a", "url": "u", "largura": "1", "altura": 1}\n': "não traz: largura (número positivo)",
+        }
+        for stdout, trecho in casos.items():
+            self.assertIn(trecho, self.ler(stdout)["erro"], stdout)
+
+
+class TelaPorComandoSemNavegador(Base):
+    """`frontendPorComando` com comandos falsos em Python: o que o script confere do que o comando devolve."""
+
+    def setUp(self):
+        super().setUp()
+        self.out = self.tmp / "saida"
+        self.out.mkdir()
+        self.log = self.tmp / "chamadas.json"
+
+    def comando(self, corpo):
+        """Programa Python que roda `corpo` com `a` = argv; devolve o `comando` do alvo (usa {saida} como último argumento)."""
+        prog = self.tmp / "falso.py"
+        prog.write_text("import json, sys\na = sys.argv[1:]\n" + corpo, encoding="utf-8")
+        return [sys.executable, "-I", str(prog), "{url}", "{rota}", "{seletor}", "{saida}"]
+
+    def rodar_item(self, comando, item=None, frontend=None):
+        alvo = {"nome": "t", "frontend": {"url": "http://localhost:5173", "rotasPermitidas": ["/", "/tela"], "comando": comando, **(frontend or {})}}
+        item = {"rota": "/tela", "legenda": "Abre", **(item or {})}
+        corpo = "const r = await m.frontendPorComando(%s, %s, null, %s, 1); console.log(JSON.stringify(r));" % (json.dumps(alvo), json.dumps(str(self.out)), json.dumps(item))
+        return self.js(corpo)
+
+    OK = ('open(a[3], "wb").write(b"x" * 6000)\n'
+          'print("progresso")\n'
+          'print(json.dumps({"png": a[3], "largura": 390, "altura": 120, "url": a[0]}))\n')
+
+    def test_comando_que_cumpre_o_contrato(self):
+        ev = self.rodar_item(self.comando(self.OK), {"seletor": "#card", "args": ["x"]})
+        self.assertTrue(ev["ok"], ev)
+        self.assertEqual((ev["largura"], ev["altura"], ev["url_final"], ev["comando"], ev["seletor"]), (390, 120, "http://localhost:5173/tela", True, "#card"))
+        self.assertEqual(ev["checks"], {"comando_ok": True, "url_ok": True, "rota_ok": True, "arquivo_ok": True})
+        self.assertTrue((self.out / "frontend-1.png").exists())
+
+    def test_os_marcadores_chegam_ao_comando(self):
+        corpo = ('json.dump(a, open(%r, "w"))\n' % str(self.log)) + self.OK
+        self.rodar_item(self.comando(corpo) + ["extra"], {"seletor": "#card"})
+        self.assertEqual(json.loads(self.log.read_text()), ["http://localhost:5173/tela", "/tela", "#card", str(self.out / "frontend-1.png"), "extra"])
+
+    def test_comando_que_sai_com_erro(self):
+        ev = self.rodar_item(self.comando('sys.stderr.write("seletor #x não achado\\n"); sys.exit(3)\n'))
+        self.assertFalse(ev["ok"])
+        self.assertIn("o comando da tela falhou", ev["motivo"])
+        self.assertIn("seletor #x não achado", ev["motivo"])
+
+    def test_sem_json_na_ultima_linha(self):
+        ev = self.rodar_item(self.comando('print("pronto")\n'))
+        self.assertFalse(ev["ok"])
+        self.assertIn("não é JSON", ev["motivo"])
+
+    def test_png_que_nao_existe(self):
+        ev = self.rodar_item(self.comando('print(json.dumps({"png": "/nao/existe.png", "largura": 1, "altura": 1, "url": a[0]}))\n'))
+        self.assertFalse(ev["ok"])
+        self.assertIn("mas o arquivo não existe", ev["motivo"])
+
+    def test_png_gravado_em_outro_lugar_e_copiado_para_a_pasta(self):
+        fora = self.tmp / "fora.png"
+        ev = self.rodar_item(self.comando('open(%r, "wb").write(b"x" * 6000)\nprint(json.dumps({"png": %r, "largura": 1, "altura": 1, "url": a[0]}))\n' % (str(fora), str(fora))))
+        self.assertTrue(ev["ok"], ev)
+        self.assertEqual((self.out / "frontend-1.png").stat().st_size, 6000)
+
+    def test_url_fora_das_rotas_permitidas_reprova_sem_imagem(self):
+        corpo = 'open(a[3], "wb").write(b"x" * 6000)\nprint(json.dumps({"png": a[3], "largura": 1, "altura": 1, "url": "http://localhost:5173/perfil"}))\n'
+        ev = self.rodar_item(self.comando(corpo))
+        self.assertFalse(ev["ok"])
+        self.assertIn("caminho final /perfil fora das rotas permitidas", ev["motivo"])
+        self.assertFalse(ev["checks"]["rota_ok"])
+        self.assertFalse((self.out / "frontend-1.png").exists(), "a guarda reprovou: sem imagem")
+
+    def test_url_de_outra_origem_reprova(self):
+        corpo = 'open(a[3], "wb").write(b"x" * 6000)\nprint(json.dumps({"png": a[3], "largura": 1, "altura": 1, "url": "http://outro.host/tela"}))\n'
+        ev = self.rodar_item(self.comando(corpo))
+        self.assertFalse(ev["ok"])
+        self.assertIn("sai da origem de frontend.url", ev["motivo"])
+
+    def test_redirecionou_para_outra_rota_permitida_reprova_pelo_url_ok(self):
+        corpo = 'open(a[3], "wb").write(b"x" * 6000)\nprint(json.dumps({"png": a[3], "largura": 1, "altura": 1, "url": "http://localhost:5173/"}))\n'
+        ev = self.rodar_item(self.comando(corpo))
+        self.assertFalse(ev["ok"])
+        self.assertFalse(ev["checks"]["url_ok"])
+        self.assertIn("caminho final /, esperado /tela", ev["motivo"])
+        self.assertTrue((self.out / "frontend-1.png").exists(), "só a guarda de rota apaga a imagem")
+
+    def test_url_esperada_aceita_a_rota_em_que_terminou(self):
+        corpo = 'open(a[3], "wb").write(b"x" * 6000)\nprint(json.dumps({"png": a[3], "largura": 1, "altura": 1, "url": "http://localhost:5173/"}))\n'
+        self.assertTrue(self.rodar_item(self.comando(corpo), {"urlEsperada": "/"})["ok"])
+
+    def test_cair_na_tela_de_entrar_reprova(self):
+        corpo = 'open(a[3], "wb").write(b"x" * 6000)\nprint(json.dumps({"png": a[3], "largura": 1, "altura": 1, "url": "http://localhost:5173/entrar"}))\n'
+        ev = self.rodar_item(self.comando(corpo), frontend={"entrar": "/entrar"})
+        self.assertFalse(ev["ok"])
+        self.assertFalse(ev["checks"]["logado_ok"])
+
+    def test_recorte_pequeno_vale_com_seletor_e_pagina_inteira_pequena_nao(self):
+        corpo = 'open(a[3], "wb").write(b"x" * 1500)\nprint(json.dumps({"png": a[3], "largura": 1, "altura": 1, "url": a[0]}))\n'
+        self.assertTrue(self.rodar_item(self.comando(corpo), {"seletor": "#a"})["ok"])
+        self.assertFalse(self.rodar_item(self.comando(corpo))["ok"])
+
+
+NAVEGADORES = Path(os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or Path.home() / ".cache" / "ms-playwright")
+PLAYWRIGHT_REAL = (BIN_REAL.parent / "node_modules" / "playwright").is_dir() and any(NAVEGADORES.glob("chromium*"))
+EXEMPLO = SCRIPT.parent / "print-tela.exemplo.mjs"
+
+
+@unittest.skipUnless(PLAYWRIGHT_REAL and FERRAMENTAS, "playwright com Chromium, tmux, xh, fx e freeze não encontrados em ~/.local/share/evidencias")
+class TelaPeloComandoDeExemplo(Base):
+    """O comando de exemplo da skill, de ponta a ponta contra uma página local: recorta pelo seletor e entra na seção."""
+
+    PAGINA = b"""<!doctype html><html><body style="font-family:sans-serif"><h1>Titulo</h1>
+    <div id="card" style="width:300px;padding:20px;background:#eef">Cartao 24h</div>
+    <button onclick="document.getElementById('card').textContent='Aberto'">Abrir</button></body></html>"""
+
+    def test_recorte_por_seletor_passos_e_pagina_inteira(self):
+        srv = ServidorDeTeste(tipo="text/html; charset=utf-8", paginas={"/tela.html": self.PAGINA})
+        self.addCleanup(srv.parar)
+        passos = self.tmp / "passos.mjs"
+        passos.write_text('export default async (page) => { await page.getByRole("button", { name: "Abrir" }).click(); await page.getByText("Aberto").waitFor(); };', encoding="utf-8")
+        self.alvo("delegado", {
+            "nome": "delegado", "descricao": "página de teste", "perfil": str(self.tmp / "perfil"),
+            "frontend": {"url": srv.base, "rotasPermitidas": ["/tela.html"],
+                         "comando": [NODE, str(EXEMPLO), "--url", "{url}", "--seletor", "{seletor}", "--saida", "{saida}"]},
+        })
+        roteiro = {"rotas": [
+            {"rota": "/tela.html", "legenda": "O cartão aparece", "seletor": "#card"},
+            {"rota": "/tela.html", "legenda": "O cartão abre depois do clique", "seletor": "#card", "args": ["-p", str(passos)]},
+            {"rota": "/tela.html", "legenda": "A página inteira"},
+        ]}
+        out = self.tmp / "saida"
+        real = str(BIN_REAL.parent.parent)
+        done = self.rodar("capturar", "--alvo", "delegado", "--roteiro", self.roteiro(roteiro), "--out", str(out), XDG_DATA_HOME=real, PATH=PATH_COM_BIN, PLAYWRIGHT_BROWSERS_PATH=str(NAVEGADORES))
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        m = json.loads(done.stdout)
+        self.assertTrue(m["checks"]["all_ok"], m["checks"])
+        cartao, aberto, inteira = m["evidence"]
+        self.assertEqual((cartao["largura"], cartao["altura"]), (340, 58))
+        self.assertEqual((aberto["largura"], aberto["altura"]), (340, 58))
+        self.assertGreater(inteira["altura"], 58, "sem seletor é a página inteira")
+        self.assertNotEqual((out / "frontend-1.png").read_bytes(), (out / "frontend-2.png").read_bytes(), "o passo mudou o cartão")
+        md = (out / "evidencias.md").read_text(encoding="utf-8")
+        self.assertIn("### 2. O cartão abre depois do clique", md)
+        self.assertIn("![Front /tela.html](./frontend-2.png)", md)
+        self.assertIn("comando do alvo, seletor #card, args -p", md)
+
+
 class SaidaLonga(Base):
     """O print do terminal: linha larga quebra em colunas, e o corte vem em linhas."""
 
@@ -1037,7 +1267,7 @@ class SaidaLonga(Base):
 class ServidorDeTeste:
     """Servidor HTTP local (nada de rede externa): guarda o que recebeu e devolve cabeçalhos configurados."""
 
-    def __init__(self, cabecalhos=None, corpo=b'{"ok": true}', status=200):
+    def __init__(self, cabecalhos=None, corpo=b'{"ok": true}', status=200, tipo="application/json", paginas=None):
         self.recebido = []
         dono = self
 
@@ -1045,12 +1275,12 @@ class ServidorDeTeste:
             def responder(self):
                 dono.recebido.append((self.command, self.path, dict(self.headers)))
                 self.send_response(status)
-                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Type", tipo)
                 for k, v in (cabecalhos or {}).items():
                     self.send_header(k, v)
                 self.end_headers()
                 if self.command != "HEAD":
-                    self.wfile.write(corpo)
+                    self.wfile.write((paginas or {}).get(self.path.split("?")[0], corpo))
 
             do_GET = do_POST = do_HEAD = responder
 

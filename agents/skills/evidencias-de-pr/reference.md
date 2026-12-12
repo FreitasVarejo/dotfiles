@@ -63,6 +63,7 @@ no roteiro o que ele não tem é erro de uso.
 | `viewport` | `{ "width", "height" }` da página |
 | `login` | `{ "metodo", "caminho", "esperado" }`: chamada que abre a sessão antes das páginas (pelo contexto, que divide os cookies com elas) |
 | `entrar` | rota da tela de entrar; cair nela reprova a evidência (salvo com `urlEsperada` igual a ela) e ela passa pela guarda do caminho final mesmo fora de `rotasPermitidas` |
+| `comando` | lista de argumentos (o programa e o resto, **sem shell**) que tira a tela no lugar do navegador nativo: ver "Tela delegada a um comando". Com ele, `passos` e `bloquear` não valem |
 | `permiteEscrita` | `true` libera requisição que não seja `GET`, `HEAD` ou `OPTIONS` nos passos das telas; padrão `false` (ver "Passos da tela") |
 
 ### `api`
@@ -123,7 +124,7 @@ daquele tipo. Sem `--roteiro`, vale o padrão do alvo (`frontend.rotas`, as cham
 | `chamadas` | `metodo` (padrão GET), `caminho` (começa por uma única `/`), `corpo` opcional (só POST, PUT, PATCH, DELETE): vira `xh <M> <url> --raw '<json>' content-type:application/json`. Opcionais, no máximo um dos dois filtros: `fx` (expressão passada ao `fx` no lugar do `.`; resposta JSON) ou `grep` (a resposta sai por `grep -E '<padrão>' <arquivo>`; resposta em texto), digitados entre aspas simples, uma linha, e o comando aparece no print (o filtro roda sobre o corpo da resposta; com filtro, o corpo não aparece duas vezes). `anonima: true` tira a sessão do alvo daquela chamada (o `preparo` roda igual). `esperado`: o status que a chamada deve devolver, um inteiro de 100 a 599 (`401`) ou uma lista (`[200, 404]`); sem ele vale qualquer 2xx. Todas saem num print de terminal só, com um `traceparent` por chamada |
 | `legendaChamadas` | a afirmação do print de terminal (as chamadas têm uma só) |
 | `mostraChamadas` | o `mostra` do print de terminal |
-| `rotas` | texto, ou `{ "rota", "legenda", "bloquear", "urlEsperada", "passos" }` (os três últimos: "Passos da tela"); uma evidência `frontend-<n>` por item |
+| `rotas` | texto, ou `{ "rota", "legenda", "mostra", "bloquear", "urlEsperada", "passos" }` (os três últimos: "Passos da tela") ou, com `frontend.comando` no alvo, `{ "rota", "legenda", "mostra", "urlEsperada", "seletor", "args" }` ("Tela delegada a um comando"); uma evidência `frontend-<n>` por item |
 | `loki` | `query` (obrigatória), `legenda`, `titulo` (sinônimo de `legenda`; valendo os dois, vale `legenda`), `chamada` (inteiro a partir de 1: a chamada de `chamadas` cujo `date` ancora a janela e cujo id de correlação entra na query), `ausencia` e `volume` ("Prova de ausência"). Uma evidência `loki-<n>` por item. `{trace_id}` na query vira o trace id da execução; `{correlation_id}`, o id que a resposta da chamada devolveu (a query é montada depois da resposta) |
 | `paineis` | Ou `promql` (a query; `legendFormat` e `datasourceUid` opcionais), ou `id` (inteiro; `dashboardUid` cai no do alvo; `titulo` opcional): com `id`, a query e o `legendFormat` saem do JSON do dashboard pela API do Grafana, na sessão do navegador, sem abrir a edição. Os dois juntos, ou nenhum, são erro de uso. `legenda`. Uma evidência `prometheus-<id>` por item com `id` e `prometheus-q<n>` por item com `promql`. O gráfico sai do **Explore do Prometheus** com período absoluto (`janelaMin` até a hora do fim da chamada, ou de agora); a evidência leva o link do Explore, o do painel (só com `id`: `viewPanel`), os dois recortes (a query e o gráfico) e a transcrição do `/api/ds/query` que a página faz. Query com variável do dashboard (`$instance`) reprova com o motivo: o Explore não a conhece (`$__rate_interval` e as embutidas passam) |
 
@@ -229,6 +230,39 @@ nenhuma evidência. Nos itens de `rotas`: chave desconhecida no item ou no passo
 com dois, verbo desconhecido, `preencher` ou `selecionar` sem `valor`, `valor` com outro verbo, `n` que não é inteiro a
 partir de 1, `papel` fora dos clicáveis, texto com quebra de linha, `apagarCookies` diferente de `true`, e `passos` sem
 `esperar` no fim. `frontend.permiteEscrita` que não é booleano invalida o alvo.
+
+## Tela delegada a um comando
+
+Quando o repo já tem o seu jeito de tirar print de tela (login, papéis, espera do elemento certo), o alvo o chama em vez do
+navegador nativo. `frontend.comando` é uma lista de argumentos, rodada **sem shell** (cada elemento é um argumento), com estes
+marcadores trocados em cada elemento:
+
+| Marcador | Vira |
+| --- | --- |
+| `{url}` | a URL da rota (`frontend.url` mais a rota do item) |
+| `{rota}` | a rota do item |
+| `{seletor}` | o `seletor` do item (texto vazio se o item não tem) |
+| `{saida}` | o caminho do PNG que o comando **deve gravar** (`<out>/frontend-<n>.png`); obrigatório no comando |
+
+O `args` do item (lista de textos de uma linha, ex. `["-p", "passos.js"]`) vai no fim. O `seletor` e o `args` só valem em alvo com
+`comando`; `passos` e `bloquear` só valem no caminho nativo, e misturar é erro de uso. Sem `comando`, o caminho nativo
+(passos, `bloquear`, faixa de carimbo) fica como está. O alvo com `comando` não abre o navegador para as telas e não faz o
+`frontend.login`: o comando cuida do próprio login.
+
+O comando devolve, na **última linha não vazia do stdout**, um JSON `{ "png", "largura", "altura", "url" }` (`largura` e
+`altura` positivos, `url` a página em que o print foi tirado). O resto do stdout é livre. O script confere que o `png` existe
+(e o copia para `{saida}` se o comando o gravou em outro lugar), que `url` tem a origem de `frontend.url` e passa pela guarda de rota
+(`rotasPermitidas`; reprovar apaga a imagem), e que o caminho final é o da rota (ou o de `urlEsperada`). Saída diferente de 0, JSON
+ausente ou quebrado, PNG que não existe e URL fora da guarda reprovam a evidência com o `motivo`. A evidência entra no mesmo
+manifest e na mesma seção (`comando: true`, `seletor`, `args`, `largura`, `altura`), sem a faixa de carimbo (o PNG é o do comando).
+
+`scripts/print-tela.exemplo.mjs` é um comando de exemplo que cumpre o contrato com o playwright da skill: `--url`, `--saida`,
+`--seletor` (recorta o elemento; vazio = a página), `--login <url>` (POST antes), `-p <passos.mjs>` (`export default async (page)`)
+e `--viewport`. Um alvo que o usa:
+
+```json
+"comando": ["node", "/caminho/da/skill/scripts/print-tela.exemplo.mjs", "--url", "{url}", "--seletor", "{seletor}", "--saida", "{saida}"]
+```
 
 ## Fotografar: o dono prepara a tela
 

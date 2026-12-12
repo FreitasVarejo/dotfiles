@@ -135,6 +135,16 @@ function validarAlvo(alvo) {
     if (alvo.frontend.rotasPermitidas !== undefined && !ehLista(alvo.frontend.rotasPermitidas)) p.push(`alvo ${n}: frontend.rotasPermitidas deve ser lista de strings`);
     if (alvo.frontend.rotas !== undefined && !ehLista(alvo.frontend.rotas)) p.push(`alvo ${n}: frontend.rotas deve ser lista de strings`);
     if (alvo.frontend.permiteEscrita !== undefined && typeof alvo.frontend.permiteEscrita !== "boolean") p.push(`alvo ${n}: frontend.permiteEscrita deve ser true ou false`);
+    if (alvo.frontend.comando !== undefined) {
+      const c = alvo.frontend.comando;
+      if (!ehLista(c) || c.length === 0 || c[0] === "") p.push(`alvo ${n}: frontend.comando deve ser uma lista não vazia de strings (o programa e os argumentos, sem shell)`);
+      else {
+        for (const m of new Set(c.flatMap((a) => a.match(/\{[a-z]+\}/g) ?? []))) {
+          if (!MARCADORES_DO_COMANDO.includes(m)) p.push(`alvo ${n}: frontend.comando tem o marcador ${m}, que não existe (valem: ${MARCADORES_DO_COMANDO.join(", ")})`);
+        }
+        if (!c.some((a) => a.includes("{saida}"))) p.push(`alvo ${n}: frontend.comando precisa de {saida}: o caminho do PNG que o comando deve gravar`);
+      }
+    }
   }
   if (tem("api")) {
     const a = alvo.api;
@@ -186,7 +196,8 @@ const lista = (v) => (v === undefined || v === null ? [] : v);
 // ---------- passos do roteiro (funções puras: testáveis sem navegador) ----------
 const VERBOS = ["clicar", "preencher", "selecionar", "tecla", "apagarCookies", "esperar"];
 const CLICAVEIS = ["button", "link", "tab", "menuitem", "checkbox", "radio", "switch", "option"];
-const CHAVES_ROTA = ["rota", "legenda", "mostra", "bloquear", "urlEsperada", "passos"];
+const CHAVES_ROTA = ["rota", "legenda", "mostra", "bloquear", "urlEsperada", "passos", "seletor", "args"];
+const MARCADORES_DO_COMANDO = ["{url}", "{rota}", "{seletor}", "{saida}"];
 const TETO_PASSO = 5000;
 const semBarraFinal = (c) => (c.length > 1 ? c.replace(/\/+$/, "") : c);
 
@@ -379,6 +390,21 @@ function planejar(alvo, opts, roteiro) {
         const item = { rota: r.rota, legenda: legendaDe(onde, r.legenda), onde };
         const mostra = semQuebra(onde, "mostra", r.mostra);
         if (mostra) item.mostra = mostra.trim();
+        const comComando = Boolean(alvo.frontend?.comando);
+        if (comComando) {
+          for (const k of ["passos", "bloquear"]) {
+            if (r[k] !== undefined) p.push(`${onde}: "${k}" só vale no caminho nativo; o alvo "${nome}" delega a tela a um comando (frontend.comando): leve os passos no comando, com "args"`);
+          }
+        }
+        if (r.seletor !== undefined) {
+          if (!comComando) p.push(`${onde}: "seletor" só vale quando o alvo delega a tela a um comando (frontend.comando)`);
+          else { const sel = semQuebra(onde, "seletor", r.seletor); if (sel) item.seletor = sel.trim(); }
+        }
+        if (r.args !== undefined) {
+          if (!comComando) p.push(`${onde}: "args" só vale quando o alvo delega a tela a um comando (frontend.comando)`);
+          else if (!ehLista(r.args) || r.args.some((a) => /[\r\n]/.test(a))) p.push(`${onde}: "args" deve ser lista de strings de uma linha`);
+          else item.args = r.args;
+        }
         if (r.bloquear !== undefined) {
           const b = r.bloquear;
           if (!Array.isArray(b) || b.length === 0 || !b.every((c) => caminhoOk(c) && !/[?#]/.test(c))) {
@@ -395,7 +421,7 @@ function planejar(alvo, opts, roteiro) {
         }
         return item;
       }
-      p.push(`${onde}: deve ser "/rota" ou { "rota", "legenda", "bloquear", "urlEsperada", "passos" }`);
+      p.push(`${onde}: deve ser "/rota" ou { "rota", "legenda", "mostra", "bloquear", "urlEsperada", "passos", "seletor", "args" }`);
       return null;
     });
   } else if (opts.rota?.length) {
@@ -425,8 +451,8 @@ function planejar(alvo, opts, roteiro) {
       p.push(`${r.onde}: urlEsperada ${r.urlEsperada} recusada: o alvo "${nome}" só permite as rotas [${perm.join(", ")}] e a tela de entrar (frontend.rotasPermitidas, frontend.entrar)`);
     }
   }
-  plano.rotas = rotas.map(({ rota, legenda, mostra, bloquear, urlEsperada, passos }) => ({
-    rota, legenda, ...(mostra ? { mostra } : {}), ...(bloquear ? { bloquear } : {}), ...(urlEsperada ? { urlEsperada } : {}), ...(passos ? { passos } : {}),
+  plano.rotas = rotas.map(({ rota, legenda, mostra, bloquear, urlEsperada, passos, seletor, args }) => ({
+    rota, legenda, ...(mostra ? { mostra } : {}), ...(seletor ? { seletor } : {}), ...(args ? { args } : {}), ...(bloquear ? { bloquear } : {}), ...(urlEsperada ? { urlEsperada } : {}), ...(passos ? { passos } : {}),
   }));
 
   // --- loki ---
@@ -1035,6 +1061,79 @@ async function frontend(context, alvo, out, rotulo, item, indice, loginP) {
   });
 }
 
+// ---------- tela delegada a um comando (frontend.comando) ----------
+// Os argumentos do comando com os marcadores trocados, mais os `args` do item. Sem shell: cada elemento é um argumento.
+function montarComando(comando, { url, rota, seletor, saida }, args = []) {
+  const troca = (a) => a.replaceAll("{url}", url).replaceAll("{rota}", rota).replaceAll("{seletor}", seletor ?? "").replaceAll("{saida}", saida);
+  return [...comando.map(troca), ...args];
+}
+
+// A última linha não vazia do stdout é um JSON { png, largura, altura, url }. Devolve { json } ou { erro }.
+function lerSaidaDoComando(stdout) {
+  const linhas = String(stdout).split("\n").map((l) => l.trim()).filter(Boolean);
+  if (!linhas.length) return { erro: "o comando não escreveu nada no stdout: a última linha tem de ser o JSON { png, largura, altura, url }" };
+  let j;
+  try { j = JSON.parse(linhas.at(-1)); } catch { return { erro: `a última linha do stdout do comando não é JSON: ${linhas.at(-1).slice(0, 120)}` }; }
+  if (typeof j !== "object" || j === null || Array.isArray(j)) return { erro: "a última linha do stdout do comando deve ser um objeto JSON { png, largura, altura, url }" };
+  const faltam = [];
+  if (typeof j.png !== "string" || j.png === "") faltam.push("png (texto)");
+  if (typeof j.url !== "string" || j.url === "") faltam.push("url (texto)");
+  for (const k of ["largura", "altura"]) if (!(typeof j[k] === "number" && j[k] > 0)) faltam.push(`${k} (número positivo)`);
+  return faltam.length ? { erro: `o JSON do comando não traz: ${faltam.join(", ")}` } : { json: j };
+}
+
+async function frontendPorComando(alvo, out, rotulo, item, indice) {
+  const { rota, legenda, mostra, urlEsperada, seletor, args } = item;
+  const saida = path.join(out, `frontend-${indice}.png`);
+  const alvoUrl = new URL(rota, alvo.frontend.url).href;
+  const ev = {
+    id: `frontend-${indice}`, kind: "frontend", legenda, ...(mostra ? { mostra } : {}), rota, path: saida, url: alvoUrl, ok: false, comando: true,
+    ...(seletor ? { seletor } : {}), ...(args?.length ? { args } : {}), ...(urlEsperada ? { url_esperada: urlEsperada } : {}),
+  };
+  return comMedida(ev, async () => {
+    const [programa, ...resto] = montarComando(alvo.frontend.comando, { url: alvoUrl, rota, seletor: seletor ?? "", saida }, args);
+    let stdout;
+    try {
+      stdout = await run(programa.startsWith("~/") ? expandir(programa) : programa, resto, { timeout: 180000 });
+    } catch (e) {
+      ev.checks = { comando_ok: false };
+      ev.motivo = `o comando da tela falhou: ${primeiraLinha(e)}`;
+      return;
+    }
+    const lido = lerSaidaDoComando(stdout);
+    if (lido.erro) { ev.checks = { comando_ok: false }; ev.motivo = lido.erro; return; }
+    const { json } = lido;
+    const png = expandir(json.png);
+    if (!fs.existsSync(png)) { ev.checks = { comando_ok: false, arquivo_ok: false }; ev.motivo = `o comando disse que gravou ${json.png}, mas o arquivo não existe`; return; }
+    if (png !== saida) fs.copyFileSync(png, saida); // a pasta de saída fica completa
+    let fu;
+    try { fu = new URL(json.url); } catch { ev.checks = { comando_ok: false }; ev.motivo = `a url que o comando devolveu não é uma URL: ${json.url}`; fs.rmSync(saida, { force: true }); return; }
+    ev.largura = json.largura;
+    ev.altura = json.altura;
+    ev.url_final = fu.href;
+    ev.hora_utc = horaUtc();
+    const entrar = alvo.frontend.entrar;
+    const ehEntrar = (c) => entrar && semBarraFinal(c) === semBarraFinal(entrar);
+    const mesmaOrigemFront = mesmaOrigem(fu.href, alvo.frontend.url);
+    const guarda = mesmaOrigemFront ? guardaDeRota(fu.pathname, alvo.frontend) : { ok: false, motivo: `a url que o comando devolveu (${fu.href}) sai da origem de frontend.url (${alvo.frontend.url})` };
+    ev.checks = {
+      comando_ok: true,
+      url_ok: mesmaOrigemFront && semBarraFinal(fu.pathname) === semBarraFinal(urlEsperada ?? new URL(alvoUrl).pathname),
+      ...(entrar && !(urlEsperada && ehEntrar(urlEsperada)) ? { logado_ok: !ehEntrar(fu.pathname) } : {}),
+      rota_ok: guarda.ok,
+      arquivo_ok: tamanhoOk(saida, seletor ? 1000 : MIN_PNG), // recorte de elemento é pequeno
+    };
+    ev.ok = Object.values(ev.checks).every(Boolean);
+    if (!ev.ok) {
+      const falhou = [];
+      if (!guarda.ok) falhou.push(guarda.motivo);
+      if (!ev.checks.url_ok && mesmaOrigemFront) falhou.push(`caminho final ${fu.pathname}, esperado ${urlEsperada ?? new URL(alvoUrl).pathname}`);
+      ev.motivo = `${falhou.length ? `${falhou.join("; ")}; ` : ""}checagens: ${JSON.stringify(ev.checks)}`;
+      if (!guarda.ok) fs.rmSync(saida, { force: true }); // guarda de rota reprovada: sem imagem, como no caminho nativo
+    }
+  });
+}
+
 // ---------- transcrições (respostas de /api/ds/query que a própria página faz) ----------
 const TETO_LINHAS = 20;
 const TETO_SERIES = 10;
@@ -1583,10 +1682,11 @@ async function capturar(opts) {
     });
     log(`navegador pronto em ${agora() - tNav} ms; perfil ${alvo.perfil ?? "(padrão)"}`);
 
-    const loginP = plano.rotas.length ? loginFront(context, alvo) : null;
+    const delegada = Boolean(alvo.frontend?.comando); // a tela é de um comando: ele cuida do próprio login e do navegador
+    const loginP = plano.rotas.length && !delegada ? loginFront(context, alvo) : null;
     // Tela que apaga cookies mexe na sessão do contexto inteiro: roda depois das outras, uma por vez, com login novo antes.
     const apaga = (r) => (r.passos ?? []).some((p) => p.apagarCookies !== undefined);
-    const comuns = plano.rotas.map((r, i) => (apaga(r) ? null : frontend(context, alvo, out, plano.rotulo, r, i + 1, loginP)));
+    const comuns = plano.rotas.map((r, i) => (delegada ? frontendPorComando(alvo, out, plano.rotulo, r, i + 1) : apaga(r) ? null : frontend(context, alvo, out, plano.rotulo, r, i + 1, loginP)));
     let fila = Promise.allSettled(comuns.filter(Boolean));
     const pFront = plano.rotas.map((r, i) => {
       if (comuns[i]) return comuns[i];
@@ -2150,7 +2250,7 @@ async function main() {
   return 1;
 }
 
-export { avaliarStatus, esperadoOk, caminhoBloqueado, guardaDeRota, transcricaoDosPassos, lerResposta, contarLinhasDeLog, terminal, encerrarTerminal, quebrarAnsi, recortarParaPrint, montarConsultaLoki, janelaDoLoki, resumirChamadas, pontosDeVolume, consultasDoExplore, consultasDoPainel, linkExplorePrometheus, mostraGerada, blocoMd, cabecalhoMd, gerarMd, proximoNumero };
+export { avaliarStatus, esperadoOk, caminhoBloqueado, guardaDeRota, transcricaoDosPassos, lerResposta, contarLinhasDeLog, terminal, encerrarTerminal, quebrarAnsi, recortarParaPrint, montarConsultaLoki, janelaDoLoki, resumirChamadas, pontosDeVolume, consultasDoExplore, consultasDoPainel, linkExplorePrometheus, mostraGerada, frontendPorComando, montarComando, lerSaidaDoComando, blocoMd, cabecalhoMd, gerarMd, proximoNumero };
 
 // Importado (pelos testes), o módulo não roda o main.
 const executado = process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(new URL(import.meta.url));
