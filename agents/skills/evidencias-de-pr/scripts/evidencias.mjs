@@ -425,11 +425,17 @@ function planejar(alvo, opts, roteiro) {
     consultas = lista(roteiro.loki).map((q, i) => {
       const onde = `roteiro.loki[${i}]`;
       if (typeof q !== "object" || q === null || Array.isArray(q)) { p.push(`${onde}: deve ser { "query", "titulo"|"legenda" }`); return null; }
-      chavesDoItem(onde, q, ["query", "titulo", "legenda", "chamada"]);
+      chavesDoItem(onde, q, ["query", "titulo", "legenda", "chamada", "ausencia", "volume"]);
       if (typeof q.query !== "string" || q.query.trim() === "") { p.push(`${onde}: falta "query"`); return null; }
       if (q.chamada !== undefined && !(Number.isInteger(q.chamada) && q.chamada >= 1)) p.push(`${onde}: "chamada" deve ser inteiro a partir de 1 (a posição da chamada em "chamadas")`);
+      if (q.ausencia !== undefined && typeof q.ausencia !== "boolean") p.push(`${onde}: "ausencia" deve ser true ou false`);
+      const ausencia = q.ausencia === true;
+      if (ausencia && !(typeof q.volume === "string" && q.volume.trim() !== "" && !/[\r\n]/.test(q.volume))) {
+        p.push(`${onde}: "ausencia" pede "volume": a query de volume do serviço na mesma janela (uma linha), que prova que o serviço estava ativo`);
+      } else if (!ausencia && q.volume !== undefined) p.push(`${onde}: "volume" só vale com "ausencia": true`);
+      else if (ausencia && /\{(trace_id|correlation_id)\}/.test(q.volume)) p.push(`${onde}: "volume" é do serviço inteiro: sem {trace_id} nem {correlation_id}`);
       const legenda = legendaDe(onde, q.legenda) ?? legendaDe(onde, q.titulo);
-      return { onde, query: q.query, legenda, ...(Number.isInteger(q.chamada) ? { chamada: q.chamada } : {}) };
+      return { onde, query: q.query, legenda, ...(Number.isInteger(q.chamada) ? { chamada: q.chamada } : {}), ...(ausencia ? { ausencia: true, volume: q.volume } : {}) };
     });
   } else if (g?.loki?.query) {
     consultas = [{ onde: "grafana.loki.query", query: g.loki.query, legenda: null }];
@@ -452,7 +458,7 @@ function planejar(alvo, opts, roteiro) {
       else if (plano.chamadas.length > 1 && q.chamada === undefined) p.push(`${q.onde}: a query usa {correlation_id} e o roteiro tem ${plano.chamadas.length} chamadas: diga de qual com "chamada" (1 a ${plano.chamadas.length})`);
     }
   }
-  plano.loki = consultas.map(({ query, legenda, chamada }) => ({ query, legenda, ...(chamada !== undefined ? { chamada } : {}) }));
+  plano.loki = consultas.map(({ query, legenda, chamada, ausencia, volume }) => ({ query, legenda, ...(chamada !== undefined ? { chamada } : {}), ...(ausencia ? { ausencia, volume } : {}) }));
 
   // --- painéis ---
   let paineis;
@@ -1142,7 +1148,48 @@ function janelaDoLoki(consulta, ctx) {
   return d ? { de: d - MARGEM_ANTES, ate: d + MARGEM_DEPOIS } : ctx.janelaLoki;
 }
 
+const linkExploreLoki = (g, expr, janela) => {
+  const panes = {
+    a: {
+      datasource: g.loki.datasourceUid,
+      queries: [{ refId: "A", expr, datasource: { type: "loki", uid: g.loki.datasourceUid } }],
+      range: { from: String(janela.de), to: String(janela.ate) },
+    },
+  };
+  return `${g.url}/explore?schemaVersion=1&orgId=${g.orgId ?? 1}&panes=${encodeURIComponent(JSON.stringify(panes))}`;
+};
+const INGESTAO_MS = 15000; // quanto o log leva para chegar ao Loki depois da chamada (grafana.loki.ingestaoMs)
+
+// Espera o editor da query (Monaco) e o "Logs volume" carregarem: sem isso o print sai com "Loading".
+async function esperarCarregar(page, id) {
+  for (const texto of ["Loading editor", "Loading..."]) {
+    const some = await page.getByText(texto, { exact: false }).first().waitFor({ state: "hidden", timeout: 8000 }).then(() => true, () => false);
+    if (!some) log(`${id}: "${texto}" ainda visível depois de 8 s`);
+  }
+}
+
+// Há algum ponto não zero nas respostas de /api/ds/query de uma query de volume? Conta os pontos de todas as séries numéricas.
+function pontosDeVolume(respostas) {
+  let total = 0, naoZero = 0;
+  for (const { j } of respostas) {
+    for (const res of Object.values(j?.results ?? {})) {
+      for (const f of res.frames ?? []) {
+        (f.schema?.fields ?? []).forEach((c, i) => {
+          if (c.type !== "number") return;
+          for (const v of f.data?.values?.[i] ?? []) {
+            if (typeof v !== "number" || !Number.isFinite(v)) continue;
+            total++;
+            if (v !== 0) naoZero++;
+          }
+        });
+      }
+    }
+  }
+  return { total, naoZero };
+}
+
 async function loki(context, alvo, out, ctx, consulta, n) {
+  if (consulta.ausencia) return lokiAusencia(context, alvo, out, ctx, consulta, n);
   const g = alvo.grafana;
   const id = `loki-${n}`;
   const pngQuery = path.join(out, `${id}-query.png`);
@@ -1153,14 +1200,7 @@ async function loki(context, alvo, out, ctx, consulta, n) {
   const expr = exprMontada ?? consulta.query;
   const amarras = [...(usaTrace ? [ctx.traceId] : []), ...(usaCorrelacao && correlationId ? [correlationId] : [])]; // o que tem de aparecer nas linhas
   const janela = janelaDoLoki(consulta, ctx);
-  const panes = {
-    a: {
-      datasource: g.loki.datasourceUid,
-      queries: [{ refId: "A", expr, datasource: { type: "loki", uid: g.loki.datasourceUid } }],
-      range: { from: String(janela.de), to: String(janela.ate) },
-    },
-  };
-  const link = `${g.url}/explore?schemaVersion=1&orgId=${g.orgId ?? 1}&panes=${encodeURIComponent(JSON.stringify(panes))}`;
+  const link = linkExploreLoki(g, expr, janela);
   const ev = { id, kind: "loki", legenda: consulta.legenda, path: pngLogs, url: link, query: expr, usa_trace_id: usaTrace, ...(usaCorrelacao ? { usa_correlation_id: true, correlation_id: correlationId } : {}), periodo: { de: iso(janela.de), ate: iso(janela.ate) }, ok: false };
   if (motivoQuery) return Object.assign(ev, { motivo: motivoQuery, ms: 0 });
   return comMedida(ev, async () => {
@@ -1171,27 +1211,38 @@ async function loki(context, alvo, out, ctx, consulta, n) {
       const tetoMs = g.loki.tetoMs ?? 60000;
       const teto = agora() + tetoMs;
       const seletorLinhas = g.loki.seletorLinhas ?? "[data-testid='logRows']";
-      let achou = false, tentativas = 0;
-      while (!achou && agora() < teto) {
+      let achou = false, vazioFinal = false, tentativas = 0;
+      while (!achou && !vazioFinal && agora() < teto) {
         tentativas++;
         if (tentativas === 1) await page.goto(link, { waitUntil: "domcontentloaded" });
         else await page.reload({ waitUntil: "domcontentloaded" });
         if (!urlOk(page, host)) { ev.motivo = SEM_SESSAO; return; }
         let linha = page.locator(seletorLinhas);
         for (const a of amarras) linha = linha.filter({ hasText: a });
-        achou = await linha.first().waitFor({ state: "visible", timeout: 10000 }).then(() => true, () => false);
-        log(`${id}: tentativa ${tentativas}, achou=${achou}`);
+        // O Grafana responde de um de dois jeitos: com linhas, ou com "No logs found". Quem chega primeiro encerra a espera.
+        const resultado = await Promise.any([
+          linha.first().waitFor({ state: "visible", timeout: 10000 }).then(() => "linhas"),
+          page.getByText("No logs found").first().waitFor({ state: "visible", timeout: 10000 }).then(() => "vazio"),
+        ]).catch(() => "nada");
+        achou = resultado === "linhas";
+        // Vazio logo depois da chamada pode ser só o log ainda a caminho: espera a ingestão e pergunta de novo; passada a graça, a resposta vale.
+        // (Só a query amarrada à chamada por um id espera: uma que não depende dela já tem a resposta definitiva.)
+        const faltaIngestao = amarras.length ? (ctx.ingestaoAte ?? 0) - agora() : 0;
+        if (resultado === "vazio") {
+          if (faltaIngestao > 0) await ESPERA(Math.min(faltaIngestao, 3000));
+          else vazioFinal = true;
+        }
+        log(`${id}: tentativa ${tentativas}, resultado=${resultado}`);
       }
       if (!achou) {
-        ev.motivo = amarras.length ? `${usaCorrelacao ? "id de correlação" : "trace id"} não apareceu em linha de log em ${tetoMs} ms` : `nenhuma linha de log em ${tetoMs} ms`;
+        const quem = amarras.length ? `${usaCorrelacao ? "id de correlação" : "trace id"} ` : "";
+        ev.motivo = vazioFinal
+          ? `a query não devolveu linhas: o Grafana respondeu "No logs found"${amarras.length ? ` (${quem}${amarras.join(", ")})` : ""}`
+          : amarras.length ? `${quem}não apareceu em linha de log em ${tetoMs} ms` : `nenhuma linha de log em ${tetoMs} ms`;
         ev.checks = { url_ok: true, texto_ok: false, arquivo_ok: false };
         return;
       }
-      // O editor da query (Monaco) e o "Logs volume" carregam depois das linhas: sem esperar, o print sai com "Loading".
-      for (const texto of ["Loading editor", "Loading..."]) {
-        const some = await page.getByText(texto, { exact: false }).first().waitFor({ state: "hidden", timeout: 8000 }).then(() => true, () => false);
-        if (!some) log(`${id}: "${texto}" ainda visível depois de 8 s`);
-      }
+      await esperarCarregar(page, id);
       const linhaQuery = page.locator(g.loki.seletorQuery ?? "[data-testid='query-editor-row']").first();
       const blocoLogs = page.locator(g.loki.seletorLogs ?? "[data-testid='logRows']").first();
       await linhaQuery.screenshot({ path: pngQuery, ...SHOT });
@@ -1219,6 +1270,93 @@ async function loki(context, alvo, out, ctx, consulta, n) {
       if (!ev.ok) ev.motivo = `checagens: ${JSON.stringify(ev.checks)}`;
     } finally {
       await page.close();
+    }
+  });
+}
+
+// Prova de ausência: a query não devolve linha ("No logs found") e o volume do serviço, na mesma janela, tem pelo menos um ponto não zero
+// (uma série vazia sozinha não prova que o serviço estava ativo). Os dois prints entram no item.
+async function lokiAusencia(context, alvo, out, ctx, consulta, n) {
+  const g = alvo.grafana;
+  const id = `loki-${n}`;
+  const pngQuery = path.join(out, `${id}-query.png`);
+  const pngLogs = path.join(out, `${id}-logs.png`);
+  const pngVolume = path.join(out, `${id}-volume.png`);
+  const { expr: exprMontada, correlationId, motivo: motivoQuery } = montarConsultaLoki(consulta, ctx);
+  const expr = exprMontada ?? consulta.query;
+  const janela = janelaDoLoki(consulta, ctx);
+  const link = linkExploreLoki(g, expr, janela);
+  const linkVolume = linkExploreLoki(g, consulta.volume, janela);
+  const ev = {
+    id, kind: "loki", ausencia: true, legenda: consulta.legenda, path: pngLogs, url: link, url_volume: linkVolume, query: expr, volume: consulta.volume,
+    usa_trace_id: consulta.query.includes("{trace_id}"), ...(correlationId ? { usa_correlation_id: true, correlation_id: correlationId } : {}),
+    periodo: { de: iso(janela.de), ate: iso(janela.ate) }, ok: false,
+  };
+  if (motivoQuery) return Object.assign(ev, { motivo: motivoQuery, ms: 0 });
+  return comMedida(ev, async () => {
+    const host = new URL(g.url).host;
+    // Ausência só vale depois de o log ter tido tempo de chegar: espera a graça de ingestão contada da última chamada.
+    const espera = (ctx.ingestaoAte ?? 0) - agora();
+    if (espera > 0) { log(`${id}: esperando ${espera} ms de ingestão antes de afirmar a ausência`); await ESPERA(espera); }
+    const page = await context.newPage();
+    const paginaVolume = await context.newPage();
+    try {
+      const respostas = escutaConsultas(page);
+      const respostasVolume = escutaConsultas(paginaVolume);
+      await Promise.all([page.goto(link, { waitUntil: "domcontentloaded" }), paginaVolume.goto(linkVolume, { waitUntil: "domcontentloaded" })]);
+      if (!urlOk(page, host) || !urlOk(paginaVolume, host)) { ev.motivo = SEM_SESSAO; return; }
+      const resultado = await Promise.any([
+        page.locator(g.loki.seletorLinhas ?? "[data-testid='logRows']").first().waitFor({ state: "visible", timeout: 15000 }).then(() => "linhas"),
+        page.getByText("No logs found").first().waitFor({ state: "visible", timeout: 15000 }).then(() => "vazio"),
+      ]).catch(() => "nada");
+      log(`${id}: resultado da query=${resultado}`);
+      if (resultado !== "vazio") {
+        ev.motivo = resultado === "linhas" ? "a query devolveu linhas: não é ausência" : `o Grafana não respondeu "No logs found" em 15 s`;
+        ev.checks = { url_ok: true, vazio_ok: false, volume_ok: false, arquivo_ok: false };
+        return;
+      }
+      const painelVolume = paginaVolume.locator(g.loki.seletorVolume ?? "[data-testid='data-testid Panel header Graph']").first();
+      // O volume sem nenhum dado o Grafana mostra como "No data", sem o painel do gráfico: quem chega primeiro encerra a espera.
+      const respostaVolume = await Promise.any([
+        painelVolume.waitFor({ state: "visible", timeout: 20000 }).then(() => "grafico"),
+        paginaVolume.getByText("No data", { exact: true }).first().waitFor({ state: "visible", timeout: 20000 }).then(() => "sem dados"),
+      ]).catch(() => "nada");
+      log(`${id}: volume=${respostaVolume}`);
+      const volumeVisivel = respostaVolume === "grafico";
+      if (volumeVisivel) await painelVolume.locator("canvas").first().waitFor({ state: "visible", timeout: 15000 }).catch(() => log(`${id}: gráfico do volume sem canvas`));
+      await Promise.all([esperarCarregar(page, id), esperarCarregar(paginaVolume, `${id}-volume`)]);
+      const resp = await respostas();
+      const respVolume = await respostasVolume();
+      resumoRespostas(id, resp);
+      resumoRespostas(`${id}-volume`, respVolume);
+      const linhasAchadas = (logsDaResposta(resp, null) ?? "").split("\n").filter(Boolean).length;
+      const pontos = pontosDeVolume(respVolume);
+      await page.locator(g.loki.seletorQuery ?? "[data-testid='query-editor-row']").first().screenshot({ path: pngQuery, ...SHOT });
+      await page.locator(g.loki.seletorSemLogs ?? "[data-testid='data-testid Panel header Logs']").first().screenshot({ path: pngLogs, ...SHOT });
+      if (volumeVisivel) await painelVolume.screenshot({ path: pngVolume, ...SHOT });
+      const graf = graficoDaResposta(respVolume, null);
+      ev.volume_pontos = pontos;
+      ev.linhas_achadas = linhasAchadas;
+      ev.partes = [
+        { tipo: "query", path: pngQuery, texto: expr },
+        { tipo: "logs", path: pngLogs, texto: "No logs found" },
+        { tipo: "volume", path: pngVolume, texto: `query de volume: ${consulta.volume}\n${graf?.texto ?? "sem série"}\npontos não zero: ${pontos.naoZero} de ${pontos.total}` },
+      ];
+      ev.checks = {
+        url_ok: urlOk(page, host) && urlOk(paginaVolume, host),
+        arquivo_ok: ev.partes.every((p) => naoVazio(p.path)),
+        vazio_ok: linhasAchadas === 0,
+        volume_ok: pontos.naoZero >= 1,
+      };
+      ev.ok = Object.values(ev.checks).every(Boolean);
+      if (!ev.ok) {
+        ev.motivo = !ev.checks.vazio_ok ? `a query devolveu ${linhasAchadas} linha(s): não é ausência`
+          : !ev.checks.volume_ok ? `o volume do serviço na janela não tem nenhum ponto não zero (${pontos.total} pontos): a ausência não prova nada`
+          : `checagens: ${JSON.stringify(ev.checks)}`;
+      }
+    } finally {
+      await page.close();
+      await paginaVolume.close();
     }
   });
 }
@@ -1394,6 +1532,7 @@ async function capturar(opts) {
     const margem = term?.janela ? { antes: MARGEM_ANTES, depois: MARGEM_DEPOIS } : { antes: (alvo.grafana?.loki?.janelaMin ?? 15) * 60000, depois: 0 };
     ctx.janelaLoki = { de: deJanela - margem.antes, ate: ateJanela + margem.depois };
     ctx.janelaProm = { ate };
+    ctx.ingestaoAte = term?.janela ? term.janela.ate + (alvo.grafana?.loki?.ingestaoMs ?? INGESTAO_MS) : 0;
     if (term?.janela || precisaGrafana) {
       janela = { from: iso(ctx.janelaLoki.de), to: iso(ctx.janelaLoki.ate), from_ms: ctx.janelaLoki.de, to_ms: ctx.janelaLoki.ate };
     }
@@ -1507,14 +1646,14 @@ function blocoMd(e, m, plano) {
     loki: (e) => `Logs no Grafana (Loki)${e.usa_trace_id ? `, trace id ${m.trace_id}` : ""}${e.correlation_id ? `, correlation id ${e.correlation_id}` : ""}`,
     prometheus: (e) => `Métricas no Grafana: ${e.titulo}`,
   };
-  const rotuloParte = { query: "Query", logs: "Logs", grafico: "Gráfico" };
+  const rotuloParte = { query: "Query", logs: "Logs", grafico: "Gráfico", volume: "Volume do serviço na mesma janela" };
   const cerca = (t) => { const c = t.includes("```") ? "````" : "```"; return `${c}\n${t}\n${c}\n`; };
   const titulo = (e) => (e.legenda ? `### ${e.legenda}\n\n${contexto[e.kind](e)}\n` : null);
   if (e.partes) {
     // Grafana: um título por query; dentro, cada parte é rótulo, print recortado e transcrição; no fim, o link.
     let b = titulo(e) ?? `### ${contexto[e.kind](e)}\n`;
     for (const p of e.partes) b += `\n**${rotuloParte[p.tipo]}**\n\n![${rotuloParte[p.tipo]}](./${path.basename(p.path)})\n\n${cerca(p.texto)}`;
-    return `${b}\nlink: ${e.url}\n`;
+    return `${b}\nlink: ${e.url}\n${e.url_volume ? `link do volume: ${e.url_volume}\n` : ""}`;
   }
   const f = path.basename(e.path);
   let b = `${titulo(e) ?? `${contexto[e.kind](e)}\n`}\n![${{ terminal: "Terminal", frontend: `Front ${e.rota}` }[e.kind]}](./${f})\n`;
@@ -1868,7 +2007,7 @@ async function main() {
   return 1;
 }
 
-export { avaliarStatus, esperadoOk, caminhoBloqueado, guardaDeRota, transcricaoDosPassos, lerResposta, terminal, encerrarTerminal, quebrarAnsi, recortarParaPrint, montarConsultaLoki, janelaDoLoki, resumirChamadas };
+export { avaliarStatus, esperadoOk, caminhoBloqueado, guardaDeRota, transcricaoDosPassos, lerResposta, terminal, encerrarTerminal, quebrarAnsi, recortarParaPrint, montarConsultaLoki, janelaDoLoki, resumirChamadas, pontosDeVolume };
 
 // Importado (pelos testes), o módulo não roda o main.
 const executado = process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(new URL(import.meta.url));

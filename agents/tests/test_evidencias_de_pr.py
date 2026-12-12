@@ -692,6 +692,67 @@ class AmarraPorCorrelacao(Base):
         self.assertEqual(f({"query": "x"}), {"de": 1, "ate": 2}, "sem chamada nomeada, vale a janela da captura")
 
 
+class UsoDaAusenciaNoLoki(UsoBase):
+    """`ausencia: true` pede a query de volume do serviço na mesma janela."""
+
+    VOLUME = "sum(count_over_time({app=\"x\"}[1m]))"
+
+    def loki(self, **item):
+        return {"loki": [{"query": '{app="x"} |= "erro"', **item}]}
+
+    def test_ausencia_sem_volume(self):
+        self.uso(self.loki(ausencia=True), '"ausencia" pede "volume"')
+        self.uso(self.loki(ausencia=True, volume=""), '"ausencia" pede "volume"')
+        self.uso(self.loki(ausencia=True, volume="a\nb"), '"ausencia" pede "volume"')
+
+    def test_volume_sem_ausencia(self):
+        self.uso(self.loki(volume=self.VOLUME), '"volume" só vale com "ausencia": true')
+        self.uso(self.loki(ausencia=False, volume=self.VOLUME), '"volume" só vale com "ausencia": true')
+
+    def test_ausencia_que_nao_e_booleano(self):
+        for valor in ("sim", 1, None):
+            self.uso(self.loki(ausencia=valor, volume=self.VOLUME), '"ausencia" deve ser true ou false')
+
+    def test_volume_e_do_servico_inteiro(self):
+        self.uso(self.loki(ausencia=True, volume='sum(count_over_time({app="x"} |= "{trace_id}" [1m]))'), '"volume" é do serviço inteiro')
+
+    def test_item_valido_passa_da_validacao(self):
+        done = self.rodar("capturar", "--alvo", "completo", "--out", str(self.out), "--roteiro", self.roteiro(self.loki(ausencia=True, volume=self.VOLUME)))
+        self.assertNotIn("erro de uso", done.stderr)
+        self.assertIn("playwright não encontrado", done.stderr)
+
+
+class VolumeDoServico(Base):
+    """Há ponto não zero na resposta da query de volume? (a série vazia sozinha não prova serviço ativo)"""
+
+    def pontos(self, respostas):
+        return self.js("console.log(JSON.stringify(m.pontosDeVolume(%s)))" % json.dumps(respostas))
+
+    def frame(self, valores, tipo="number"):
+        return {"schema": {"fields": [{"name": "Time", "type": "time"}, {"name": "Value", "type": tipo}]}, "data": {"values": [list(range(len(valores))), valores]}}
+
+    def resp(self, *frames):
+        return {"j": {"results": {"A": {"frames": list(frames)}}}}
+
+    def test_conta_pontos_e_nao_zeros(self):
+        self.assertEqual(self.pontos([self.resp(self.frame([0, 0, 3, 5]))]), {"total": 4, "naoZero": 2})
+
+    def test_tudo_zero_nao_prova_nada(self):
+        self.assertEqual(self.pontos([self.resp(self.frame([0, 0, 0]))]), {"total": 3, "naoZero": 0})
+
+    def test_sem_frames_ou_sem_resposta(self):
+        self.assertEqual(self.pontos([]), {"total": 0, "naoZero": 0})
+        self.assertEqual(self.pontos([{"j": None}, {"j": {"results": {}}}]), {"total": 0, "naoZero": 0})
+
+    def test_ignora_o_que_nao_e_numero(self):
+        self.assertEqual(self.pontos([self.resp(self.frame(["a", "b"], tipo="string"))]), {"total": 0, "naoZero": 0})
+        self.assertEqual(self.pontos([self.resp(self.frame([None, 7]))]), {"total": 1, "naoZero": 1})
+
+    def test_soma_varias_respostas_e_series(self):
+        r = self.pontos([self.resp(self.frame([0]), self.frame([2, 0])), self.resp(self.frame([1]))])
+        self.assertEqual(r, {"total": 4, "naoZero": 2})
+
+
 class SaidaLonga(Base):
     """O print do terminal: linha larga quebra em colunas, e o corte vem em linhas."""
 

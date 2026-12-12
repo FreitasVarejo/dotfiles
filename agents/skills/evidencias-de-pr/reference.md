@@ -89,7 +89,7 @@ O terminal mostra o nome da variável, nunca o valor: o script não expande segr
 | `url` | base do Grafana (obrigatório); com `tunel`, aponta para a porta local |
 | `orgId` | padrão 1 |
 | `tunel` | `{ host, container, rede, portaContainer, portaLocal }`: o script lê o IP do container por `ssh <host> docker inspect` e abre `ssh -N -L` como filho (`ControlMaster=no`), morto no fim. Só abre se a captura usa Loki ou painel |
-| `loki` | `datasourceUid`, `query` (padrão, com `{trace_id}`), `seletorLinhas`, `seletorQuery`, `seletorLogs`, `tetoMs` (60000), `janelaMin` (15, usado sem chamadas) |
+| `loki` | `datasourceUid`, `query` (padrão, com `{trace_id}`), `seletorLinhas`, `seletorQuery`, `seletorLogs`, `seletorSemLogs` (o painel "Logs" quando a query volta vazia), `seletorVolume` (o painel "Graph" da query de volume), `tetoMs` (60000), `ingestaoMs` (15000: quanto o log leva a chegar ao Loki depois da chamada), `janelaMin` (15, usado sem chamadas) |
 | `prometheus` | `dashboardUid` (padrão do alvo), `janelaMin` (30), `paineis` (`[{ id, titulo }]`, padrão sem roteiro), `seletorQuery`, `seletorCarregando`, `seletorConteudo` |
 
 Todo seletor tem padrão no código, calibrado para o Grafana 11.4; em outro Grafana, recalibrar no alvo. Não há Tempo.
@@ -122,7 +122,7 @@ daquele tipo. Sem `--roteiro`, vale o padrão do alvo (`frontend.rotas`, as cham
 | `chamadas` | `metodo` (padrão GET), `caminho` (começa por uma única `/`), `corpo` opcional (só POST, PUT, PATCH, DELETE): vira `xh <M> <url> --raw '<json>' content-type:application/json`. Opcionais, no máximo um dos dois filtros: `fx` (expressão passada ao `fx` no lugar do `.`; resposta JSON) ou `grep` (a resposta sai por `grep -E '<padrão>' <arquivo>`; resposta em texto), digitados entre aspas simples, uma linha, e o comando aparece no print (o filtro roda sobre o corpo da resposta; com filtro, o corpo não aparece duas vezes). `anonima: true` tira a sessão do alvo daquela chamada (o `preparo` roda igual). `esperado`: o status que a chamada deve devolver, um inteiro de 100 a 599 (`401`) ou uma lista (`[200, 404]`); sem ele vale qualquer 2xx. Todas saem num print de terminal só, com um `traceparent` por chamada |
 | `legendaChamadas` | legenda do print de terminal (as chamadas têm uma legenda só) |
 | `rotas` | texto, ou `{ "rota", "legenda", "bloquear", "urlEsperada", "passos" }` (os três últimos: "Passos da tela"); uma evidência `frontend-<n>` por item |
-| `loki` | `query` (obrigatória), `legenda`, `titulo` (sinônimo de `legenda`; valendo os dois, vale `legenda`), `chamada` (inteiro a partir de 1: a chamada de `chamadas` cujo `date` ancora a janela e cujo id de correlação entra na query). Uma evidência `loki-<n>` por item. `{trace_id}` na query vira o trace id da execução; `{correlation_id}`, o id que a resposta da chamada devolveu (a query é montada depois da resposta) |
+| `loki` | `query` (obrigatória), `legenda`, `titulo` (sinônimo de `legenda`; valendo os dois, vale `legenda`), `chamada` (inteiro a partir de 1: a chamada de `chamadas` cujo `date` ancora a janela e cujo id de correlação entra na query), `ausencia` e `volume` ("Prova de ausência"). Uma evidência `loki-<n>` por item. `{trace_id}` na query vira o trace id da execução; `{correlation_id}`, o id que a resposta da chamada devolveu (a query é montada depois da resposta) |
 | `paineis` | `id` (inteiro, obrigatório), `dashboardUid` (cai no do alvo), `titulo` (cai no do JSON do dashboard), `legenda`. Uma evidência `prometheus-<id>` por item |
 
 Rota e caminho precisam começar por uma única `/` (`//outro.host/x` é recusado) e a URL resolvida precisa ter a
@@ -188,6 +188,19 @@ usa {correlation_id}`. O `traceparent` continua indo em toda chamada.
 
 A janela do Loki se ancora na hora da chamada: o `date` da resposta (sem ele, o relógio do terminal), de 2 minutos antes a 1
 depois; com `chamada` no item, é a hora dessa chamada, e sem ele, a da menor à maior das chamadas.
+
+### Prova de ausência no Loki
+
+Um item `loki` com `ausencia: true` prova que **nada** casou, e exige `volume`: uma query de volume do serviço (ex.
+`sum(count_over_time({app="x"}[1m]))`, sem `{trace_id}` nem `{correlation_id}`) que o script roda na mesma janela. Uma série vazia
+sozinha não prova que o serviço estava ativo; o volume com pelo menos um ponto não zero prova. A evidência aprova quando o Grafana
+responde "No logs found" (zero linhas na resposta) **e** o volume tem pelo menos um ponto não zero; reprova com o motivo se a
+query devolve linha, ou se o volume é só zero. Antes de afirmar a ausência o script espera `grafana.loki.ingestaoMs` depois da
+última chamada (o log pode ainda estar a caminho). Os dois prints entram no item (`partes`: `query`, `logs` com "No logs found",
+`volume` com o gráfico), mais `volume_pontos` (`{ total, naoZero }`) e os dois links.
+
+Query **sem** `ausencia` que volta vazia reprova assim que o Grafana responde "No logs found", sem esperar o `tetoMs`; só a que
+depende de um id da chamada (`{trace_id}`, `{correlation_id}`) espera a ingestão antes de desistir.
 
 ### Legenda
 
