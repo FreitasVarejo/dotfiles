@@ -95,15 +95,25 @@ subagente por vez, em qualquer máquina.
    Obstáculo que o relatório de uma task anterior do lote trouxe vai no campo
    dele do briefing.
 4. **Aceite.** Contrato do repo que nomeia um verificador de aceite: despache-o
-   como o contrato manda, com só o que ele aceita receber. O resultado entra no
-   vault no passo seguinte, como o resto; critério que diverge vai para "Para
-   retomar" e para o relatório, e a task não entra no plano da PR.
+   como o contrato manda, com só o que ele aceita receber, e guarde o caminho da
+   spec que ele entregou. O resultado entra no vault no passo seguinte, como o
+   resto; critério que diverge vai para "Para retomar" e para o relatório, e a
+   task não entra no plano da PR.
 5. **Escreva o que voltou.** Só você escreve no vault: ele sincroniza com o
    celular, e dois escritores no mesmo arquivo dão `*.sync-conflict-*`.
    - Marque `- [x]` no item que tem commit na branch e `verificar` com PASSA.
    - `freitask set <id> --desc "DD/MM: …"`: o que foi feito e o que falta.
-   - `## Para homologar`: o roteiro de testar à mão que voltou. O que abrir, o
-     que fazer, o que deve acontecer, com o caminho infeliz.
+   - `## Para homologar`: o registro do que se prova e do que se testa à mão.
+     - Com verificador de aceite (passo 4) e `A<n>` na task: um bloco por
+       critério, `A<n> — título`, com os passos que a spec executa e o que ela
+       confere, em português, lidos do código da spec que ele entregou, e o
+       caminho dela no repo. O veredito não entra: é do run. Depois dos `A<n>`,
+       sob `Fora do aceite:`, o roteiro de testar à mão que voltou (o que abrir,
+       o que fazer, o que deve acontecer, com o caminho infeliz), só do que o
+       `Fora do aceite:` da task deixa de fora da spec; o que a spec já executa
+       sai do roteiro.
+     - Sem verificador, ou sem `A<n>` na task: o roteiro à mão que voltou,
+       inteiro.
    - `## Para retomar`, quando sobrou item, pergunta, falha ou critério
      divergente: os passos em ordem, cada um com o comando ou o arquivo. A
      próxima sessão não terá esta conversa.
