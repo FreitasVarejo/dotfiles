@@ -38,14 +38,37 @@ Procure em `README*`, `docs/`, `*.mmd`, `*.excalidraw` e `*.drawio`. O que achar
 é fonte, conferida contra o código. Se ele já responde à pergunta, aponte para
 ele e pergunte se o desenho novo ainda é querido; sem o OK, pare aqui.
 
-## 3. Junte os fatos e corte
+## 3. Junte os fatos, confira a pergunta e corte
 
 Leia o código, a config e as docs: nome, tecnologia e direção de cada chamada
-vêm da fonte, e o que a fonte não sustenta não entra. Depois corte: a peça ou a
-seta que não ajuda a responder a pergunta sai do desenho, mesmo existindo no
-código.
+vêm da fonte, e o que a fonte não sustenta não entra.
 
-Pronto quando você lista as peças e as ligações, e cada uma serve à pergunta.
+**Antes de cortar, confira a pergunta parte por parte.** Quebre-a nas partes que
+ela nomeia: cada "quem", "onde", "em que ordem", "quais", "o que lê e escreve",
+"onde pode parar" e cada lado de um "X e Y" ou de um "dentro e fora". Liste as
+partes e, ao lado de cada uma, o elemento do desenho que a responde: uma peça,
+uma seta, uma fronteira, um rótulo ou uma nota. Parte sem elemento é buraco do
+desenho: ponha o elemento antes de cortar qualquer coisa. Alguns casos em que a
+parte costuma ficar sem elemento:
+
+- **Cada passo e cada ator do caminho.** A pergunta "o que acontece até X" pede
+  os passos intermediários (a checagem, a regra que decide, quem monta o dado
+  que o passo seguinte usa), não só a entrada e a chegada. Um passo que a fonte
+  descreve e o caminho atravessa é parte; juntá-lo à caixa vizinha o apaga.
+- **Cada variante de entrada e cada abertura em paralelo.** Se o caminho começa
+  de formas diferentes, ou um passo se abre em vários lados, cada ramo é parte.
+- **O que a fonte afirma que não existe ou não acontece.** Numeração com buraco
+  e passo que o leitor supõe presente se desfazem só com a ausência dita no
+  desenho (rótulo, nota ou marca no ponto).
+- **Cada lado da pergunta.** Pergunta de dois lados (offline e online, dentro e
+  depois do request) pede os dois lados separados por fronteira ou raia, e não
+  só descritos no texto.
+
+Depois corte: a peça ou a seta que nenhuma parte da pergunta pede sai do
+desenho, mesmo existindo no código.
+
+Pronto quando cada parte da pergunta tem o seu elemento, e você lista as peças
+e as ligações, cada uma servindo a uma parte.
 
 ## 4. Monte o plano na grade
 
