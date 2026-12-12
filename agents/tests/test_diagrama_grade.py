@@ -775,9 +775,26 @@ class LegendaDoQueFoiUsado(unittest.TestCase):
         rf.estrela(d, 0, 300)
         rf.marcador_ok(d, 0, 400)
         rf.camada_larga(d, 0, 500)
-        rf.tabela(d, 0, 600)
         rf.schema(d, 0, 700)
         self.assertEqual(self.tipos(d), ["servico"])
+
+    def test_tabela_tem_amostra_na_legenda_logo_depois_do_banco(self):
+        d, g = nova()
+        a = g.peca(rf.banco, 1, 1, rotulo="B")
+        t = g.peca(rf.tabela, 1, 2, rotulo="outbox")
+        g.peca(rf.servico, 1, 3, rotulo="S")
+        rf.acesso_banco(d, a, t)
+        g.legenda()
+        g.montar()
+        self.assertEqual(self.tipos(d), ["acesso_banco", "servico", "banco", "tabela"])
+        self.assertEqual(self.textos(d)[-1], "Tabela")
+
+    def test_lista_com_tabela_confere_como_os_outros_tipos(self):
+        d = rf.Doc()
+        rf.tabela(d, 0, 0, rotulo="t")
+        self.assertEqual(self.tipos(d, ["tabela"]), ["tabela"])
+        with self.assertRaisesRegex(ValueError, "tabela"):
+            rf.legenda(d, 0, 200, ["servico"])
 
     def test_forma_que_chama_outra_registra_cada_tipo_que_desenha(self):
         d = rf.Doc()

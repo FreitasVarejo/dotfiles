@@ -144,7 +144,7 @@ rf.salvar_cena(d, "meu.excalidraw")
   exatamente esses tipos: os traços primeiro (síncrono, assíncrono, bidirecional, acesso ao banco, relação, depois
   os declarados), depois as formas, na ordem de `TEXTO_LEGENDA` (o texto padrão de cada tipo, em `gerador.py`).
   Fronteiras (`quantum`, `host`) entram quando usadas; título, anotação, `anotacao_seta`, marcadores, estrela,
-  schema, tabela e camadas não têm amostra e ficam de fora. Na `Grade`, `g.legenda()` é montada no `montar()` e já
+  schema e camadas não têm amostra e ficam de fora. A `tabela` entra como "Tabela", logo depois do banco. Na `Grade`, `g.legenda()` é montada no `montar()` e já
   vê tudo; a legenda livre (`rf.legenda(d, x, y)`) só conta o que foi desenhado até a chamada, então chame-a depois.
   `itens` serve para trocar o texto de um tipo ou a ordem: `[("servico", "Container"), "banco", t]`, em que o tipo
   sozinho (ou o traço `t`) vale com o texto padrão. Com lista, ela traz todo tipo usado e nenhum que a cena não usa;

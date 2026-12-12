@@ -516,6 +516,7 @@ def documento(d, x, y, w=44, h=54, rotulo=""):
 
 def tabela(d, x, y, w=90, h=66, rotulo="", pos_rotulo="baixo"):
     """Tabela (Hard Parts): grade branca com cabeçalho azul. `pos_rotulo`: "baixo" (padrão), "cima", "esq" ou "dir"."""
+    _usa(d, "tabela")
     hh = h * 0.22
     with d.grupo():
         d.retangulo(x, y, w, h, fundo=BRANCO, cor=AZUL_BANCO, traco=1.5)
@@ -695,7 +696,7 @@ def _usa(d, tipo):
 
 # O texto de cada tipo de legenda, na ordem em que a legenda os mostra: os traços primeiro, depois as formas.
 # Sem `itens`, a legenda mostra os tipos usados na cena, com estes textos. Título, anotação, marcadores, schema,
-# tabela, camadas e `anotacao_seta` não têm amostra: ficam de fora.
+# camadas e `anotacao_seta` não têm amostra: ficam de fora.
 TEXTO_LEGENDA = {
     "sincrono": "Chamada síncrona",
     "assincrono": "Chamada assíncrona",
@@ -708,6 +709,7 @@ TEXTO_LEGENDA = {
     "componente": "Componente",
     "biblioteca": "Biblioteca compartilhada",
     "banco": "Banco de dados",
+    "tabela": "Tabela",
     "evento": "Evento",
     "evento_iniciador": "Evento iniciador",
     "canal": "Canal de eventos",
@@ -754,6 +756,8 @@ def _miniatura(d, tipo, x, y):
         d.retangulo(x, y + 3, 54, 24, fundo=VERMELHO, cor=VERMELHO_ESCURO, traco=3)
     elif tipo == "banco":
         banco(d, x + 12, y - 1, 30, 34, "", traco=1.5)
+    elif tipo == "tabela":
+        tabela(d, x + 12, y + 2, 30, 26)
     elif tipo == "evento":
         evento(d, x, y + 3, 54, 24, "", traco=1.5)
     elif tipo == "evento_iniciador":
