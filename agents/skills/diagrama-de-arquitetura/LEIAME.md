@@ -201,6 +201,10 @@ rf.salvar_cena(d, "meu.excalidraw")
   menor cede ao que for preciso. Depois de `montar()`, `g.vaos_col` e `g.vaos_raia` trazem o tamanho final de
   cada vão. O vão se acerta em rodadas (mede, desenha a seco, cresce o que não coube); `montar()` chama o
   desenho várias vezes, então o custo cresce com o tamanho da grade.
+- **Título:** `g.titulo` fica `VAO_TITULO` (50 px) acima da grade. O que sobe acima da primeira raia (a margem das
+  fronteiras, com o passo das aninhadas e o rótulo no topo, e o texto solto de `pos_rotulo="cima"`) também conta:
+  a grade desce o que faltar para esse ponto ficar `FOLGA_TITULO` (30 px) abaixo do fim do título, e sem nada
+  acima o vão é o de 50 px.
 - **Setas:** os conectores (`sincrono`, `assincrono`, `bidirecional`, `acesso_banco`, `relacao`,
   `anotacao_seta`) aceitam peças no lugar das formas; a rota padrão é a de sempre (reta, um cotovelo ou um
   degrau em Z, sempre com cotovelo reto), e `de=`/`para=` com a fração do lado também. Com uma fração só

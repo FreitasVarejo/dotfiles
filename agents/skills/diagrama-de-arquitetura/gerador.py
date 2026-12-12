@@ -1178,6 +1178,8 @@ FOLGA_ROTULO = 24        # por lado do rótulo de uma seta: o traço e a ponta q
 RESPIRO_BORDAS = 24      # livre mínimo entre duas bordas de fronteira que dividem o mesmo vão
 MAX_RODADAS = 12         # o vão se acerta em rodadas (medir, desenhar a seco, crescer); para aqui se não assentar
 MARGEM_FRONTEIRA = 20    # folga entre as células dos membros e a moldura da fronteira
+VAO_TITULO = 50          # distância MÍNIMA entre o fim do título (e do subtítulo) e o topo da grade
+FOLGA_TITULO = 30        # distância mínima entre o fim do título e o que se projeta acima da grade (moldura, texto solto)
 PASSO_ANINHADO = 16      # margem a mais da fronteira que contém outra, onde as duas se encostariam
 LARG_NOTA = 280          # largura em que uma anotação sem span quebra
 DESLOC_VAO = 14          # distância entre duas setas que passam pelo mesmo vão
@@ -1292,7 +1294,9 @@ class Grade:
     rótulo solto de `volume`, `tabela` e das outras formas e as margens das fronteiras cuja borda cai nele.
     `vao_col` e `vao_raia` (px) são o MÍNIMO desses vãos, para setas sem rótulo e para respiro; passar um número
     maior força todos os vãos para cima. Depois de `montar()`, `vaos_col` e `vaos_raia` trazem o tamanho final
-    de cada vão. `x` e `y` são o canto da cena. Fluxo: declare com `peca`, `fronteira`, `titulo`, `legenda` e os
+    de cada vão. O título fica `VAO_TITULO` px acima da grade, e a grade desce o que faltar para as molduras (as
+    aninhadas também) e o texto solto que sobem acima da primeira raia ficarem `FOLGA_TITULO` px abaixo dele.
+    `x` e `y` são o canto da cena. Fluxo: declare com `peca`, `fronteira`, `titulo`, `legenda` e os
     conectores (`sincrono(d, a, b, ...)` com as peças), chame `montar()` e salve a cena."""
 
     def __init__(self, d, x=40, y=20, vao_col=VAO_COL, vao_raia=VAO_RAIA, margem=MARGEM_FRONTEIRA):
@@ -1301,6 +1305,7 @@ class Grade:
         self._titulo = self._legenda = None
         self.vaos_col, self.vaos_raia = [], []
         self._est = {}
+        self._extra_topo = 0.0
         self.montada = False
         d.grades.append(self)
 
@@ -1378,10 +1383,25 @@ class Grade:
         return self
 
     def _layout(self):
+        self._extra_topo = 0.0
         self._medir()
         self._posicionar()
         self._calcular_fronteiras()
+        extra = self._extra_do_titulo()
+        if extra > 0.5:   # moldura (ou texto solto) que sobe além do vão do título: desce a grade o quanto falta
+            self._extra_topo = extra
+            self._posicionar()
+            self._calcular_fronteiras()
         self._est = self._itens_estaticos()
+
+    def _extra_do_titulo(self):
+        """Quanto a grade desce, além do `VAO_TITULO`, para o que sobe acima da primeira raia (a margem das
+        fronteiras, inclusive a das aninhadas e a do rótulo no topo, e o texto solto de `pos_rotulo="cima"`)
+        não encostar no título: sobram `FOLGA_TITULO` px entre o fim do título e o ponto mais alto."""
+        if not self._titulo:
+            return 0.0
+        alto = min([f.rect[1] for f in self.fronteiras] + [p.total[1] for p in self.pecas])
+        return max(0.0, FOLGA_TITULO + (self.ys[0] - alto) - VAO_TITULO)
 
     def _conferir_celulas(self):
         ocupadas = {}
@@ -1422,7 +1442,7 @@ class Grade:
         topo = self.y
         if self._titulo:
             t, sub = self._titulo
-            topo += altura(t, 28) + (4 + altura(sub, 16) if sub else 0) + 50
+            topo += altura(t, 28) + (4 + altura(sub, 16) if sub else 0) + VAO_TITULO + self._extra_topo
         self.xs, self.ys = [], []
         x, y = self.x, topo
         for i, w in enumerate(self.larg):

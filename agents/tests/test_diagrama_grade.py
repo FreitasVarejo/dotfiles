@@ -909,6 +909,81 @@ class LegendaDoQueFoiUsado(unittest.TestCase):
         self.assertIn("Serviço", self.textos(d))
 
 
+class TituloEMolduras(unittest.TestCase):
+    """O vão entre o título e a grade conta o que sobe acima da primeira raia (molduras, inclusive aninhadas)."""
+
+    def cena(self, aninhar=True):
+        d, g = nova()
+        g.titulo("Compose da loja", "O que roda em cada rede?")
+        a = g.peca(rf.servico, 1, 1, rotulo="API")
+        b = g.peca(rf.servico, 1, 2, rotulo="Worker")
+        g.fronteira(rf.host, [a, b], "Host")
+        if aninhar:
+            g.fronteira(rf.quantum, [a, b], "rede interna")
+            g.fronteira(rf.quantum, [a], "rede proxy")
+        g.montar()
+        return d, g
+
+    @staticmethod
+    def fim_do_titulo(g):
+        return g.y + rf.altura("T", 28) + 4 + rf.altura("S", 16)
+
+    def test_molduras_aninhadas_nao_encostam_no_titulo(self):
+        d, g = self.cena()
+        topo = min(f.rect[1] for f in g.fronteiras)
+        self.assertGreaterEqual(topo - self.fim_do_titulo(g), rf.FOLGA_TITULO - 0.01)
+        # nenhum texto do título cruza uma moldura
+        for e in d.els:
+            if e["type"] == "text" and e["text"] in ("Compose da loja", "O que roda em cada rede?"):
+                self.assertLessEqual(e["y"] + e["height"], topo)
+
+    def test_uma_moldura_com_rotulo_em_cima_tambem_conta(self):
+        d, g = self.cena(aninhar=False)
+        topo = min(f.rect[1] for f in g.fronteiras)
+        self.assertGreaterEqual(topo - self.fim_do_titulo(g), rf.FOLGA_TITULO - 0.01)
+
+    def test_mais_aninhamento_desce_mais_a_grade(self):
+        _, g2 = self.cena(aninhar=False)
+        _, g3 = self.cena(aninhar=True)
+        self.assertGreater(g3.ys[0], g2.ys[0])
+
+    def test_sem_fronteira_o_vao_do_titulo_e_o_de_sempre(self):
+        d, g = nova()
+        g.titulo("T", "S")
+        g.peca(rf.servico, 1, 1, rotulo="A")
+        g.montar()
+        self.assertAlmostEqual(g.ys[0], self.fim_do_titulo(g) + rf.VAO_TITULO)
+
+    def test_moldura_com_rotulo_embaixo_nao_muda_o_vao_de_sempre(self):
+        d, g = nova()
+        g.titulo("T", "S")
+        a = g.peca(rf.servico, 1, 1, rotulo="A")
+        g.fronteira(rf.quantum, [a], "q", rotulo_em="baixo")
+        g.montar()
+        self.assertAlmostEqual(g.ys[0], self.fim_do_titulo(g) + rf.VAO_TITULO)
+
+    def test_texto_solto_em_cima_da_primeira_raia_tambem_conta(self):
+        d, g = nova()
+        g.titulo("T", "S")
+        g.peca(rf.volume, 1, 1, rotulo="dados", pos_rotulo="cima")
+        g.montar()
+        texto = [e for e in d.els if e["type"] == "text" and e["text"] == "dados"][0]
+        self.assertGreaterEqual(texto["y"] - self.fim_do_titulo(g), rf.FOLGA_TITULO - 0.01)
+
+    def test_sem_titulo_a_grade_nao_desce(self):
+        d, g = nova()
+        a = g.peca(rf.servico, 1, 1, rotulo="A")
+        g.fronteira(rf.host, [a], "Host")
+        g.montar()
+        self.assertAlmostEqual(g.ys[0], g.y)
+
+    def test_o_resultado_e_o_mesmo_se_montar_de_novo(self):
+        _, g = self.cena()
+        topo = g.ys[0]
+        _, g2 = self.cena()
+        self.assertAlmostEqual(g2.ys[0], topo)
+
+
 class FormasExistentes(unittest.TestCase):
     def test_sistema_externo_tem_contorno_continuo_cinza(self):
         d = rf.Doc()
