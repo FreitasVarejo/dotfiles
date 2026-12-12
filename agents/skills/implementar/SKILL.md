@@ -105,7 +105,7 @@ subagente por vez, em qualquer máquina.
    - Marque `- [x]` no item que tem commit na branch e `verificar` com PASSA.
    - `freitask set <id> --desc "DD/MM: …"`: o que foi feito e o que falta.
    - `## Para homologar`: o registro do que se prova e do que se testa à mão.
-     - Com verificador de aceite (passo 4) e `A<n>` na task: um bloco por
+     - Com verificador de aceite (3.4) e `A<n>` na task: um bloco por
        critério, `A<n> — título`, com os passos que a spec executa e o que ela
        confere, em português, lidos do código da spec que ele entregou, e o
        caminho dela no repo. O veredito não entra: é do run. Depois dos `A<n>`,
@@ -117,8 +117,8 @@ subagente por vez, em qualquer máquina.
        inteiro.
    - `## Para a PR`, quando o contrato diz que a task de lote não abre PR (e a
      task não é das que ele deixa fora do lote): o bloco que o subagente
-     devolveu, gravado onde e no formato que o contrato dá, e só com todo item
-     marcado. Task parcial não leva o bloco.
+     devolveu, gravado onde e no formato que o contrato dá, só com todo item
+     marcado e sem critério divergente. Task parcial não leva o bloco.
    - `## Para retomar`, quando sobrou item, pergunta, falha ou critério
      divergente: os passos em ordem, cada um com o comando ou o arquivo. A
      próxima sessão não terá esta conversa.
@@ -142,7 +142,7 @@ vault diz qual.
 Depois da última task, um plano numerado (`P1`, `P2`…) com o que sai da
 máquina, cada item com o comando pronto e o motivo, na ordem em que roda. Só
 entram as tasks cujo contrato manda abrir PR (a task de lote sem PR própria,
-passo 3.5, não entra: nem push, nem PR, e a PR do lote é de quem o contrato
+3.5, não entra: nem push, nem PR, e a PR do lote é de quem o contrato
 diz), e o plano só tem:
 
 - o push da branch `<id>`: `git -C <clone> push -u origin <id>`;
@@ -154,7 +154,7 @@ diz), e o plano só tem:
   task depois dele é do script. Contrato que diz que o merge espera o dono (o
   ok dele depois de ler a evidência, num dia que ele fixa): o plano não leva
   este item, porque o "ok" do plano não é esse ok; o comando e o lugar da
-  evidência vão em "Espera você", no passo 5.
+  evidência vão em "Espera você", na seção 5.
 
 O push na branch padrão é da `/fechar`. Sem script de merge no contrato, o merge
 é do dono.
@@ -177,8 +177,8 @@ Relatório:
   segue em andamento até o aviso de que saiu.
 - **Espera você**: homologar (o roteiro está na task), as perguntas do "Para
   retomar" e os achados, cada um com o destino proposto. Com merge que espera o
-  dono (passo 4), o comando dele, com o número da PR quando já existe, e onde
+  dono (seção 4), o comando dele, com o número da PR quando já existe, e onde
   está a evidência que ele lê antes, como o contrato a localiza. Com task de
-  lote sem PR (passo 4), a task com o `## Para a PR` gravado, para quem monta a
+  lote sem PR (seção 4), a task com o `## Para a PR` gravado, para quem monta a
   PR do lote copiar.
 - O push do repo sem esteira e a limpeza de worktree saem na `/fechar`.
