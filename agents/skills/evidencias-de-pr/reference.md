@@ -6,13 +6,13 @@ Script: `scripts/evidencias.mjs` (Node ESM). Modelo de alvo: `scripts/alvo.exemp
 
 | O quê | Onde (respeita `XDG_*`) |
 | --- | --- |
-| playwright, Chromium, `bin/` (`freeze`, `fx`) | `~/.local/share/evidencias/` |
+| playwright, Chromium, `bin/` (`freeze`, `fx`, `xh`) | `~/.local/share/evidencias/` |
 | um alvo por arquivo | `~/.config/evidencias/alvos/<nome>.json` (nunca entra no repo) |
 | perfis do navegador | `~/.local/state/evidencias/perfil-*` (guardam sessão: credencial, não se copia) |
 | saída padrão | `~/.local/state/evidencias/out/<carimbo>/` |
 
-`freeze` e `fx` são procurados no `PATH` e depois em `~/.local/share/evidencias/bin/`.
-`tmux`, `curl` e (só com túnel) `ssh` vêm do sistema.
+`freeze`, `fx` e `xh` são procurados no `PATH` e depois em `~/.local/share/evidencias/bin/`.
+`tmux` e (só com túnel) `ssh` vêm do sistema.
 
 ## Comandos
 
@@ -29,9 +29,9 @@ node evidencias.mjs fotografar --alvo <a> --rota </x> --legenda "<uma linha>" --
 `--alvo` é um nome (resolve `~/.config/evidencias/alvos/<nome>.json`) ou um caminho (`/` ou `.json` no valor).
 `--roteiro` não se mistura com `--rota`, `--chamada` e `--rotulo`. `--chamada` aceita `"METODO /caminho [status esperado]"`. `--painel <alvo tmux> [--tmux-socket <s>]`
 troca as chamadas pela captura de um painel do tmux que já existe (não se mistura com chamadas).
-`instalar` não instala `freeze`, `fx` nem `tmux`: diz onde pô-los.
+`instalar` não instala `freeze`, `fx`, `xh` nem `tmux`: diz onde pô-los (o `xh` é o binário de release de https://github.com/ducaale/xh/releases).
 
-`doctor` devolve `node`, `playwright`, `chromium` (presente ou não), `tmux`, `freeze`, `fx`, `curl`, `ssh`, `gh`,
+`doctor` devolve `node`, `playwright`, `chromium` (presente ou não), `tmux`, `freeze`, `fx`, `xh`, `ssh`, `gh`,
 `gh_attach` (o `gh pr edit --help` cita `--attach`; `gh_attach_comando` diz qual comando foi olhado), `alvos`, `faltando` (o que impede capturar, uma linha
 de remédio cada) e `avisos`.
 
@@ -70,15 +70,17 @@ no roteiro o que ele não tem é erro de uso.
 | Campo | Significado |
 | --- | --- |
 | `base` | base da API (obrigatório) |
-| `preparo` | linhas de shell rodadas no tmux privado antes do `clear`, fora do print (login que grava cookie, `export` de token lido de um guardador de segredo). Não vão para o log |
-| `argsCurl` | argumentos extras em cada `curl`, **visíveis** no print (`["-b", "$EVID_COOKIES"]`, `["-H", "Authorization: Bearer $UAT_TOKEN"]`). Argumento com espaço é digitado entre aspas duplas |
+| `preparo` | linhas de shell rodadas no tmux privado antes do `clear`, fora do print (login que grava a sessão do `xh`, `export` de token lido de um guardador de segredo). Não vão para o log. O `xh` do preparo é o de verdade |
+| `tokenOrigem` | texto de uma linha: de onde vem o token (`btgid`, `login de desenvolvimento`...), **nunca o valor**. Com ele, toda chamada que não é `anonima` usa a sessão `$EVID_SESSAO` (`xh --session-read-only`), e o print leva a linha `Authorization: <omitido> · token: <origem>`. O `preparo` tem de gravar a sessão (`xh --session "$EVID_SESSAO" POST .../login` guarda o cookie; `xh --session "$EVID_SESSAO" --offline GET <url> "Authorization:Bearer $TOKEN"` guarda um cabeçalho sem mandar nada). Sem o arquivo no fim do preparo, a captura falha |
+| `cabecalhosResposta` | lista dos cabeçalhos da **resposta** que o print mostra; padrão `["x-correlation-id", "x-request-id", "date"]`. O print nunca mostra os cabeçalhos do request |
 | `metodosPermitidos` | guarda: ex. `["GET"]` |
 | `caminhosPermitidos` | guarda: lista exata de caminhos |
 | `chamadasPadrao` | `[{ "metodo", "caminho", "esperado"? }]` usadas sem roteiro. Sem ele (e sem roteiro nem `--chamada`) não há chamada, nem trace id, nem terminal |
 | `maxLinhas` | teto, em linhas, da transcrição do terminal; padrão 60. Acima dele a evidência de terminal falha |
 
-O terminal mostra o nome da variável, nunca o valor: o script não expande segredo no Node. Ele exporta `EVID_TMP`
-(pasta temporária da execução, apagada no fim) no shell do tmux antes do `preparo`.
+O terminal mostra o nome da variável, nunca o valor: o script não expande segredo no Node. Ele exporta no shell do tmux, antes do
+`preparo`, `EVID_TMP` (pasta temporária da execução, apagada no fim) e `EVID_SESSAO` (`$EVID_TMP/sessao.json`, o arquivo de sessão do
+`xh`, que o script deixa em modo 600). `api.argsCurl` saiu: um alvo que o tem é inválido.
 
 ### `grafana`
 
@@ -117,7 +119,7 @@ daquele tipo. Sem `--roteiro`, vale o padrão do alvo (`frontend.rotas`, as cham
 | Chave | Regra |
 | --- | --- |
 | `rotulo` | texto; vai na linha de contexto e na faixa do print do front |
-| `chamadas` | `metodo` (padrão GET), `caminho` (começa por uma única `/`), `corpo` opcional (só POST, PUT, PATCH, DELETE): vira `curl -X <m> -H 'content-type: application/json' -d '<json>'`. Opcionais, no máximo um dos dois filtros: `fx` (expressão passada ao `fx` no lugar do `.`; resposta JSON) ou `grep` (a resposta sai por `grep -E '<padrão>' <arquivo>`; resposta em texto), digitados entre aspas simples, uma linha, e o comando aparece no print. `anonima: true` tira os `argsCurl` do alvo daquela chamada (o `preparo` roda igual). `esperado`: o status que a chamada deve devolver, um inteiro de 100 a 599 (`401`) ou uma lista (`[200, 404]`); sem ele vale qualquer 2xx. `HEAD` sai como `curl -I` Todas saem num print de terminal só, com um `traceparent` por chamada |
+| `chamadas` | `metodo` (padrão GET), `caminho` (começa por uma única `/`), `corpo` opcional (só POST, PUT, PATCH, DELETE): vira `xh <M> <url> --raw '<json>' content-type:application/json`. Opcionais, no máximo um dos dois filtros: `fx` (expressão passada ao `fx` no lugar do `.`; resposta JSON) ou `grep` (a resposta sai por `grep -E '<padrão>' <arquivo>`; resposta em texto), digitados entre aspas simples, uma linha, e o comando aparece no print (o filtro roda sobre o corpo da resposta; com filtro, o corpo não aparece duas vezes). `anonima: true` tira a sessão do alvo daquela chamada (o `preparo` roda igual). `esperado`: o status que a chamada deve devolver, um inteiro de 100 a 599 (`401`) ou uma lista (`[200, 404]`); sem ele vale qualquer 2xx. Todas saem num print de terminal só, com um `traceparent` por chamada |
 | `legendaChamadas` | legenda do print de terminal (as chamadas têm uma legenda só) |
 | `rotas` | texto, ou `{ "rota", "legenda", "bloquear", "urlEsperada", "passos" }` (os três últimos: "Passos da tela"); uma evidência `frontend-<n>` por item |
 | `loki` | `query` (obrigatória), `legenda`, `titulo` (sinônimo de `legenda`; valendo os dois, vale `legenda`). Uma evidência `loki-<n>` por item. `{trace_id}` na query vira o trace id da execução |
@@ -172,10 +174,10 @@ Checagens do item: `passos_ok`, `escrita_ok` (com passos e sem `permiteEscrita`)
 ### Status das chamadas
 
 A checagem `status_ok` do terminal exige, para **cada** chamada, que o status devolvido seja o `esperado` (ou um
-2xx, sem `esperado`). Sem resposta (`HTTP 000`, curl que não conectou) nunca passa. O status vem de um wrapper do
-`curl` que o script põe no `PATH` do tmux privado: ele grava a linha `HTTP` e o exit de cada chamada em
-`$EVID_TMP/st` e não muda o print; o Node lê esses arquivos, não o texto do painel. O `motivo` diz a chamada, o
-que veio e o esperado: `GET /api/x devolveu 500, esperado 2xx`, ou `GET /api/x não respondeu (curl sem status,
+2xx, sem `esperado`). Sem resposta (xh que não conectou) nunca passa. O status vem de um wrapper do
+`xh` que o script põe no `PATH` do tmux privado: ele guarda a resposta inteira (a linha `HTTP`, todos os cabeçalhos e o corpo) e o exit de cada chamada em
+`$EVID_TMP/st` e deixa no print só os cabeçalhos da resposta que o alvo lista; o Node lê esses arquivos, não o texto do painel. O `motivo` diz a chamada, o
+que veio e o esperado: `GET /api/x devolveu 500, esperado 2xx`, ou `GET /api/x não respondeu (xh sem status,
 saiu com 7)`. A evidência de terminal do manifest traz `chamadas`: `{ chamada, status, esperado, ok }` por chamada.
 
 Checagem do Loki: query com `{trace_id}` exige o trace id numa linha de log; as outras exigem pelo menos uma linha.

@@ -33,12 +33,13 @@
   "api": {
     "base": "https://api.exemplo.com",
     "preparo": [
-      "export EVID_COOKIES=\"$EVID_TMP/cookies\"",
-      "curl -sS -o /dev/null -c \"$EVID_COOKIES\" -X POST https://api.exemplo.com/auth/login"
+      "xh --session \"$EVID_SESSAO\" --ignore-stdin POST https://api.exemplo.com/auth/login >/dev/null"
     ],
-    "argsCurl": [
-      "-b",
-      "$EVID_COOKIES"
+    "tokenOrigem": "login de desenvolvimento (cookie de sessão)",
+    "cabecalhosResposta": [
+      "x-correlation-id",
+      "x-request-id",
+      "date"
     ],
     "metodosPermitidos": [
       "GET"

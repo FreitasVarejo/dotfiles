@@ -16,6 +16,7 @@ const PLAYWRIGHT_VERSAO = "1.63.0";
 const SOCK = `evidencia-${process.pid}`; // um servidor tmux por execução: duas capturas não se derrubam
 const MIN_PNG = 5000;
 const MAX_LINHAS = 60; // teto da transcrição do terminal (api.maxLinhas)
+const CABECALHOS_PADRAO = ["x-correlation-id", "x-request-id", "date"]; // cabeçalhos da resposta que o print mostra (api.cabecalhosResposta)
 const SELETOR_CONTEUDO = "canvas, [data-testid='data-testid Panel data error message']";
 const SELETOR_CARREGANDO = "[data-testid='data-testid Panel loading bar'], [aria-label='Panel loading bar']";
 
@@ -106,12 +107,12 @@ const statusOk = (n) => Number.isInteger(n) && n >= 100 && n <= 599;
 const esperadoOk = (v) => statusOk(v) || (Array.isArray(v) && v.length > 0 && v.every(statusOk));
 const descEsperado = (e) => (e === undefined || e === null ? "2xx" : [].concat(e).join(" ou "));
 
-// Confere o status que veio com o esperado da chamada. `code` é o status impresso pelo curl (0 ou ausente = não respondeu).
+// Confere o status que veio com o esperado da chamada. `code` é o status lido da resposta do xh (ausente = não respondeu).
 function avaliarStatus(chamada, code, rc = null) {
   const ch = `${chamada.metodo} ${chamada.caminho}`;
   const esperado = descEsperado(chamada.esperado);
   if (!Number.isInteger(code) || code < 100) {
-    return { ok: false, status: null, esperado, motivo: `${ch} não respondeu (curl sem status${rc ? `, saiu com ${rc}` : ""})` };
+    return { ok: false, status: null, esperado, motivo: `${ch} não respondeu (xh sem status${rc ? `, saiu com ${rc}` : ""})` };
   }
   const lista = chamada.esperado === undefined || chamada.esperado === null ? null : [].concat(chamada.esperado);
   const ok = lista ? lista.includes(code) : code >= 200 && code < 300;
@@ -145,9 +146,11 @@ function validarAlvo(alvo) {
         else if (c.esperado !== undefined && !esperadoOk(c.esperado)) p.push(`alvo ${n}: api.chamadasPadrao[${i}].esperado deve ser inteiro de 100 a 599 ou lista deles`);
       });
     }
-    for (const k of ["preparo", "argsCurl", "metodosPermitidos", "caminhosPermitidos"]) {
+    for (const k of ["preparo", "cabecalhosResposta", "metodosPermitidos", "caminhosPermitidos"]) {
       if (a[k] !== undefined && !ehLista(a[k])) p.push(`alvo ${n}: api.${k} deve ser lista de strings`);
     }
+    if (a.argsCurl !== undefined) p.push(`alvo ${n}: api.argsCurl saiu (a chamada agora é do xh): grave a sessão do xh em $EVID_SESSAO no preparo e diga a origem em api.tokenOrigem (reference.md)`);
+    if (a.tokenOrigem !== undefined && !umaLinha(a.tokenOrigem)) p.push(`alvo ${n}: api.tokenOrigem deve ser texto de uma linha (de onde vem o token; nunca o valor)`);
   }
   if (tem("grafana")) {
     if (typeof alvo.grafana.url !== "string") p.push(`alvo ${n}: grafana.url ausente`);
@@ -474,7 +477,21 @@ function planejar(alvo, opts, roteiro) {
 const SEGURO = /^[\w@%+=:,./-]+$/;
 const sq = (s) => `'${String(s).replaceAll("'", `'\\''`)}'`;
 const url = (s) => (SEGURO.test(s) ? s : sq(s));
-const argCurl = (a) => (/\s/.test(a) && !/^["']/.test(a) ? `"${a.replace(/[\\"`]/g, "\\$&")}"` : a);
+
+// Resposta do xh (o texto sem ANSI, como o wrapper o guarda): status e cabeçalhos (nomes em minúsculas), lidos do arquivo e não do print.
+function lerResposta(txt) {
+  const linhas = String(txt).split("\n").map((l) => l.replace(/\r$/, ""));
+  const i = linhas.findIndex((l) => /^HTTP\/\S+ \d{3}\b/.test(l));
+  if (i < 0) return { status: null, cabecalhos: {} };
+  const status = Number(/^HTTP\/\S+ (\d{3})/.exec(linhas[i])[1]);
+  const cabecalhos = {};
+  for (const l of linhas.slice(i + 1)) {
+    if (l === "") break;
+    const m = /^([^:\s]+):\s*(.*)$/.exec(l);
+    if (m) cabecalhos[m[1].toLowerCase()] = cabecalhos[m[1].toLowerCase()] === undefined ? m[2] : `${cabecalhos[m[1].toLowerCase()]}, ${m[2]}`;
+  }
+  return { status, cabecalhos };
+}
 
 async function terminal(alvo, plano, opts, ctx) {
   const { out, traceId } = ctx;
@@ -490,30 +507,48 @@ async function terminal(alvo, plano, opts, ctx) {
   } else {
     const fx = achar("fx");
     if (!fx) throw new Error(`fx não encontrado no PATH nem em ${path.join(DADOS, "bin")}: rode "doctor"`);
+    const xh = achar("xh");
+    if (!xh) throw new Error(`xh não encontrado no PATH nem em ${path.join(DADOS, "bin")}: rode "doctor"`);
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "evid-"));
     ctx.tmp = tmp;
+    const cfg = path.join(tmp, "cfg");
+    fs.mkdirSync(cfg);
     // wrapper "fx": corpo vazio ou não JSON aparece como está (senão chama o fx de verdade)
     fs.writeFileSync(
       path.join(tmp, "fx"),
       `#!/bin/bash\nf=$1\nif [ ! -s "$f" ]; then echo '(corpo vazio)'; exit 0; fi\n${sq(fx)} "$@" 2>/dev/null || { cat "$f"; echo; }\n`,
       { mode: 0o755 },
     );
-    // wrapper "curl": invisível no print; grava a saída (a linha HTTP do -w) e o exit de cada chamada em $EVID_TMP/st,
-    // depois que o preparo termina (o arquivo "gravar" marca o momento). O Node lê os status daí, não do texto do painel.
-    const curlReal = achar("curl");
-    if (!curlReal) throw new Error(`curl não encontrado no PATH: rode "doctor"`);
+    // Cabeçalhos da resposta que o print mostra: os que o alvo lista mais o de correlação.
+    const mostrar = [...new Set([...(alvo.api.cabecalhosResposta ?? CABECALHOS_PADRAO), ...(alvo.api.correlacao ? [alvo.api.correlacao] : [])].map((h) => h.toLowerCase()))];
+    fs.writeFileSync(path.join(cfg, "cabecalhos"), mostrar.join("\n") + "\n");
+    // wrapper "xh": invisível no print. Antes do `gravar` (o preparo) só repassa. Depois: roda o xh com o print `Bhb` (corpo do request,
+    // cabeçalhos e corpo da resposta, sem os cabeçalhos do request), guarda a resposta inteira em $EVID_TMP/st/<n>.{ansi,txt} e o exit em
+    // <n>.rc (o Node lê status e cabeçalhos daí, não do texto do painel) e mostra no painel só os cabeçalhos da resposta listados. Com
+    // cfg/<n>.origem, a chamada é autenticada: a linha `Authorization: <omitido> · token: <origem>` entra no lugar dos cabeçalhos do request.
+    // Com cfg/<n>.semcorpo (a chamada tem filtro), o corpo fica de fora do painel: quem o mostra é o filtro, sobre $EVID_TMP/b<n>.json.
     fs.writeFileSync(
-      path.join(tmp, "curl"),
+      path.join(tmp, "xh"),
       [
         "#!/bin/bash",
-        `real=${sq(curlReal)}`,
+        `real=${sq(xh)}`,
         `if [ ! -e "$EVID_TMP/gravar" ]; then exec "$real" "$@"; fi`,
-        `d="$EVID_TMP/st"; mkdir -p "$d"`,
+        `d="$EVID_TMP/st"; c="$EVID_TMP/cfg"; mkdir -p "$d"`,
         `n=$(( $(cat "$d/n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$d/n"`,
-        `"$real" "$@" | tee "$d/$n.out"`,
-        `rc=\${PIPESTATUS[0]}`,
-        `echo "$rc" > "$d/$n.rc"`,
-        `exit "$rc"`,
+        `"$real" -I --pretty=all --style=monokai --print=Bhb --timeout=30 "$@" > "$d/$n.ansi"`,
+        `echo "$?" > "$d/$n.rc"`,
+        `sed -E 's/\\x1b\\[[0-9;?]*[ -\\/]*[@-~]//g' "$d/$n.ansi" > "$d/$n.txt"`,
+        `awk 's==0 && /^HTTP\\/[0-9.]+ [0-9][0-9][0-9]/ {s=1; next} s==1 && $0=="" {s=2; next} s==2 {print}' "$d/$n.txt" > "$EVID_TMP/b$n.json"`,
+        `[ -f "$c/$n.origem" ] && printf 'Authorization: <omitido> · token: %s\\n' "$(cat "$c/$n.origem")"`,
+        `sem=0; [ -f "$c/$n.semcorpo" ] && sem=1`,
+        `awk -v sem="$sem" -v lista="$c/cabecalhos" '`,
+        `  function limpa(s) { gsub(/\\033\\[[0-9;?]*[ -\\/]*[@-~]/, "", s); return s }`,
+        `  BEGIN { while ((getline l < lista) > 0) keep[l] = 1; st = 0 }`,
+        `  { p = limpa($0)`,
+        `    if (st == 0) { print; if (p ~ /^HTTP\\/[0-9.]+ [0-9][0-9][0-9]/) st = 1; next }`,
+        `    if (st == 1) { if (p == "") { st = 2; if (!sem) print; next } nome = p; sub(/:.*/, "", nome); if (tolower(nome) in keep) print; next }`,
+        `    if (!sem) print }' "$d/$n.ansi"`,
+        `exit "$(cat "$d/$n.rc")"`,
         "",
       ].join("\n"),
       { mode: 0o755 },
@@ -523,7 +558,7 @@ async function terminal(alvo, plano, opts, ctx) {
     await tmux(
       ["-f", "/dev/null", "new-session", "-d", "-s", "ev", "-x", "110", "-y", "36", "-c", tmp,
         "env", "-u", "NO_COLOR", "COLORTERM=truecolor", "CLICOLOR_FORCE=1", "PS1=$ ", "PS2=  ", "HISTFILE=/dev/null", "PROMPT_COMMAND=tmux wait-for -S p",
-        `EVID_TMP=${tmp}`, `PATH=${tmp}:${process.env.PATH}`,
+        `EVID_TMP=${tmp}`, `EVID_SESSAO=${path.join(tmp, "sessao.json")}`, `XH_CONFIG_DIR=${path.join(tmp, "xhconf")}`, `PATH=${tmp}:${process.env.PATH}`,
         "bash", "--norc", "--noprofile"],
     );
     ctx.tmuxSubiu = true;
@@ -542,7 +577,7 @@ async function terminal(alvo, plano, opts, ctx) {
       await tmux(["send-keys", "-t", "ev", "Enter"], o);
     };
     await esperaPrompt();
-    // preparo: fora do print (o conteúdo não vai para o log; pode citar segredos pelo nome)
+    // preparo: fora do print (o conteúdo não vai para o log; pode citar segredos pelo nome). Grava $EVID_SESSAO quando o alvo tem token.
     const preparo = alvo.api?.preparo ?? [];
     if (preparo.length) {
       log(`preparo: ${preparo.length} linha(s), fora do print`);
@@ -554,37 +589,41 @@ async function terminal(alvo, plano, opts, ctx) {
       await esperaPrompt();
       await tmux(["clear-history", "-t", "ev"]);
     }
+    const sessao = path.join(tmp, "sessao.json");
+    const temSessao = fs.existsSync(sessao);
+    if (temSessao) fs.chmodSync(sessao, 0o600);
+    if (alvo.api.tokenOrigem && !temSessao && chamadas.some((c) => !c.anonima)) {
+      throw new Error(`api.tokenOrigem existe, mas o preparo não gravou a sessão do xh em $EVID_SESSAO: ${alvo.nome}`);
+    }
     fs.writeFileSync(path.join(tmp, "gravar"), "");
     const t0 = agora();
-    const extrasAlvo = (alvo.api.argsCurl ?? []).map(argCurl);
     const base = alvo.api.base.replace(/\/+$/, "");
     for (const [i, c] of chamadas.entries()) {
       const tp = `00-${traceId}-${hex(8)}-01`;
-      const alvoUrl = url(base + c.caminho);
-      const metodo = c.metodo === "GET" ? "" : c.metodo === "HEAD" ? "-I " : `-X ${c.metodo} `; // curl -X HEAD trava; -I é o HEAD do curl
-      const arq = `b${i + 1}.json`;
-      const corpo = c.corpo !== undefined ? [`-H 'content-type: application/json'`, `-d ${sq(JSON.stringify(c.corpo))}`] : [];
-      const extras = c.anonima ? [] : extrasAlvo; // chamada anônima: sem argsCurl (o preparo já rodou)
-      const partes = [`curl -sS ${metodo}-H 'traceparent: ${tp}'`, ...corpo, ...extras, `-w 'HTTP %{http_code}  %{time_total}s\\n'`, `-o ${arq} ${alvoUrl}`];
-      const filtro = c.grep ? `grep -E ${sq(c.grep)} ${arq}` : `fx ${arq} ${c.fx ? sq(c.fx) : "."}`;
-      cmds.push(partes.join(" "), filtro);
+      const autenticada = Boolean(alvo.api.tokenOrigem) && !c.anonima; // chamada anônima: sem a sessão (o preparo já rodou)
+      const filtro = c.grep ? `grep -E ${sq(c.grep)} b${i + 1}.json` : c.fx ? `fx b${i + 1}.json ${sq(c.fx)}` : null;
+      if (autenticada) fs.writeFileSync(path.join(cfg, `${i + 1}.origem`), alvo.api.tokenOrigem);
+      if (filtro) fs.writeFileSync(path.join(cfg, `${i + 1}.semcorpo`), "");
+      const partes = [
+        `xh${autenticada ? ` --session-read-only "$EVID_SESSAO"` : ""} ${c.metodo} ${url(base + c.caminho)} traceparent:${tp}`,
+        ...(c.corpo !== undefined ? [`--raw ${sq(JSON.stringify(c.corpo))} content-type:application/json`] : []),
+      ];
+      cmds.push(partes.join(" "), ...(filtro ? [filtro] : []));
       c.traceparent = tp;
-      const linhas = [`${partes[0]} \\`];
-      if (corpo.length) linhas.push(`  ${corpo.join(" ")} \\`);
-      if (extras.length) linhas.push(`  ${extras.join(" ")} \\`);
-      linhas.push(`  ${partes.at(-2)} \\`, `  ${partes.at(-1)}`);
-      for (const l of linhas) await digita(l);
+      for (const l of partes.map((x, k) => (k < partes.length - 1 ? `${x} \\` : x))) await digita(l);
       await esperaPrompt();
-      await digita(filtro);
-      await esperaPrompt();
+      if (filtro) {
+        await digita(filtro);
+        await esperaPrompt();
+      }
     }
     janela = { de: t0, ate: agora() };
-    // status de cada chamada, lidos dos arquivos do wrapper (sequência 1..n)
+    // resposta de cada chamada, lida dos arquivos do wrapper (sequência 1..n)
     statuses = chamadas.map((_, i) => {
       const lido = (ext) => { try { return fs.readFileSync(path.join(tmp, "st", `${i + 1}.${ext}`), "utf8"); } catch { return null; } };
-      const saida = lido("out"), rc = lido("rc");
-      const m = saida && /^HTTP (\d{3})\b/m.exec(saida);
-      return { code: m ? Number(m[1]) : null, rc: rc === null ? null : Number(rc.trim()) };
+      const rc = lido("rc");
+      const r = lerResposta(lido("txt") ?? "");
+      return { code: r.status, cabecalhos: r.cabecalhos, rc: rc === null ? null : Number(rc.trim()) };
     });
     ansi = (await tmux(["capture-pane", "-p", "-e", "-S", "-", "-t", "ev"])).replace(/\s+$/, "") + "\n";
     await tmux(["kill-server"]).catch(() => {});
@@ -596,6 +635,15 @@ async function terminal(alvo, plano, opts, ctx) {
   if (!freeze) throw new Error(`freeze não encontrado no PATH nem em ${path.join(DADOS, "bin")}: rode "doctor"`);
   await run(freeze, ["-c", "full", "--language", "ansi", "-o", svg], { input: ansi });
   return { ansi, cmds, janela, svg, statuses };
+}
+
+// Derruba o tmux privado (se ficou de pé), apaga o socket e a pasta temporária da execução (sessão do xh incluída).
+async function encerrarTerminal(ctx) {
+  if (ctx.tmuxSubiu) await tmux(["kill-server"]).catch(() => {});
+  if (ctx.tmp) {
+    fs.rmSync(ctx.tmp, { recursive: true, force: true });
+    apagarSocket();
+  }
 }
 
 async function svgParaPng(context, svg, png) {
@@ -1278,7 +1326,7 @@ async function capturar(opts) {
         ev.texto = texto; // a transcrição do que o print mostra
         const nLinhas = texto.split("\n").length;
         const teto = opts.painel ? Infinity : (alvo.api?.maxLinhas ?? MAX_LINHAS);
-        // status de cada chamada, vindo do wrapper do curl (não do texto do painel)
+        // status de cada chamada, vindo do wrapper do xh (não do texto do painel)
         const avaliacoes = opts.painel ? [] : plano.chamadas.map((c, i) => ({ chamada: `${c.metodo} ${c.caminho}`, ...avaliarStatus(c, term.statuses[i]?.code, term.statuses[i]?.rc) }));
         if (avaliacoes.length) ev.chamadas = avaliacoes.map(({ chamada, ok, status, esperado }) => ({ chamada, status, esperado, ok }));
         ev.checks = {
@@ -1360,11 +1408,7 @@ async function capturar(opts) {
     // Falha cedo (antes do `await pTunel` do caminho feliz) deixaria o ssh órfão: espera o túnel assentar antes de fechar.
     await pTunel;
     if (ctx.tunel) await ctx.tunel.fechar().catch(() => {});
-    if (ctx.tmuxSubiu) await tmux(["kill-server"]).catch(() => {});
-    if (ctx.tmp) {
-      fs.rmSync(ctx.tmp, { recursive: true, force: true });
-      apagarSocket();
-    }
+    await encerrarTerminal(ctx);
   }
 }
 
@@ -1583,7 +1627,7 @@ async function instalar() {
     [
       "",
       `playwright ${PLAYWRIGHT_VERSAO} e Chromium instalados em ${DADOS}.`,
-      `Faltam, por sua conta: freeze (https://github.com/charmbracelet/freeze) e fx (https://github.com/antonmedv/fx), no PATH ou em ${path.join(DADOS, "bin")}; e tmux, pelo gerenciador de pacotes.`,
+      `Faltam, por sua conta: freeze (https://github.com/charmbracelet/freeze), fx (https://github.com/antonmedv/fx) e xh (https://github.com/ducaale/xh), no PATH ou em ${path.join(DADOS, "bin")}; e tmux, pelo gerenciador de pacotes.`,
       `Depois rode "node evidencias.mjs doctor".`,
     ].join("\n"),
   );
@@ -1662,13 +1706,13 @@ async function doctor() {
     tmux: "tmux: instale pelo gerenciador de pacotes (ex.: sudo dnf install tmux)",
     freeze: `freeze: baixe o binário de https://github.com/charmbracelet/freeze/releases e ponha no PATH ou em ${path.join(DADOS, "bin")}`,
     fx: `fx: baixe o binário de https://github.com/antonmedv/fx/releases e ponha no PATH ou em ${path.join(DADOS, "bin")}`,
-    curl: "curl: instale pelo gerenciador de pacotes",
+    xh: `xh: baixe o binário de https://github.com/ducaale/xh/releases e ponha no PATH ou em ${path.join(DADOS, "bin")}`,
   };
   r.tmux = await versaoDe("tmux", ["-V"]);
   r.freeze = await versaoDe("freeze", ["--version"]);
   r.fx = await versaoDe("fx", ["--version"]);
-  r.curl = await versaoDe("curl", ["--version"]);
-  for (const b of ["tmux", "freeze", "fx", "curl"]) if (!r[b]) faltando.push(dicas[b]);
+  r.xh = await versaoDe("xh", ["--version"]);
+  for (const b of ["tmux", "freeze", "fx", "xh"]) if (!r[b]) faltando.push(dicas[b]);
   r.ssh = await versaoDe("ssh", ["-V"]);
   if (!r.ssh) avisos.push("ssh: só é preciso para alvo com grafana.tunel; instale o cliente OpenSSH");
   r.gh = await versaoDe("gh", ["--version"]);
@@ -1736,7 +1780,7 @@ async function main() {
   return 1;
 }
 
-export { avaliarStatus, esperadoOk, caminhoBloqueado, guardaDeRota, transcricaoDosPassos };
+export { avaliarStatus, esperadoOk, caminhoBloqueado, guardaDeRota, transcricaoDosPassos, lerResposta, terminal, encerrarTerminal };
 
 // Importado (pelos testes), o módulo não roda o main.
 const executado = process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(new URL(import.meta.url));

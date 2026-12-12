@@ -6,18 +6,24 @@ Sem rede, sem navegador e sem `instalar`: a validação roda antes de carregar o
 passam numa máquina que nunca o instalou. Cada teste monta HOME e XDG_* temporários; o que o teste grava são
 alvos com nomes genéricos. Captura de verdade não se testa aqui (precisa de UAT, tmux e Chromium)."""
 
+import http.server
 import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
 sys.dont_write_bytecode = True
 SCRIPT = Path(__file__).resolve().parents[1] / "skills" / "evidencias-de-pr" / "scripts" / "evidencias.mjs"
 NODE = shutil.which("node")
+# Onde o `instalar` manda pôr freeze, fx e xh: o teste que usa os binários procura aqui além do PATH.
+BIN_REAL = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "evidencias" / "bin"
+PATH_COM_BIN = os.pathsep.join([os.environ.get("PATH", ""), str(BIN_REAL)])
+FERRAMENTAS = all(shutil.which(b, path=PATH_COM_BIN) for b in ("tmux", "xh", "fx", "freeze"))
 
 ALVO_COMPLETO = {
     "nome": "completo",
@@ -66,22 +72,23 @@ class Base(unittest.TestCase):
         arq.write_text(conteudo if isinstance(conteudo, str) else json.dumps(conteudo), encoding="utf-8")
         return str(arq)
 
-    def rodar(self, *args):
+    def rodar(self, *args, **env_extra):
         env = dict(
             os.environ,
             HOME=str(self.home),
             XDG_CONFIG_HOME=str(self.config),
             XDG_STATE_HOME=str(self.state),
             XDG_DATA_HOME=str(self.data),
+            **env_extra,
         )
         return subprocess.run([NODE, "--no-warnings", str(SCRIPT), *args], capture_output=True, text=True, env=env, timeout=60)
 
-    def js(self, body):
+    def js(self, body, **env_extra):
         """Roda `body` (módulo ESM) com `m` = o módulo do script; o que ele imprime é JSON."""
         script = 'import * as m from "%s"\n%s' % (SCRIPT.as_uri(), body)
         done = subprocess.run(
             [NODE, "--no-warnings", "--input-type=module", "-e", script],
-            capture_output=True, text=True, env=dict(os.environ, HOME=str(self.home)), timeout=60,
+            capture_output=True, text=True, env=dict(os.environ, HOME=str(self.home), **env_extra), timeout=60,
         )
         self.assertEqual(done.returncode, 0, done.stderr)
         return json.loads(done.stdout)
@@ -534,7 +541,7 @@ class StatusEsperado(Base):
         for code in (None, 0):
             r = self.avaliar(None, code, 7)
             self.assertFalse(r["ok"])
-            self.assertEqual(r["motivo"], "GET /api/x não respondeu (curl sem status, saiu com 7)")
+            self.assertEqual(r["motivo"], "GET /api/x não respondeu (xh sem status, saiu com 7)")
         self.assertFalse(self.avaliar(200, None)["ok"])
         self.assertIn("não respondeu", self.avaliar([200], 0)["motivo"])
 
@@ -544,6 +551,193 @@ class StatusEsperado(Base):
             self.assertTrue(f(bom), bom)
         for ruim in (99, 600, "200", [], [200, "x"], 200.5, None, True):
             self.assertFalse(f(ruim), ruim)
+
+
+class UsoDoAlvoComXh(UsoBase):
+    """A chamada é do xh: o que o alvo não pode mais ter e o que ele passa a dizer."""
+
+    def test_args_curl_saiu(self):
+        self.alvo("antigo", {"api": {"base": "http://localhost:1", "argsCurl": ["-b", "$EVID_COOKIES"]}})
+        self.uso({"chamadas": [{"caminho": "/x"}]}, "api.argsCurl saiu", "tokenOrigem", alvo="antigo")
+
+    def test_token_origem_e_texto_de_uma_linha(self):
+        for valor in ("a\nb", "", 3, ["x"]):
+            self.alvo("origem", {"api": {"base": "http://localhost:1", "tokenOrigem": valor}})
+            self.uso({"chamadas": [{"caminho": "/x"}]}, "api.tokenOrigem deve ser texto de uma linha", alvo="origem")
+
+    def test_cabecalhos_da_resposta_e_lista(self):
+        self.alvo("cabecalhos", {"api": {"base": "http://localhost:1", "cabecalhosResposta": "date"}})
+        self.uso({"chamadas": [{"caminho": "/x"}]}, "api.cabecalhosResposta deve ser lista de strings", alvo="cabecalhos")
+
+
+class Doctor(Base):
+    def test_exige_o_xh(self):
+        """Com um PATH que só tem o node, o doctor lista o xh entre o que falta."""
+        so_node = self.tmp / "so-node"
+        so_node.mkdir()
+        (so_node / "node").symlink_to(NODE)
+        done = self.rodar("doctor", PATH=str(so_node))
+        self.assertEqual(done.returncode, 1, done.stderr)
+        r = json.loads(done.stdout)
+        self.assertIsNone(r["xh"])
+        self.assertTrue(any(f.startswith("xh:") for f in r["faltando"]), r["faltando"])
+        self.assertNotIn("curl", r)
+
+
+class RespostaDoXh(Base):
+    """Status e cabeçalhos, lidos do arquivo que o wrapper guarda (o texto sem ANSI), não do print."""
+
+    def ler(self, texto):
+        return self.js("console.log(JSON.stringify(m.lerResposta(%s)))" % json.dumps(texto))
+
+    def test_status_e_cabecalhos_em_minusculas(self):
+        r = self.ler("HTTP/1.1 401 Unauthorized\nDate: Sat, 12 Dec 2026 14:43:18 GMT\nX-Correlation-Id: abc-123\n\n{\"x\": 1}\n")
+        self.assertEqual(r["status"], 401)
+        self.assertEqual(r["cabecalhos"], {"date": "Sat, 12 Dec 2026 14:43:18 GMT", "x-correlation-id": "abc-123"})
+
+    def test_corpo_nao_vira_cabecalho(self):
+        r = self.ler("HTTP/2.0 200 OK\nA: 1\n\nB: 2\n")
+        self.assertEqual(r["cabecalhos"], {"a": "1"})
+
+    def test_corpo_do_request_antes_da_resposta(self):
+        r = self.ler('{"a": 1}\n\nHTTP/1.1 201 Created\nLocation: /x\n\n')
+        self.assertEqual((r["status"], r["cabecalhos"]), (201, {"location": "/x"}))
+
+    def test_cabecalho_repetido_junta_os_valores(self):
+        r = self.ler("HTTP/1.1 200 OK\nSet-Cookie: a=1\nSet-Cookie: b=2\n\n")
+        self.assertEqual(r["cabecalhos"]["set-cookie"], "a=1, b=2")
+
+    def test_sem_resposta(self):
+        for texto in ("", "xh: error: Connection refused\n"):
+            self.assertEqual(self.ler(texto), {"status": None, "cabecalhos": {}})
+
+
+class ServidorDeTeste:
+    """Servidor HTTP local (nada de rede externa): guarda o que recebeu e devolve cabeçalhos configurados."""
+
+    def __init__(self, cabecalhos=None, corpo=b'{"ok": true}', status=200):
+        self.recebido = []
+        dono = self
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def responder(self):
+                dono.recebido.append((self.command, self.path, dict(self.headers)))
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                for k, v in (cabecalhos or {}).items():
+                    self.send_header(k, v)
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(corpo)
+
+            do_GET = do_POST = do_HEAD = responder
+
+            def log_message(self, *a):
+                pass
+
+        self.httpd = http.server.HTTPServer(("127.0.0.1", 0), H)
+        self.porta = self.httpd.server_address[1]
+        self.base = f"http://127.0.0.1:{self.porta}"
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def parar(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+@unittest.skipUnless(FERRAMENTAS, "tmux, xh, fx e freeze não encontrados (PATH ou ~/.local/share/evidencias/bin)")
+class TerminalComXh(Base):
+    """A chamada do terminal de verdade (tmux privado, xh, fx), contra um servidor local. Sem navegador: o PNG fica de fora."""
+
+    def setUp(self):
+        super().setUp()
+        self.out = self.tmp / "saida"
+        self.out.mkdir()
+
+    def servidor(self, **kw):
+        s = ServidorDeTeste(**kw)
+        self.addCleanup(s.parar)
+        return s
+
+    def chamar(self, alvo_api, chamadas):
+        """Roda `terminal()` e devolve {ansi, statuses, cmds}; apaga a pasta temporária como o `capturar` faz."""
+        corpo = """
+        const alvo = { nome: "teste", api: %s };
+        const plano = { chamadas: %s };
+        const ctx = { out: %s, traceId: "ab".repeat(16) };
+        try {
+          const r = await m.terminal(alvo, plano, {}, ctx);
+          console.log(JSON.stringify({ ansi: r.ansi, statuses: r.statuses, cmds: r.cmds }));
+        } finally { await m.encerrarTerminal(ctx); }
+        """ % (json.dumps(alvo_api), json.dumps(chamadas), json.dumps(str(self.out)))
+        return self.js(corpo, PATH=PATH_COM_BIN)
+
+    def test_status_cabecalhos_e_token_isolado(self):
+        srv = self.servidor(cabecalhos={"X-Correlation-Id": "cid-123", "X-Interno": "nao-mostrar", "Date": "Sat, 12 Dec 2026 14:43:18 GMT"})
+        token = "SEGREDO-DO-TESTE-9f3a"
+        r = self.chamar(
+            {
+                "base": srv.base,
+                "preparo": [f'xh --session "$EVID_SESSAO" --offline GET {srv.base}/ "Authorization:Bearer {token}" >/dev/null'],
+                "tokenOrigem": "guardador de teste",
+            },
+            [{"metodo": "GET", "caminho": "/a"}, {"metodo": "GET", "caminho": "/b", "anonima": True}],
+        )
+        self.assertEqual([s["code"] for s in r["statuses"]], [200, 200])
+        self.assertEqual(r["statuses"][0]["cabecalhos"]["x-correlation-id"], "cid-123")
+        # o token foi para o servidor na chamada autenticada e só nela
+        enviados = [h.get("Authorization") for _, _, h in srv.recebido]
+        self.assertEqual(enviados, [f"Bearer {token}", None])
+        # o print: sem o valor, com a linha de origem, só os cabeçalhos da resposta listados, sem os do request
+        ansi = r["ansi"]
+        self.assertNotIn(token, ansi)
+        self.assertEqual(ansi.count("Authorization: <omitido> · token: guardador de teste"), 1)
+        self.assertIn("X-Correlation-Id", ansi)
+        self.assertIn("Date", ansi)
+        self.assertNotIn("X-Interno", ansi)
+        self.assertNotIn("User-Agent", ansi)
+        self.assertNotIn("Accept-Encoding", ansi)
+        self.assertNotIn(token, (self.out / "terminal.ans").read_text(encoding="utf-8"))
+
+    def test_cabecalhos_do_alvo_e_filtro_sem_corpo_duplicado(self):
+        srv = self.servidor(cabecalhos={"X-Correlation-Id": "cid-1", "X-Interno": "visivel-agora"}, corpo=b'{"itens": [{"nome": "primeiro"}]}')
+        r = self.chamar(
+            {"base": srv.base, "cabecalhosResposta": ["x-interno"]},
+            [{"metodo": "GET", "caminho": "/a", "fx": ".itens[0].nome"}],
+        )
+        ansi = r["ansi"]
+        self.assertIn("X-Interno", ansi)
+        self.assertNotIn("X-Correlation-Id", ansi)
+        self.assertNotIn("Authorization", ansi, "chamada sem token não ganha a linha de origem")
+        self.assertEqual(ansi.count("primeiro"), 1, "o corpo aparece só pelo filtro")
+        self.assertIn("fx b1.json", r["cmds"][1])
+
+    def test_servidor_morto_nao_tem_status(self):
+        srv = self.servidor()
+        base = srv.base
+        srv.parar()
+        r = self.chamar({"base": base}, [{"metodo": "GET", "caminho": "/a"}])
+        self.assertIsNone(r["statuses"][0]["code"])
+        self.assertNotEqual(r["statuses"][0]["rc"], 0)
+
+    def test_corpo_de_post_vai_como_json(self):
+        srv = self.servidor(status=201)
+        r = self.chamar({"base": srv.base}, [{"metodo": "POST", "caminho": "/novo", "corpo": {"a": 1}}])
+        self.assertEqual(r["statuses"][0]["code"], 201)
+        metodo, caminho, h = srv.recebido[0]
+        self.assertEqual((metodo, caminho), ("POST", "/novo"))
+        self.assertEqual(h["Content-Type"], "application/json")
+        self.assertIn("traceparent", {k.lower() for k in h})
+
+    def test_token_origem_sem_sessao_do_preparo_falha(self):
+        srv = self.servidor()
+        corpo = """
+        const ctx = { out: %s, traceId: "ab".repeat(16) };
+        try { await m.terminal({ nome: "t", api: %s }, { chamadas: [{ metodo: "GET", caminho: "/a" }] }, {}, ctx); console.log(JSON.stringify("passou")); }
+        catch (e) { console.log(JSON.stringify(String(e.message))); }
+        finally { await m.encerrarTerminal(ctx); }
+        """ % (json.dumps(str(self.out)), json.dumps({"base": srv.base, "tokenOrigem": "x"}))
+        self.assertIn("o preparo não gravou a sessão do xh", self.js(corpo, PATH=PATH_COM_BIN))
 
 
 if __name__ == "__main__":
