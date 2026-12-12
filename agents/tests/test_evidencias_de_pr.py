@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -613,6 +614,84 @@ class RespostaDoXh(Base):
             self.assertEqual(self.ler(texto), {"status": None, "cabecalhos": {}})
 
 
+class UsoDaAmarraPorCorrelacao(UsoBase):
+    """`{correlation_id}` na query do Loki: o que o alvo e o roteiro precisam dizer."""
+
+    QUERY = '{app="x"} |= "{correlation_id}"'
+
+    def setUp(self):
+        super().setUp()
+        grafana = ALVO_COMPLETO["grafana"]
+        self.alvo("com-correlacao", {**ALVO_COMPLETO, "api": {**ALVO_COMPLETO["api"], "correlacao": "x-correlation-id"}, "grafana": grafana})
+
+    def test_alvo_sem_cabecalho_de_correlacao(self):
+        self.uso({"chamadas": [{"caminho": "/api/health"}], "loki": [{"query": self.QUERY}]}, "{correlation_id}", "api.correlacao")
+
+    def test_sem_chamada(self):
+        self.uso({"loki": [{"query": self.QUERY}]}, "{correlation_id}", "nenhuma chamada", alvo="com-correlacao")
+
+    def test_varias_chamadas_pedem_a_que_amarra(self):
+        chamadas = [{"caminho": "/api/health"}, {"caminho": "/api/lista"}]
+        self.uso({"chamadas": chamadas, "loki": [{"query": self.QUERY}]}, "2 chamadas", '"chamada"', alvo="com-correlacao")
+
+    def test_chamada_fora_do_intervalo_ou_que_nao_e_inteiro(self):
+        chamadas = [{"caminho": "/api/health"}]
+        self.uso({"chamadas": chamadas, "loki": [{"query": self.QUERY, "chamada": 2}]}, '"chamada" 2, mas o roteiro tem 1', alvo="com-correlacao")
+        for valor in (0, -1, 1.5, "1", True):
+            self.uso({"chamadas": chamadas, "loki": [{"query": self.QUERY, "chamada": valor}]}, '"chamada" deve ser inteiro a partir de 1', alvo="com-correlacao")
+
+    def test_nome_do_cabecalho_invalido(self):
+        for valor in ("x correlation", "", 3, "x:y"):
+            self.alvo("ruim", {"api": {"base": "http://localhost:1", "correlacao": valor}})
+            self.uso({"chamadas": [{"caminho": "/x"}]}, "api.correlacao deve ser o nome do cabeçalho", alvo="ruim")
+
+    def test_uma_chamada_basta_sem_dizer_qual(self):
+        """Sem erro de uso: o que sobra é só a falta do playwright."""
+        done = self.rodar("capturar", "--alvo", "com-correlacao", "--out", str(self.out),
+                          "--roteiro", self.roteiro({"chamadas": [{"caminho": "/api/health"}], "loki": [{"query": self.QUERY}]}))
+        self.assertNotIn("erro de uso", done.stderr)
+        self.assertIn("playwright não encontrado", done.stderr)
+
+
+class AmarraPorCorrelacao(Base):
+    """A query do Loki montada depois da resposta, e a janela ancorada no `date` da chamada."""
+
+    def montar(self, consulta, chamadas, trace="t" * 32):
+        return self.js("console.log(JSON.stringify(m.montarConsultaLoki(%s, %s)))" % (json.dumps(consulta), json.dumps({"traceId": trace, "chamadas": chamadas})))
+
+    def chamada(self, **kw):
+        return {"chamada": "GET /x", "status": 200, "cabecalho": "x-correlation-id", "correlacao": "cid-9", "date": 1_000_000, **kw}
+
+    def test_troca_os_dois_marcadores(self):
+        r = self.montar({"query": '{a="b"} |= "{trace_id}" |= "{correlation_id}"'}, [self.chamada()], trace="aa")
+        self.assertEqual(r, {"expr": '{a="b"} |= "aa" |= "cid-9"', "correlationId": "cid-9", "motivo": None})
+
+    def test_sem_correlation_id_na_query_so_troca_o_trace_id(self):
+        r = self.montar({"query": '{a="b"} |= "{trace_id}"'}, [self.chamada(correlacao=None)], trace="aa")
+        self.assertEqual((r["expr"], r["motivo"]), ('{a="b"} |= "aa"', None))
+
+    def test_resposta_sem_o_cabecalho_reprova_com_motivo_claro(self):
+        r = self.montar({"query": 'x |= "{correlation_id}"'}, [self.chamada(correlacao=None)])
+        self.assertIsNone(r["expr"])
+        self.assertEqual(r["motivo"], "a resposta de GET /x não trouxe o cabeçalho x-correlation-id: a query usa {correlation_id}")
+
+    def test_chamada_sem_resposta(self):
+        r = self.montar({"query": "x |= {correlation_id}"}, [self.chamada(status=None, correlacao=None)])
+        self.assertIn("a chamada GET /x não respondeu", r["motivo"])
+
+    def test_escolhe_a_chamada_pelo_numero(self):
+        chamadas = [self.chamada(chamada="GET /a", correlacao="um"), self.chamada(chamada="GET /b", correlacao="dois")]
+        self.assertEqual(self.montar({"query": "{correlation_id}", "chamada": 2}, chamadas)["expr"], "dois")
+        self.assertEqual(self.montar({"query": "{correlation_id}", "chamada": 1}, chamadas)["expr"], "um")
+        self.assertIn("não há a chamada 3", self.montar({"query": "{correlation_id}", "chamada": 3}, chamadas)["motivo"])
+
+    def test_janela_ancora_no_date_da_chamada(self):
+        ctx = {"janelaLoki": {"de": 1, "ate": 2}, "chamadas": [self.chamada(date=1_000_000), self.chamada(date=2_000_000)]}
+        f = lambda consulta: self.js("console.log(JSON.stringify(m.janelaDoLoki(%s, %s)))" % (json.dumps(consulta), json.dumps(ctx)))
+        self.assertEqual(f({"query": "x", "chamada": 2}), {"de": 2_000_000 - 120_000, "ate": 2_000_000 + 60_000})
+        self.assertEqual(f({"query": "x"}), {"de": 1, "ate": 2}, "sem chamada nomeada, vale a janela da captura")
+
+
 class SaidaLonga(Base):
     """O print do terminal: linha larga quebra em colunas, e o corte vem em linhas."""
 
@@ -713,6 +792,20 @@ class TerminalComXh(Base):
         """ % (json.dumps(alvo_api), json.dumps(chamadas), json.dumps(str(self.out)))
         return self.js(corpo, PATH=PATH_COM_BIN)
 
+    def chamar_resumindo(self, alvo_api, chamadas):
+        """Como o `capturar` segue depois do terminal: resume as chamadas e monta a query do Loki com o id da resposta."""
+        corpo = """
+        const alvo = { nome: "teste", api: %s };
+        const plano = { chamadas: %s };
+        const ctx = { out: %s, traceId: "ab".repeat(16) };
+        try {
+          const r = await m.terminal(alvo, plano, {}, ctx);
+          ctx.chamadas = m.resumirChamadas(alvo, plano, r.statuses);
+          console.log(JSON.stringify({ resumo: ctx.chamadas, consulta: m.montarConsultaLoki({ query: '{app="x"} |= "{correlation_id}"' }, ctx) }));
+        } finally { await m.encerrarTerminal(ctx); }
+        """ % (json.dumps(alvo_api), json.dumps(chamadas), json.dumps(str(self.out)))
+        return self.js(corpo, PATH=PATH_COM_BIN)
+
     def test_status_cabecalhos_e_token_isolado(self):
         srv = self.servidor(cabecalhos={"X-Correlation-Id": "cid-123", "X-Interno": "nao-mostrar", "Date": "Sat, 12 Dec 2026 14:43:18 GMT"})
         token = "SEGREDO-DO-TESTE-9f3a"
@@ -765,6 +858,21 @@ class TerminalComXh(Base):
         self.assertNotIn('"id": 79', "\n".join(impresso))
         larguras = [len(re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", "", l)) for l in impresso]
         self.assertLessEqual(max(larguras), 120)
+
+    def test_id_de_correlacao_lido_do_arquivo_da_resposta_e_nao_do_print(self):
+        srv = self.servidor(cabecalhos={"X-Correlation-Id": "cid-777"})
+        r = self.chamar_resumindo({"base": srv.base, "correlacao": "x-correlation-id", "cabecalhosResposta": ["date"]}, [{"metodo": "GET", "caminho": "/a"}])
+        self.assertEqual(r["resumo"][0]["correlacao"], "cid-777")
+        agora_ms = time.time() * 1000
+        self.assertLess(abs(r["resumo"][0]["date"] - agora_ms), 60_000, "a hora vem do `date` da resposta")
+        self.assertEqual(r["consulta"]["expr"], '{app="x"} |= "cid-777"')
+
+    def test_resposta_sem_o_cabecalho_nao_monta_a_query(self):
+        srv = self.servidor()
+        r = self.chamar_resumindo({"base": srv.base, "correlacao": "x-correlation-id"}, [{"metodo": "GET", "caminho": "/a"}])
+        self.assertIsNone(r["resumo"][0]["correlacao"])
+        self.assertIsNone(r["consulta"]["expr"])
+        self.assertIn("não trouxe o cabeçalho x-correlation-id", r["consulta"]["motivo"])
 
     def test_servidor_morto_nao_tem_status(self):
         srv = self.servidor()

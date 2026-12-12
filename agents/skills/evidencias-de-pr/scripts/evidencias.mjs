@@ -16,6 +16,8 @@ const PLAYWRIGHT_VERSAO = "1.63.0";
 const SOCK = `evidencia-${process.pid}`; // um servidor tmux por execução: duas capturas não se derrubam
 const MIN_PNG = 5000;
 const LINHAS_DO_PRINT = 100; // o print do terminal mostra no máximo estas linhas; a transcrição inteira vai no <details>
+const MARGEM_ANTES = 2 * 60000; // a janela do Loki: antes e depois da hora da chamada
+const MARGEM_DEPOIS = 60000;
 const COLUNAS_DO_PRINT = 120; // linha mais larga que isto quebra antes do print
 const CABECALHOS_PADRAO = ["x-correlation-id", "x-request-id", "date"]; // cabeçalhos da resposta que o print mostra (api.cabecalhosResposta)
 const SELETOR_CONTEUDO = "canvas, [data-testid='data-testid Panel data error message']";
@@ -149,6 +151,7 @@ function validarAlvo(alvo) {
     for (const k of ["preparo", "cabecalhosResposta", "metodosPermitidos", "caminhosPermitidos"]) {
       if (a[k] !== undefined && !ehLista(a[k])) p.push(`alvo ${n}: api.${k} deve ser lista de strings`);
     }
+    if (a.correlacao !== undefined && !(typeof a.correlacao === "string" && /^[A-Za-z0-9-]+$/.test(a.correlacao))) p.push(`alvo ${n}: api.correlacao deve ser o nome do cabeçalho de correlação da resposta (letras, números e hífen; ex.: "x-correlation-id")`);
     if (a.argsCurl !== undefined) p.push(`alvo ${n}: api.argsCurl saiu (a chamada agora é do xh): grave a sessão do xh em $EVID_SESSAO no preparo e diga a origem em api.tokenOrigem (reference.md)`);
     if (a.tokenOrigem !== undefined && !umaLinha(a.tokenOrigem)) p.push(`alvo ${n}: api.tokenOrigem deve ser texto de uma linha (de onde vem o token; nunca o valor)`);
   }
@@ -422,10 +425,11 @@ function planejar(alvo, opts, roteiro) {
     consultas = lista(roteiro.loki).map((q, i) => {
       const onde = `roteiro.loki[${i}]`;
       if (typeof q !== "object" || q === null || Array.isArray(q)) { p.push(`${onde}: deve ser { "query", "titulo"|"legenda" }`); return null; }
-      chavesDoItem(onde, q, ["query", "titulo", "legenda"]);
+      chavesDoItem(onde, q, ["query", "titulo", "legenda", "chamada"]);
       if (typeof q.query !== "string" || q.query.trim() === "") { p.push(`${onde}: falta "query"`); return null; }
+      if (q.chamada !== undefined && !(Number.isInteger(q.chamada) && q.chamada >= 1)) p.push(`${onde}: "chamada" deve ser inteiro a partir de 1 (a posição da chamada em "chamadas")`);
       const legenda = legendaDe(onde, q.legenda) ?? legendaDe(onde, q.titulo);
-      return { onde, query: q.query, legenda };
+      return { onde, query: q.query, legenda, ...(Number.isInteger(q.chamada) ? { chamada: q.chamada } : {}) };
     });
   } else if (g?.loki?.query) {
     consultas = [{ onde: "grafana.loki.query", query: g.loki.query, legenda: null }];
@@ -439,8 +443,16 @@ function planejar(alvo, opts, roteiro) {
     if (q.query.includes("{trace_id}") && !plano.chamadas.length) {
       p.push(`${q.onde}: a query usa {trace_id}, mas o roteiro não tem nenhuma chamada (sem chamada não há trace id)`);
     }
+    if (q.chamada !== undefined && q.chamada > plano.chamadas.length) {
+      p.push(`${q.onde}: "chamada" ${q.chamada}, mas o roteiro tem ${plano.chamadas.length} chamada(s)`);
+    }
+    if (q.query.includes("{correlation_id}")) {
+      if (!alvo.api?.correlacao) p.push(`${q.onde}: a query usa {correlation_id}, mas o alvo "${nome}" não diz o cabeçalho de correlação da resposta (api.correlacao)`);
+      if (!plano.chamadas.length) p.push(`${q.onde}: a query usa {correlation_id}, mas o roteiro não tem nenhuma chamada (sem chamada não há id de correlação)`);
+      else if (plano.chamadas.length > 1 && q.chamada === undefined) p.push(`${q.onde}: a query usa {correlation_id} e o roteiro tem ${plano.chamadas.length} chamadas: diga de qual com "chamada" (1 a ${plano.chamadas.length})`);
+    }
   }
-  plano.loki = consultas.map(({ query, legenda }) => ({ query, legenda }));
+  plano.loki = consultas.map(({ query, legenda, chamada }) => ({ query, legenda, ...(chamada !== undefined ? { chamada } : {}) }));
 
   // --- painéis ---
   let paineis;
@@ -1098,23 +1110,59 @@ function graficoDaResposta(respostas, unidade) {
   return { texto: [cab, ...linhas].join("\n"), series: series.length };
 }
 
+// Resolve {trace_id} e {correlation_id} na query do Loki. O id de correlação só existe depois da resposta da chamada: vem de ctx.chamadas.
+// Devolve { expr, correlationId, motivo } (motivo = a query não pode ser montada).
+function montarConsultaLoki(consulta, ctx) {
+  const usaCorrelacao = consulta.query.includes("{correlation_id}");
+  let correlationId = null;
+  if (usaCorrelacao) {
+    const c = ctx.chamadas?.[(consulta.chamada ?? 1) - 1];
+    if (!c) return { expr: null, correlationId, motivo: `a query usa {correlation_id}, mas não há a chamada ${consulta.chamada ?? 1}` };
+    if (c.status === null) return { expr: null, correlationId, motivo: `a chamada ${c.chamada} não respondeu: sem resposta não há id de correlação para a query {correlation_id}` };
+    if (!c.correlacao) return { expr: null, correlationId, motivo: `a resposta de ${c.chamada} não trouxe o cabeçalho ${c.cabecalho ?? "de correlação"}: a query usa {correlation_id}` };
+    correlationId = c.correlacao;
+  }
+  const expr = consulta.query.replaceAll("{trace_id}", ctx.traceId ?? "").replaceAll("{correlation_id}", correlationId ?? "");
+  return { expr, correlationId, motivo: null };
+}
+
+// De cada chamada: status, id de correlação (o cabeçalho que o alvo nomeia, lido do arquivo da resposta) e a hora (`date`).
+function resumirChamadas(alvo, plano, statuses) {
+  const nome = alvo.api?.correlacao?.toLowerCase() ?? null;
+  return plano.chamadas.map((c, i) => {
+    const st = statuses?.[i];
+    const h = st?.cabecalhos ?? {};
+    return { chamada: `${c.metodo} ${c.caminho}`, status: st?.code ?? null, cabecalho: nome, correlacao: nome ? (h[nome] ?? null) : null, date: Date.parse(h.date ?? "") || null };
+  });
+}
+
+// A janela do Loki de um item: em volta do `date` da chamada que ele nomeia; sem isso, a janela da captura inteira.
+function janelaDoLoki(consulta, ctx) {
+  const d = consulta.chamada !== undefined ? ctx.chamadas?.[consulta.chamada - 1]?.date : null;
+  return d ? { de: d - MARGEM_ANTES, ate: d + MARGEM_DEPOIS } : ctx.janelaLoki;
+}
+
 async function loki(context, alvo, out, ctx, consulta, n) {
   const g = alvo.grafana;
   const id = `loki-${n}`;
   const pngQuery = path.join(out, `${id}-query.png`);
   const pngLogs = path.join(out, `${id}-logs.png`);
   const usaTrace = consulta.query.includes("{trace_id}");
-  const expr = consulta.query.replaceAll("{trace_id}", ctx.traceId ?? "");
+  const usaCorrelacao = consulta.query.includes("{correlation_id}");
+  const { expr: exprMontada, correlationId, motivo: motivoQuery } = montarConsultaLoki(consulta, ctx);
+  const expr = exprMontada ?? consulta.query;
+  const amarras = [...(usaTrace ? [ctx.traceId] : []), ...(usaCorrelacao && correlationId ? [correlationId] : [])]; // o que tem de aparecer nas linhas
+  const janela = janelaDoLoki(consulta, ctx);
   const panes = {
     a: {
       datasource: g.loki.datasourceUid,
       queries: [{ refId: "A", expr, datasource: { type: "loki", uid: g.loki.datasourceUid } }],
-      range: { from: String(ctx.janelaLoki.de), to: String(ctx.janelaLoki.ate) },
+      range: { from: String(janela.de), to: String(janela.ate) },
     },
   };
   const link = `${g.url}/explore?schemaVersion=1&orgId=${g.orgId ?? 1}&panes=${encodeURIComponent(JSON.stringify(panes))}`;
-  const ev = { id, kind: "loki", legenda: consulta.legenda, path: pngLogs, url: link, query: expr, usa_trace_id: usaTrace, ok: false };
-  if (ctx.tunelErro) return Object.assign(ev, { motivo: `túnel: ${ctx.tunelErro}`, ms: 0 });
+  const ev = { id, kind: "loki", legenda: consulta.legenda, path: pngLogs, url: link, query: expr, usa_trace_id: usaTrace, ...(usaCorrelacao ? { usa_correlation_id: true, correlation_id: correlationId } : {}), periodo: { de: iso(janela.de), ate: iso(janela.ate) }, ok: false };
+  if (motivoQuery) return Object.assign(ev, { motivo: motivoQuery, ms: 0 });
   return comMedida(ev, async () => {
     const page = await context.newPage();
     try {
@@ -1130,12 +1178,12 @@ async function loki(context, alvo, out, ctx, consulta, n) {
         else await page.reload({ waitUntil: "domcontentloaded" });
         if (!urlOk(page, host)) { ev.motivo = SEM_SESSAO; return; }
         let linha = page.locator(seletorLinhas);
-        if (usaTrace) linha = linha.filter({ hasText: ctx.traceId });
+        for (const a of amarras) linha = linha.filter({ hasText: a });
         achou = await linha.first().waitFor({ state: "visible", timeout: 10000 }).then(() => true, () => false);
         log(`${id}: tentativa ${tentativas}, achou=${achou}`);
       }
       if (!achou) {
-        ev.motivo = usaTrace ? `trace id não apareceu em linha de log em ${tetoMs} ms` : `nenhuma linha de log em ${tetoMs} ms`;
+        ev.motivo = amarras.length ? `${usaCorrelacao ? "id de correlação" : "trace id"} não apareceu em linha de log em ${tetoMs} ms` : `nenhuma linha de log em ${tetoMs} ms`;
         ev.checks = { url_ok: true, texto_ok: false, arquivo_ok: false };
         return;
       }
@@ -1150,7 +1198,7 @@ async function loki(context, alvo, out, ctx, consulta, n) {
       await blocoLogs.screenshot({ path: pngLogs, ...SHOT });
       const resp = await respostas();
       resumoRespostas(ev.id, resp);
-      let textoLogs = logsDaResposta(resp, usaTrace ? ctx.traceId : null);
+      let textoLogs = logsDaResposta(resp, amarras[0] ?? null);
       if (textoLogs) log(`${id}: logs transcritos da resposta de /api/ds/query`);
       else {
         log(`${id}: resposta de logs de /api/ds/query não identificada; logs transcritos do innerText do logRows`);
@@ -1165,7 +1213,7 @@ async function loki(context, alvo, out, ctx, consulta, n) {
         texto_ok: true,
         arquivo_ok: ev.partes.every((p) => naoVazio(p.path)),
         query_ok: ev.partes[0].texto.trim() !== "",
-        logs_ok: usaTrace ? textoLogs.includes(ctx.traceId) : textoLogs.trim() !== "",
+        logs_ok: amarras.length ? amarras.every((a) => textoLogs.includes(a)) : textoLogs.trim() !== "",
       };
       ev.ok = Object.values(ev.checks).every(Boolean);
       if (!ev.ok) ev.motivo = `checagens: ${JSON.stringify(ev.checks)}`;
@@ -1339,8 +1387,12 @@ async function capturar(opts) {
     const agoraMs = agora();
     const de = term?.janela?.de ?? agoraMs;
     const ate = term?.janela?.ate ?? agoraMs;
-    const margem = term?.janela ? { antes: 2 * 60000, depois: 60000 } : { antes: (alvo.grafana?.loki?.janelaMin ?? 15) * 60000, depois: 0 };
-    ctx.janelaLoki = { de: de - margem.antes, ate: ate + margem.depois };
+    // A hora de cada chamada é o `date` que o servidor respondeu (o relógio do ambiente, que é o do log); sem ele, a do terminal.
+    ctx.chamadas = resumirChamadas(alvo, plano, term?.statuses);
+    const datas = ctx.chamadas.map((c) => c.date).filter(Boolean);
+    const [deJanela, ateJanela] = datas.length ? [Math.min(...datas), Math.max(...datas)] : [de, ate];
+    const margem = term?.janela ? { antes: MARGEM_ANTES, depois: MARGEM_DEPOIS } : { antes: (alvo.grafana?.loki?.janelaMin ?? 15) * 60000, depois: 0 };
+    ctx.janelaLoki = { de: deJanela - margem.antes, ate: ateJanela + margem.depois };
     ctx.janelaProm = { ate };
     if (term?.janela || precisaGrafana) {
       janela = { from: iso(ctx.janelaLoki.de), to: iso(ctx.janelaLoki.ate), from_ms: ctx.janelaLoki.de, to_ms: ctx.janelaLoki.ate };
@@ -1357,7 +1409,13 @@ async function capturar(opts) {
         ev.linhas = term.linhas;
         // status de cada chamada, vindo do wrapper do xh (não do texto do painel)
         const avaliacoes = opts.painel ? [] : plano.chamadas.map((c, i) => ({ chamada: `${c.metodo} ${c.caminho}`, ...avaliarStatus(c, term.statuses[i]?.code, term.statuses[i]?.rc) }));
-        if (avaliacoes.length) ev.chamadas = avaliacoes.map(({ chamada, ok, status, esperado }) => ({ chamada, status, esperado, ok }));
+        if (avaliacoes.length) {
+          ev.chamadas = avaliacoes.map(({ chamada, ok, status, esperado }, i) => ({
+            chamada, status, esperado, ok,
+            ...(ctx.chamadas[i].correlacao ? { correlacao: ctx.chamadas[i].correlacao } : {}),
+            ...(ctx.chamadas[i].date ? { data: iso(ctx.chamadas[i].date) } : {}),
+          }));
+        }
         ev.checks = {
           arquivo_ok: tamanhoOk(png),
           trace_id_ok: opts.painel ? true : texto.includes(traceId),
@@ -1446,7 +1504,7 @@ function blocoMd(e, m, plano) {
   const contexto = {
     terminal: (e) => e.painel ? `Terminal${rot}: painel ${e.painel}` : `Terminal${rot}: ${plano.chamadas.map((c) => `${c.metodo} ${c.caminho}`).join(", ")} com o trace id ${m.trace_id}`,
     frontend: (e) => `Front${rot}: ${e.url_final ?? e.url} em ${e.hora_utc}`,
-    loki: (e) => `Logs no Grafana (Loki)${e.usa_trace_id ? `, trace id ${m.trace_id}` : ""}`,
+    loki: (e) => `Logs no Grafana (Loki)${e.usa_trace_id ? `, trace id ${m.trace_id}` : ""}${e.correlation_id ? `, correlation id ${e.correlation_id}` : ""}`,
     prometheus: (e) => `Métricas no Grafana: ${e.titulo}`,
   };
   const rotuloParte = { query: "Query", logs: "Logs", grafico: "Gráfico" };
@@ -1810,7 +1868,7 @@ async function main() {
   return 1;
 }
 
-export { avaliarStatus, esperadoOk, caminhoBloqueado, guardaDeRota, transcricaoDosPassos, lerResposta, terminal, encerrarTerminal, quebrarAnsi, recortarParaPrint };
+export { avaliarStatus, esperadoOk, caminhoBloqueado, guardaDeRota, transcricaoDosPassos, lerResposta, terminal, encerrarTerminal, quebrarAnsi, recortarParaPrint, montarConsultaLoki, janelaDoLoki, resumirChamadas };
 
 // Importado (pelos testes), o módulo não roda o main.
 const executado = process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(new URL(import.meta.url));

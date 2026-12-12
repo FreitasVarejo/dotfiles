@@ -72,6 +72,7 @@ no roteiro o que ele não tem é erro de uso.
 | `base` | base da API (obrigatório) |
 | `preparo` | linhas de shell rodadas no tmux privado antes do `clear`, fora do print (login que grava a sessão do `xh`, `export` de token lido de um guardador de segredo). Não vão para o log. O `xh` do preparo é o de verdade |
 | `tokenOrigem` | texto de uma linha: de onde vem o token (`btgid`, `login de desenvolvimento`...), **nunca o valor**. Com ele, toda chamada que não é `anonima` usa a sessão `$EVID_SESSAO` (`xh --session-read-only`), e o print leva a linha `Authorization: <omitido> · token: <origem>`. O `preparo` tem de gravar a sessão (`xh --session "$EVID_SESSAO" POST .../login` guarda o cookie; `xh --session "$EVID_SESSAO" --offline GET <url> "Authorization:Bearer $TOKEN"` guarda um cabeçalho sem mandar nada). Sem o arquivo no fim do preparo, a captura falha |
+| `correlacao` | nome do cabeçalho da resposta que traz o id de correlação (`"x-correlation-id"`). O script lê esse cabeçalho de cada chamada do arquivo da resposta (não do print), mostra-o no print mesmo que `cabecalhosResposta` não o liste, e o devolve em `chamadas[].correlacao` do manifest. Habilita `{correlation_id}` na query do Loki |
 | `cabecalhosResposta` | lista dos cabeçalhos da **resposta** que o print mostra; padrão `["x-correlation-id", "x-request-id", "date"]`. O print nunca mostra os cabeçalhos do request |
 | `metodosPermitidos` | guarda: ex. `["GET"]` |
 | `caminhosPermitidos` | guarda: lista exata de caminhos |
@@ -121,7 +122,7 @@ daquele tipo. Sem `--roteiro`, vale o padrão do alvo (`frontend.rotas`, as cham
 | `chamadas` | `metodo` (padrão GET), `caminho` (começa por uma única `/`), `corpo` opcional (só POST, PUT, PATCH, DELETE): vira `xh <M> <url> --raw '<json>' content-type:application/json`. Opcionais, no máximo um dos dois filtros: `fx` (expressão passada ao `fx` no lugar do `.`; resposta JSON) ou `grep` (a resposta sai por `grep -E '<padrão>' <arquivo>`; resposta em texto), digitados entre aspas simples, uma linha, e o comando aparece no print (o filtro roda sobre o corpo da resposta; com filtro, o corpo não aparece duas vezes). `anonima: true` tira a sessão do alvo daquela chamada (o `preparo` roda igual). `esperado`: o status que a chamada deve devolver, um inteiro de 100 a 599 (`401`) ou uma lista (`[200, 404]`); sem ele vale qualquer 2xx. Todas saem num print de terminal só, com um `traceparent` por chamada |
 | `legendaChamadas` | legenda do print de terminal (as chamadas têm uma legenda só) |
 | `rotas` | texto, ou `{ "rota", "legenda", "bloquear", "urlEsperada", "passos" }` (os três últimos: "Passos da tela"); uma evidência `frontend-<n>` por item |
-| `loki` | `query` (obrigatória), `legenda`, `titulo` (sinônimo de `legenda`; valendo os dois, vale `legenda`). Uma evidência `loki-<n>` por item. `{trace_id}` na query vira o trace id da execução |
+| `loki` | `query` (obrigatória), `legenda`, `titulo` (sinônimo de `legenda`; valendo os dois, vale `legenda`), `chamada` (inteiro a partir de 1: a chamada de `chamadas` cujo `date` ancora a janela e cujo id de correlação entra na query). Uma evidência `loki-<n>` por item. `{trace_id}` na query vira o trace id da execução; `{correlation_id}`, o id que a resposta da chamada devolveu (a query é montada depois da resposta) |
 | `paineis` | `id` (inteiro, obrigatório), `dashboardUid` (cai no do alvo), `titulo` (cai no do JSON do dashboard), `legenda`. Uma evidência `prometheus-<id>` por item |
 
 Rota e caminho precisam começar por uma única `/` (`//outro.host/x` é recusado) e a URL resolvida precisa ter a
@@ -179,8 +180,14 @@ A checagem `status_ok` do terminal exige, para **cada** chamada, que o status de
 que veio e o esperado: `GET /api/x devolveu 500, esperado 2xx`, ou `GET /api/x não respondeu (xh sem status,
 saiu com 7)`. A evidência de terminal do manifest traz `chamadas`: `{ chamada, status, esperado, ok }` por chamada.
 
-Checagem do Loki: query com `{trace_id}` exige o trace id numa linha de log; as outras exigem pelo menos uma linha.
-Query com `{trace_id}` sem nenhuma chamada no roteiro é erro de uso.
+Checagem do Loki: query com `{trace_id}` exige o trace id numa linha de log, e com `{correlation_id}`, o id de correlação; as
+outras exigem pelo menos uma linha. Query com `{trace_id}` ou `{correlation_id}` sem nenhuma chamada no roteiro é erro de uso;
+`{correlation_id}` pede ainda `api.correlacao` no alvo e, com mais de uma chamada, o `chamada` do item. Se a resposta não traz
+o cabeçalho, a evidência reprova antes de abrir o Grafana: `a resposta de GET /x não trouxe o cabeçalho x-correlation-id: a query
+usa {correlation_id}`. O `traceparent` continua indo em toda chamada.
+
+A janela do Loki se ancora na hora da chamada: o `date` da resposta (sem ele, o relógio do terminal), de 2 minutos antes a 1
+depois; com `chamada` no item, é a hora dessa chamada, e sem ele, a da menor à maior das chamadas.
 
 ### Legenda
 
