@@ -984,6 +984,50 @@ class TituloEMolduras(unittest.TestCase):
         self.assertAlmostEqual(g2.ys[0], topo)
 
 
+class AnotacaoSeta(unittest.TestCase):
+    """`anotacao_seta` segue o `de=`/`para=`: sem eles é o ponteiro reto, na diagonal; com eles, a rota dos outros."""
+
+    def cena(self, **kw):
+        d, g = nova()
+        a = g.peca(rf.servico, 2, 2, rotulo="API")
+        nota = g.peca(rf.anotacao, 1, 1, texto="nota")
+        rf.anotacao_seta(d, nota, a, **kw)
+        g.montar()
+        return [e for e in d.els if e["type"] == "arrow"][0], nota, a
+
+    def test_sem_de_nem_para_continua_reta_na_diagonal(self):
+        seta, _, _ = self.cena()
+        pts = pontos(seta)
+        self.assertEqual(len(pts), 2)
+        self.assertFalse(retos(pts))
+
+    def test_com_de_e_para_perpendiculares_vira_cotovelo_reto_pelos_lados_pedidos(self):
+        seta, nota, a = self.cena(de="e", para="n")
+        pts = pontos(seta)
+        self.assertTrue(retos(pts))
+        self.assertGreaterEqual(len(pts), 3)
+        self.assertEqual(seta["startBinding"]["fixedPoint"], [1, 0.5])   # sai pelo lado leste da nota
+        self.assertEqual(seta["endBinding"]["fixedPoint"], [0.5, 0])     # chega pelo norte da API
+        self.assertEqual(seta["strokeWidth"], rf.LARGURA_ANOTACAO)
+
+    def test_so_o_para_basta_para_seguir_a_rota(self):
+        seta, _, _ = self.cena(para="w")
+        self.assertTrue(retos(pontos(seta)))
+
+    def test_com_fracao_a_seta_chega_na_fracao(self):
+        seta, _, a = self.cena(de="s", para=("n", 0.25))
+        self.assertEqual(seta["endBinding"]["fixedPoint"], [0.25, 0])
+        self.assertTrue(retos(pontos(seta)))
+
+    def test_via_continua_valendo_sobre_o_de_e_o_para(self):
+        d = rf.Doc()
+        a = d.retangulo(0, 0, 100, 50)
+        b = d.retangulo(300, 300, 100, 50)
+        rf.anotacao_seta(d, a, b, de="e", para="n", via=[(200, 25), (350, 25)])
+        pts = pontos([e for e in d.els if e["type"] == "arrow"][0])
+        self.assertEqual(len(pts), 4)
+
+
 class FormasExistentes(unittest.TestCase):
     def test_sistema_externo_tem_contorno_continuo_cinza(self):
         d = rf.Doc()

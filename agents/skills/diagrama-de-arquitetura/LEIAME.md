@@ -121,7 +121,9 @@ rf.salvar_cena(d, "meu.excalidraw")
   chegada se escolhe sozinho; force com `de="s"`, `para="w"` (ou `("s", 0.3)`, o lado e a fração
   dele). `via=[(x, y), ...]` dá pontos intermediários, e os cotovelos saem retos (`curva=True` os
   arredonda; o Excalidraw então desenha uma curva pelos pontos). Lados que se enfrentam e se sobrepõem
-  saem retos pelo meio da sobreposição. Passar um elemento que o Excalidraw não deixa a seta
+  saem retos pelo meio da sobreposição. A `anotacao_seta` sem `de=`/`para=` é o ponteiro reto, na diagonal se
+  preciso; com um deles segue a rota dos outros conectores (reta, cotovelo ou Z) e sai e chega pelo lado pedido.
+  Passar um elemento que o Excalidraw não deixa a seta
   prender (linha, polígono) dá erro.
 - **Traço novo:** os quatro traços (cheio preto síncrono, pontilhado preto assíncrono, cinza tracejado
   relação, laranja acesso ao banco) têm sentido fixo. Outro traço se declara uma vez, com nome e sentido, e se

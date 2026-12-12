@@ -1079,9 +1079,11 @@ def bidirecional(d, a, b, rotulo="", de=None, para=None, via=(), curva=False, pe
 
 
 def anotacao_seta(d, a, b, rotulo="", de=None, para=None, via=(), curva=False, pelo=()):
-    """Seta fina de anotação (da anotação para o que ela comenta): reta, na diagonal se preciso. Não entra na
-    legenda: é só o ponteiro de uma nota."""
-    return _conector(d, a, b, rotulo, de, para, via, curva=curva, pelo=pelo, reta=True, largura=LARGURA_ANOTACAO)
+    """Seta fina de anotação (da anotação para o que ela comenta). Sem `de`/`para` é reta, na diagonal se preciso;
+    com `de` ou `para` (o lado, ou (lado, fração)) segue a rota dos outros conectores, reta, em cotovelo ou em Z,
+    saindo e chegando pelo lado pedido. Não entra na legenda: é só o ponteiro de uma nota."""
+    return _conector(d, a, b, rotulo, de, para, via, curva=curva, pelo=pelo, reta=de is None and para is None,
+                     largura=LARGURA_ANOTACAO)
 
 
 def acesso_banco(d, a, b, rotulo="", de=None, para=None, via=(), curva=False, pelo=()):
