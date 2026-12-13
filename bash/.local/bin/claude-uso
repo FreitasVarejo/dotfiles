@@ -3,13 +3,15 @@
 
 Lê os transcripts em ~/.claude/projects/**/*.jsonl, os commits dos repos que
 `vault-vinculos repos` lista e os PRs mergeados (`gh`), e cruza tudo por
-semana ISO ou por dia. Só biblioteca padrão; nada é escrito em disco.
+semana ISO ou por dia. `repertorio` conta o que cada skill, subagente e trava
+usou, só dos transcripts. Só biblioteca padrão; nada é escrito em disco.
 """
 
 import argparse
 import concurrent.futures
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -32,6 +34,9 @@ PRECOS = {
 FERRAMENTAS_DE_EDICAO = ("Edit", "Write")
 LIMITE_PRS = 1000
 SEM_PRECO = "sem-preco"
+SEM_TIPO = "(sem tipo)"
+RE_COMANDO = re.compile(r"<command-name>\s*/?([^<\s]+?)\s*</command-name>")
+RE_TRAVA_PRE = re.compile(r"(PreToolUse:[\w.-]+) hook error:")
 
 AJUDA = """\
 claude-uso: o uso do Claude Code em números, por semana ISO ou por dia.
@@ -47,6 +52,8 @@ Subcomandos (todos aceitam --desde AAAA-MM-DD; sem ele, tudo que houver):
   subagentes   custo por tipo de agente e o modelo em que rodou de fato
   modelos      sessões principais que usaram Fable (ou --modelo SUBSTR)
   plano        % do plano (janelas de 5h e de 7d) por dia, do statusline
+  repertorio   quanto cada skill, subagente e trava foi usado, e o que nunca foi
+               (aceita também --skills DIR e --agentes DIR)
 
 Colunas de `semanas` e `dias`:
   dias        dias da semana com algum uso (só em `semanas`)
@@ -79,12 +86,32 @@ subagentes, requisições e o modelo de cada requisição, com contagem.
 Colunas de `modelos`: custo e requisições do modelo buscado naquela sessão,
 primeira data de uso dele, título (ai-title) e o caminho do transcript.
 
+{REPERTORIO}
 `plano` lê ${XDG_STATE_HOME:-~/.local/state}/claude-statusline/uso.tsv, que o
 statusline grava, e mostra o máximo de 5h% e de 7d% de cada dia.
 
 Opções comuns:
   --desde AAAA-MM-DD   ignora o que for anterior
   --projetos DIR       onde estão os transcripts (padrão ~/.claude/projects)
+"""
+
+REPERTORIO_AJUDA = """\
+`repertorio` mostra três tabelas e fecha com `Nunca usadas no período:`, as
+skills e os subagentes instalados sem nenhum uso desde --desde. Só os
+transcripts (sessão principal e subagentes) são lidos; a mesma linha repetida
+(mesmo uuid) conta uma vez; nome com prefixo de plugin (`plug:skill`) soma no
+nome sem prefixo; as datas seguem o fuso desta máquina.
+  Skills       skill, modelo (vezes que o modelo chamou a tool Skill), dono (vezes
+               que o dono digitou /comando; só conta se for skill instalada ou
+               que o modelo já chamou, o que deixa de fora /clear, /model etc.),
+               total e último (data do uso mais recente, ou `nunca`). A usada
+               e não instalada leva `(não instalada)`.
+  Subagentes   tipo (subagent_type da chamada da tool Agent; sem ele, `(sem tipo)`),
+               chamadas e último.
+  Travas       evento (`Stop`, `PreToolUse:Bash`...), bloqueios (a trava barrou: o
+               feedback do Stop ou o erro do hook de PreToolUse) e último.
+  Instaladas: as pastas de --skills com SKILL.md (padrão ~/.claude/skills) e os
+  *.md de --agentes (padrão ~/.claude/agents); pasta que não existe é só vazia.
 """
 
 
@@ -252,12 +279,12 @@ def lista_transcripts(raiz):
     return sorted(achados)
 
 
-def le_todos(arquivos):
+def le_todos(arquivos, leitor=le_arquivo):
     if len(arquivos) <= 4:
-        yield from (le_arquivo(a) for a in arquivos)
+        yield from (leitor(a) for a in arquivos)
         return
     with concurrent.futures.ProcessPoolExecutor(max_workers=min(os.cpu_count() or 2, 16)) as ex:
-        yield from ex.map(le_arquivo, arquivos, chunksize=4)
+        yield from ex.map(leitor, arquivos, chunksize=4)
 
 
 class Dados:
@@ -325,6 +352,182 @@ class Dados:
             s["custo"] += custo
             s["req"] += 1
             s["primeira"] = min(s["primeira"], dia)
+
+
+# --------------------------------------------------------------------------
+# Repertório: skills, subagentes e travas
+
+
+def texto_de_resultado(bloco):
+    c = bloco.get("content")
+    if isinstance(c, str):
+        return c
+    if isinstance(c, list):
+        return " ".join(b.get("text", "") for b in c if isinstance(b, dict) and b.get("type") == "text")
+    return ""
+
+
+def le_repertorio(caminho):
+    """Eventos de repertório de um transcript, uma entrada por linha:
+    (uuid, [(dia, tipo, nome), ...]).
+
+    tipo: 'skill_modelo', 'skill_dono', 'agente' ou 'trava'. Filtra por
+    substring antes do json.loads, como `le_arquivo`.
+    """
+    eventos = []
+    try:
+        f = open(caminho, encoding="utf-8", errors="replace")
+    except OSError:
+        return eventos
+    with f:
+        for linha in f:
+            if not (
+                '"Skill"' in linha
+                or '"Agent"' in linha
+                or "<command-name>" in linha
+                or "Stop hook feedback" in linha
+                or "hook error:" in linha
+            ):
+                continue
+            try:
+                d = json.loads(linha)
+            except ValueError:
+                continue
+            if not isinstance(d, dict) or d.get("type") not in ("assistant", "user"):
+                continue
+            dia = data_local(d.get("timestamp"))
+            msg = d.get("message")
+            if not dia or not isinstance(msg, dict):
+                continue
+            uid = d.get("uuid")
+            achados = []
+            if d["type"] == "assistant":
+                blocos = msg.get("content")
+                for b in blocos if isinstance(blocos, list) else ():
+                    if not isinstance(b, dict) or b.get("type") != "tool_use":
+                        continue
+                    entrada = b.get("input")
+                    entrada = entrada if isinstance(entrada, dict) else {}
+                    if b.get("name") == "Skill" and isinstance(entrada.get("skill"), str):
+                        achados.append(("skill_modelo", nome_sem_prefixo(entrada["skill"])))
+                    elif b.get("name") == "Agent":
+                        tipo = entrada.get("subagent_type")
+                        achados.append(("agente", tipo if isinstance(tipo, str) and tipo else SEM_TIPO))
+            else:
+                blocos = msg.get("content")
+                if isinstance(blocos, list):
+                    for b in blocos:
+                        if isinstance(b, dict) and b.get("type") == "tool_result" and b.get("is_error"):
+                            m = RE_TRAVA_PRE.search(texto_de_resultado(b))
+                            if m:
+                                achados.append(("trava", m.group(1)))
+                txt = texto_do_prompt(msg)
+                if txt is not None:
+                    if txt.lstrip().startswith("Stop hook feedback:"):
+                        achados.append(("trava", "Stop"))
+                    m = RE_COMANDO.search(txt)
+                    if m:
+                        achados.append(("skill_dono", nome_sem_prefixo(m.group(1))))
+            if achados:
+                eventos.append((uid, [(dia, tipo, nome) for tipo, nome in achados]))
+    return eventos
+
+
+def nome_sem_prefixo(nome):
+    return nome.strip().lstrip("/").rpartition(":")[2]
+
+
+def skills_instaladas(pasta):
+    pasta = os.path.expanduser(pasta)
+    try:
+        nomes = os.listdir(pasta)
+    except OSError:
+        return set()
+    return {n for n in nomes if os.path.isfile(os.path.join(pasta, n, "SKILL.md"))}
+
+
+def agentes_instalados(pasta):
+    pasta = os.path.expanduser(pasta)
+    try:
+        nomes = os.listdir(pasta)
+    except OSError:
+        return set()
+    return {
+        n[: -len(".md")] for n in nomes if n.endswith(".md") and os.path.isfile(os.path.join(pasta, n))
+    }
+
+
+def cmd_repertorio(args):
+    desde = args.desde or "0000-00-00"
+    instaladas = skills_instaladas(args.skills)
+    agentes = agentes_instalados(args.agentes)
+    notas = []
+    if not os.path.isdir(args.projetos):
+        notas.append(f"Sem transcripts: {args.projetos} não existe.")
+
+    # nome -> {"modelo": n, "dono": n, "ultimo": data}; os dois primeiros só do período
+    skills = defaultdict(lambda: {"modelo": 0, "dono": 0, "ultimo": ""})
+    chamadas = defaultdict(lambda: {"n": 0, "ultimo": ""})
+    travas = defaultdict(lambda: {"n": 0, "ultimo": ""})
+    donos = []  # (dia, nome), para decidir depois quais são skills
+    chamadas_pelo_modelo = set()  # em qualquer data: é o que separa skill de comando embutido
+    vistos = set()
+    for eventos in le_todos(lista_transcripts(args.projetos), le_repertorio):
+        for uid, achados in eventos:
+            if uid:
+                if uid in vistos:
+                    continue
+                vistos.add(uid)
+            for dia, tipo, nome in achados:
+                if tipo == "skill_modelo":
+                    chamadas_pelo_modelo.add(nome)
+                if dia < desde:
+                    continue
+                if tipo == "skill_dono":
+                    donos.append((dia, nome))
+                    continue
+                alvo = {"skill_modelo": skills, "agente": chamadas, "trava": travas}[tipo]
+                a = alvo[nome]
+                a["modelo" if tipo == "skill_modelo" else "n"] += 1
+                a["ultimo"] = max(a["ultimo"], dia)
+    conhecidas = instaladas | chamadas_pelo_modelo
+    for dia, nome in donos:
+        if nome in conhecidas:
+            skills[nome]["dono"] += 1
+            skills[nome]["ultimo"] = max(skills[nome]["ultimo"], dia)
+
+    def ordena(itens, total):
+        return sorted(itens, key=lambda kv: (-total(kv[1]), kv[0]))
+
+    linhas = []
+    for nome in sorted(instaladas | set(skills)):
+        v = skills[nome]
+        total = v["modelo"] + v["dono"]
+        if nome not in instaladas:
+            rotulo = f"{nome} (não instalada)"
+        else:
+            rotulo = nome
+        linhas.append((nome, [rotulo, v["modelo"], v["dono"], total, v["ultimo"] or "nunca"], total))
+    linhas.sort(key=lambda x: (-x[2], x[0]))
+    print("Skills (modelo = chamada da tool Skill; dono = /comando digitado)")
+    print(tabela(["skill", "modelo", "dono", "total", "último"], [l[1] for l in linhas],
+                 ["l", "r", "r", "r", "l"]))
+
+    print("\nSubagentes (chamadas da tool Agent, por tipo)")
+    nomes = sorted(agentes | set(chamadas))
+    linhas_a = [(n, chamadas[n]["n"], chamadas[n]["ultimo"] or "nunca") for n in nomes]
+    linhas_a.sort(key=lambda x: (-x[1], x[0]))
+    print(tabela(["tipo", "chamadas", "último"], [list(l) for l in linhas_a], ["l", "r", "l"]))
+
+    print("\nTravas (bloqueios por evento de hook)")
+    linhas_t = ordena(travas.items(), lambda v: v["n"])
+    print(tabela(["evento", "bloqueios", "último"], [[n, v["n"], v["ultimo"]] for n, v in linhas_t],
+                 ["l", "r", "l"]))
+
+    nunca = [l[0] for l in linhas if l[2] == 0 and l[0] in instaladas]
+    nunca += [l[0] for l in linhas_a if l[1] == 0 and l[0] in agentes]
+    print("\nNunca usadas no período: " + (", ".join(nunca) if nunca else "nenhuma"))
+    return notas, None
 
 
 # --------------------------------------------------------------------------
@@ -672,7 +875,9 @@ def main(argv):
     )
     p = argparse.ArgumentParser(
         prog="claude-uso",
-        description=AJUDA.replace("{PRECOS}", f"cacheada em {DATA_PRECOS}"),
+        description=AJUDA.replace("{PRECOS}", f"cacheada em {DATA_PRECOS}").replace(
+            "{REPERTORIO}", REPERTORIO_AJUDA + "\n"
+        ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
         parents=[comuns],
     )
@@ -683,11 +888,19 @@ def main(argv):
         ("subagentes", "custo por tipo de agente e modelo em que rodou"),
         ("modelos", "sessões principais que usaram Fable (ou --modelo)"),
         ("plano", "%% do plano por dia, do uso.tsv do statusline"),
+        ("repertorio", "uso de cada skill, subagente e trava, e o que nunca foi usado"),
     ):
         s = sp.add_parser(nome, help=ajuda, description=ajuda, parents=[comuns])
         if nome == "modelos":
             s.add_argument("--modelo", metavar="SUBSTR", default="fable",
                            help="trecho do id do modelo (padrão: fable)")
+        if nome == "repertorio":
+            s.description = REPERTORIO_AJUDA
+            s.formatter_class = argparse.RawDescriptionHelpFormatter
+            s.add_argument("--skills", metavar="DIR", default=os.path.expanduser("~/.claude/skills"),
+                           help="skills instaladas (padrão ~/.claude/skills)")
+            s.add_argument("--agentes", metavar="DIR", default=os.path.expanduser("~/.claude/agents"),
+                           help="subagentes instalados (padrão ~/.claude/agents)")
     if not argv or (argv[0].startswith("-") and argv[0] not in ("-h", "--help")):
         argv = ["semanas"] + argv
     args = p.parse_args(argv)
@@ -700,6 +913,10 @@ def main(argv):
             p.error(f"--desde precisa ser AAAA-MM-DD, veio '{args.desde}'")
     args.projetos = os.path.expanduser(args.projetos)
 
+    if args.cmd == "repertorio":
+        notas, dados = cmd_repertorio(args)
+        rodape(notas, dados)
+        return 0
     print(
         f"Custo é equivalente de API pela tabela de preços ({DATA_PRECOS}), não a fatura do plano.\n"
     )
