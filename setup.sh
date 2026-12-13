@@ -33,6 +33,18 @@ STOW_TARGETS=(
   [cloudflare]="$HOME"
 )
 
+# Mapa pacote -> pastas (relativas ao destino do pacote) onde a máquina grava
+# estado próprio. Elas têm de existir como diretório real ANTES do stow: se não
+# existirem, o stow "dobra" e cria um link só para a pasta inteira do pacote, e
+# chave ssh, known_hosts e links de `systemctl enable` caem dentro do repo, que
+# é público. Com o diretório real ele linka arquivo a arquivo. O --no-folding
+# global não serve: as dobras de ~/.bashrc.d, nvim/lua etc. são desejadas.
+declare -A STATE_DIRS
+STATE_DIRS=(
+  [ssh]=".ssh"
+  [vault]=".config/systemd/user .config/bookorbit"
+)
+
 if ! command -v stow &>/dev/null; then
   log_error "Stow is not installed."
   exit 1
@@ -87,6 +99,35 @@ backup_package_files() {
     -print0 2>/dev/null)
 }
 
+# Garante como diretório real as pastas de estado do pacote (STATE_DIRS). Quem
+# já tem a dobra errada (link para dentro do repo) fica como está: ali dentro
+# podem estar chaves, então o desfazer é do dono, avisado aqui.
+ensure_state_dirs() {
+  local pkg_name="$1"
+  local local_target="${STOW_TARGETS[$pkg_name]}"
+  local rel dir folded
+
+  for rel in ${STATE_DIRS[$pkg_name]:-}; do
+    dir="$local_target/$rel"
+    if [[ -e "$dir" || -L "$dir" ]]; then
+      [[ "$(readlink -f "$dir" 2>/dev/null)" == "$SCRIPT_DIR"* ]] || continue
+      # O link dobrado pode estar na própria pasta ou num pai dela.
+      folded="$dir"
+      while [[ ! -L "$folded" && "$folded" != "$local_target" ]]; do
+        folded="$(dirname "$folded")"
+      done
+      log_warn "$folded é link para dentro do repo (o stow dobrou a pasta): o que a máquina grava ali cai no repo."
+      echo "    -> Confira se há chaves ou estado próprio dentro dele, mova o conteúdo para fora,"
+      echo "       rode 'rm $folded', 'mkdir -p $folded', devolva o conteúdo e rode ./setup.sh de novo."
+    elif [[ "$rel" == ".ssh" ]]; then
+      # .ssh nasce 700: o ssh recusa a pasta se mais gente a alcança.
+      mkdir -p "$dir" && chmod 700 "$dir"
+    else
+      mkdir -p "$dir"
+    fi
+  done
+}
+
 run_package_setup_hook() {
   local pkg_name="$1"
   local hook="$SCRIPT_DIR/$pkg_name/hooks/setup.sh"
@@ -114,6 +155,7 @@ for pkg_name in "${!STOW_TARGETS[@]}"; do
 
   backup_package_files "$pkg_name"
   mkdir -p "$local_target"
+  ensure_state_dirs "$pkg_name"
 
   if stow -R -t "$local_target" "$pkg_name" 2>/dev/null; then
     log_success "Stowed $pkg_name"
