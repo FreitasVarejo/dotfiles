@@ -40,3 +40,10 @@ licença do conjunto e, quando a fonte as dá, as diretrizes da marca; leia-as a
 pôr o logo num documento que sai da casa. O logo identifica o produto de que o texto
 fala. Cor, proporção e forma ficam como o arquivo as trouxe; para uma tinta só, a
 variante `mono`.
+
+## O que o comando não impede
+
+- O host pedido vai ao resolvedor de DNS e, havendo proxy no ambiente, ao proxy.
+- Redirecionamento de `https` para `http` é seguido.
+- Um arquivo do cache aberto direto no navegador não é o uso previsto: os usos são `<img>` (data URI ou arquivo)
+  e o selo do diagrama, onde nada é buscado nem executado.

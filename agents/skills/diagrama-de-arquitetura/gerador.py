@@ -1386,6 +1386,25 @@ def chave_logo(pedido):
     return _chave_logo(t)
 
 
+HOST_LOGO = re.compile(r"(?:[a-z0-9-]+\.)+[a-z]{2,}")
+
+
+def _sitio_logo(pedido):
+    """O sítio de um pedido, como no comando `logo`: o host em minúsculas, com `:porta` quando o pedido dá uma, se o
+    pedido é um site (começa por http:// ou https://, ou tem forma de nome de host); senão None. `ValueError` se o
+    endereço não é válido."""
+    t = str(pedido).strip()
+    baixo = t.lower()
+    if baixo.startswith(("http://", "https://")):
+        partes = urllib.parse.urlsplit(t)
+        host, porta = partes.hostname, partes.port
+        if not host:
+            raise ValueError(t)
+        h = f"[{host}]" if ":" in host else host
+        return f"{h}:{porta}" if porta else h
+    return baixo if HOST_LOGO.fullmatch(baixo) else None
+
+
 def _pasta_dos_logos(d):
     if d.logos_dir:
         return Path(d.logos_dir)
@@ -1407,7 +1426,9 @@ def _conferir_logo(d, logo, onde):
 
 def _logo_do_cache(d, pedido):
     """(bytes, extensão, mtime em ms) do arquivo que a ficha do pedido aponta, ou None se não está no cache. O `arquivo` da ficha
-    tem de ser um nome sem pasta e existir ao lado dela."""
+    tem de ser um nome sem pasta e existir ao lado dela, e não pode ser link simbólico. Ficha com `sha256` tem de bater com
+    o arquivo. Ficha cujo `pedido` tem sítio (é um site) só serve a pedido do mesmo sítio; a que não tem (foi pedida por
+    nome) serve a qualquer pedido da chave: o gerador não tem como procurar de novo."""
     pasta = _pasta_dos_logos(d) / _variante_dos_logos(d)
     chave = chave_logo(pedido)
     if not chave:
@@ -1417,15 +1438,34 @@ def _logo_do_cache(d, pedido):
         nome = ficha["arquivo"]
         ext = nome.rsplit(".", 1)[-1].lower()
         if (not isinstance(nome, str) or nome in ("", ".", "..") or any(c in nome for c in "/\\\0")
-                or ext not in MIME_LOGO or not (pasta / nome).is_file()):
+                or ext not in MIME_LOGO or (pasta / nome).is_symlink()):
             return None
-        return (pasta / nome).read_bytes(), ext, int((pasta / nome).stat().st_mtime * 1000)
+        gravado = ficha.get("pedido")
+        if isinstance(gravado, str) and _sitio_logo(gravado) not in (None, _sitio_logo(pedido)):
+            return None
+        fd = os.open(pasta / nome, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        with os.fdopen(fd, "rb") as f:
+            st = os.fstat(f.fileno())
+            if st.st_mode & 0o170000 != 0o100000:       # não é arquivo comum
+                return None
+            dados = f.read()
+        if "sha256" in ficha and ficha["sha256"] != hashlib.sha256(dados).hexdigest():
+            return None
+        return dados, ext, int(st.st_mtime * 1000)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
 
 
 def _dimensoes_logo(dados, ext):
-    """(largura, altura) da imagem, só para guardar a proporção. (1, 1) se não der para ler."""
+    """(largura, altura) da imagem, só para guardar a proporção. (1, 1) se não der para ler, ou se a medida lida é zero,
+    negativa ou não finita."""
+    w, h = _ler_dimensoes_logo(dados, ext)
+    if not (math.isfinite(w) and math.isfinite(h) and w > 0 and h > 0):
+        return 1.0, 1.0
+    return w, h
+
+
+def _ler_dimensoes_logo(dados, ext):
     try:
         if ext == "svg":
             tag = re.search(rb"<svg\b[^>]*>", dados).group(0)
@@ -1497,6 +1537,8 @@ def _selo(d, caixa, pedido, grupo=None):
     iw, ih = _dimensoes_logo(dados, ext)
     esc = min(lm / iw, lm / ih)
     iw, ih = iw * esc, ih * esc
+    if not (math.isfinite(iw) and math.isfinite(ih)):     # medida tão pequena ou tão grande que a escala estoura
+        iw = ih = lm
 
     def desenhar():
         placa = d.retangulo(cx - lado / 2, cy - lado / 2, lado, lado, fundo=BRANCO, cor=TINTA_SELO, traco=1,
