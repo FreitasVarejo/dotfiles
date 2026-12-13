@@ -51,7 +51,10 @@ Cada mudança da PR ganha um destino:
   diff) e, para interação, `args` do comando, no lugar de `passos`.
 - **Endpoint:** a chamada que exercita o que mudou, com o status que ela deve
   devolver e a resposta filtrada para o trecho que prova a mudança quando ela
-  é longa. Chamada que escreve só entra se o alvo permite e o dono pediu.
+  é longa. Chamada que escreve só entra se o alvo permite e o dono pediu. Cada
+  afirmação sobre a API é um grupo de `afirmacoesApi` (`legenda`, `onde`,
+  `chamadas`), com a própria captura de terminal: chamadas de afirmações
+  diferentes não dividem print.
 - **Log:** uma query do Loki amarrada à chamada do terminal por `{trace_id}`
   ou, se o alvo tem `api.correlacao`, por `{correlation_id}`. Para provar que
   um erro **não** ocorreu, `ausencia: true` com `volume`, a query de volume do
@@ -62,11 +65,25 @@ Cada mudança da PR ganha um destino:
   contrato de agente, teste, refatoração sem efeito visível). Leva uma frase
   dizendo por quê. Log e métrica só em alvo com Grafana.
 
-Cada item do roteiro prova uma mudança e leva uma **afirmação** em `legenda`:
-algo que o revisor verifica ("A grade mostra o horário em 24h"), não o que foi
-chamado. O `mostra` diz o que o print mostra e por que prova a afirmação; sem
-ele o script o escreve dos fatos que conferiu. Item sem mudança correspondente
-sai; mudanças que o mesmo print prova dividem um item.
+Cada item do roteiro prova uma mudança, e **você** escreve o texto dele; o
+script só confere que os campos existem e têm uma linha, não o conteúdo. Os
+campos, nesta ordem de leitura:
+
+- `legenda`, a **Afirmação**: algo que o revisor verifica ("A grade mostra o
+  horário em 24h"), não o que foi chamado. Obrigatória.
+- `onde`, o **Onde conferir**: o campo ou a saída do print, o valor esperado e
+  o valor que provaria o contrário ("o campo Início: espero 20:00; 8:00 PM
+  provaria o contrário"). Obrigatório. É o único checkbox da seção e abre a
+  legenda porque o revisor lê o topo: o que ele procura no print tem de estar
+  ali, sem ele abrir o diff.
+- `naoProva`, o **Não prova**: o que o print não cobre ("o horário de quem está
+  em outro fuso"). Opcional; só entra quando o print dá a impressão de provar
+  mais do que prova.
+
+O script escreve o resto: o ambiente, o commit, a hora com fuso, o executor e o
+`sha256` do print, numa linha de contexto por evidência. Item de `rotas` em
+texto puro (`"/tela"`) não vale: não há onde pôr a Afirmação. Item sem mudança
+correspondente sai; mudanças que o mesmo print prova dividem um item.
 
 A afirmação vale o que o script confere: o texto do `esperar`, o status da
 chamada, a linha de log, o volume da ausência. O que só a imagem mostra (um
@@ -91,6 +108,10 @@ manifest está sempre em `<pasta>/manifest.json`; leia dele.
 Grave o roteiro num arquivo temporário e rode
 `capturar --alvo <alvo> --roteiro <arquivo> --out <pasta> --commit <sha ou imagem testada> --referencia <com o que compara>`.
 Sem `--commit` ou `--referencia`, o cabeçalho da seção omite o campo.
+
+Captura fora do roteiro (`--rota`, `--chamada`, os padrões do alvo) serve para
+olhar: ela não leva Afirmação nem Onde conferir, e o bloco dela sai sem a linha
+de Onde conferir. A seção de uma PR sai sempre de um roteiro.
 
 A conferência é o `<pasta>/manifest.json`: `checks.all_ok` e, em cada
 evidência, `ok` e `motivo`. As imagens são para o dono e para a PR; leia o
@@ -121,16 +142,17 @@ Diga, nesta ordem:
    mostra, com o arquivo para ele abrir;
 3. a pasta, com o `evidencias.md` e as imagens, para ele abrir;
 4. para cada tela que os passos não alcançaram, o comando `fotografar` pronto,
-   com a rota, a legenda e a mesma pasta: o dono roda no terminal dele, leva a
+   com a rota, `--legenda`, `--onde`, `--nao-prova` se houver, e a mesma pasta: o dono roda no terminal dele, leva a
    tela ao estado e tecla Enter, e a evidência entra na seção.
 
 Com captura, a seção é o `evidencias.md` como o script escreveu: cada item é
-`### N. <afirmação>`, um checkbox `- [ ]`, o print e a transcrição recolhida.
-Os checkboxes ficam `[ ]`: só o dono os marca, depois de ver print e
+`### N. <afirmação>`, o checkbox `- [ ] **Onde conferir:** <onde>`, o
+`**Não prova:**` quando há, a linha de contexto, o print e a transcrição
+recolhida. Os checkboxes ficam `[ ]`: só o dono os marca, depois de ver print e
 transcrição. O que você acrescenta ao fim dela são as linhas do item 2. Com
 mais de uma captura, a seção tem um título só: junte os `evidencias.md` na
-ordem em que capturou, cada um a partir da sua linha `Ambiente:`, e renumere
-os `### N.`.
+ordem em que capturou, cada um a partir do cabeçalho (a linha `Ambiente:` logo
+abaixo do título), e renumere os `### N.`.
 
 Pronto quando o dono respondeu se publica.
 
@@ -138,7 +160,7 @@ Pronto quando o dono respondeu se publica.
 
 A seção entra no fim do corpo da PR, no lugar de uma `## Evidências`
 que já exista; o resto do corpo fica igual. As imagens do `evidencias.md` são
-nomes de arquivo da pasta (`./terminal.png`): cada uma vira uma URL antes de a
+nomes de arquivo da pasta (`./terminal-1.png`): cada uma vira uma URL antes de a
 seção ir ao corpo. Imagem de evidência fica fora da branch.
 
 O `doctor` diz, em `gh_attach`, se o `gh` desta máquina anexa imagem.

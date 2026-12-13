@@ -23,7 +23,7 @@ node evidencias.mjs alvos [--repo owner/name]       # JSON, só leitura
 node evidencias.mjs login --alvo <a>                # janela do Chromium: logar no Grafana, uma vez por perfil
 node evidencias.mjs capturar --alvo <a> [--roteiro <arquivo.json>] [--out <pasta>] [--commit <sha ou imagem>] [--referencia <texto>]
 node evidencias.mjs capturar --alvo <a> [--rota /x ...] [--chamada "GET /x" ...] [--rotulo txt]
-node evidencias.mjs fotografar --alvo <a> --rota </x> --legenda "<uma linha>" --out <pasta> [--rotulo txt]
+node evidencias.mjs fotografar --alvo <a> --rota </x> --legenda "<a Afirmação>" --onde "<o Onde conferir>" [--nao-prova "<o que não prova>"] --out <pasta> [--rotulo txt]
 ```
 
 `--alvo` é um nome (resolve `~/.config/evidencias/alvos/<nome>.json`) ou um caminho (`/` ou `.json` no valor).
@@ -104,29 +104,39 @@ daquele tipo. Sem `--roteiro`, vale o padrão do alvo (`frontend.rotas`, as cham
 ```json
 {
   "rotulo": "PR 123",
-  "legendaChamadas": "A API devolve a lista",
-  "chamadas": [ { "metodo": "GET", "caminho": "/api/exemplo", "fx": ".itens[0]", "esperado": 200 },
-                { "metodo": "GET", "caminho": "/metrics", "grep": "^prefixo_" },
-                { "metodo": "GET", "caminho": "/api/publico", "anonima": true },
-                { "metodo": "POST", "caminho": "/api/x", "corpo": { "a": 1 } } ],
-  "rotas": [ "/tela", { "rota": "/outra", "legenda": "A tela mostra o horário em 24h" },
-             { "rota": "/tela", "legenda": "O formulário abre com os campos em 24 h", "bloquear": ["/api/exemplo"], "urlEsperada": "/tela",
+  "afirmacoesApi": [
+    { "legenda": "A API devolve a lista", "onde": "o corpo de /api/exemplo: espero itens com ao menos um elemento; lista vazia provaria o contrário",
+      "naoProva": "o desempenho com listas grandes",
+      "chamadas": [ { "metodo": "GET", "caminho": "/api/exemplo", "fx": ".itens[0]", "esperado": 200 },
+                    { "metodo": "GET", "caminho": "/metrics", "grep": "^prefixo_" } ] },
+    { "legenda": "A rota pública não pede login", "onde": "a linha HTTP: espero 200; 401 provaria o contrário",
+      "chamadas": [ { "metodo": "GET", "caminho": "/api/publico", "anonima": true } ] },
+    { "legenda": "O POST cria o item", "onde": "a linha HTTP: espero 201; 4xx provaria o contrário",
+      "chamadas": [ { "metodo": "POST", "caminho": "/api/x", "corpo": { "a": 1 }, "esperado": 201 } ] }
+  ],
+  "rotas": [ { "rota": "/outra", "legenda": "A tela mostra o horário em 24h", "onde": "o campo Início: espero 20:00; 8:00 PM provaria o contrário" },
+             { "rota": "/tela", "legenda": "O formulário abre com os campos em 24 h", "onde": "o campo Início: espero 20:00; 8:00 PM provaria o contrário",
+               "naoProva": "o horário de quem está em outro fuso", "bloquear": ["/api/exemplo"], "urlEsperada": "/tela",
                "passos": [ { "clicar": "+ Novo horário" }, { "preencher": "Início", "valor": "20:00" }, { "esperar": "Dia da semana" } ] } ],
-  "loki": [ { "legenda": "Log da requisição", "query": "{app=\"x\"} |= \"{trace_id}\"" } ],
-  "paineis": [ { "dashboardUid": "abc", "id": 15, "legenda": "Taxa de requisições" },
-               { "promql": "sum(rate(x_total[5m]))", "legendFormat": "req/s", "legenda": "Taxa direto da query" } ]
+  "loki": [ { "legenda": "Log da requisição", "onde": "a linha com level=info: espero o caminho /api/exemplo",
+              "query": "{app=\"x\"} |= \"{trace_id}\"" } ],
+  "paineis": [ { "dashboardUid": "abc", "id": 15, "legenda": "Taxa de requisições", "onde": "a série req/s: espero acima de zero; zero provaria o contrário" },
+               { "promql": "sum(rate(x_total[5m]))", "legendFormat": "req/s", "legenda": "Taxa direto da query", "onde": "a série req/s: espero acima de zero" } ]
 }
 ```
+
+A forma curta de um grupo só, para o caso de uma afirmação sobre a API: `"chamadas": [...]`, `"legendaChamadas"`,
+`"ondeChamadas"` e, se houver, `"naoProvaChamadas"`, no topo do roteiro. As duas formas juntas são erro de uso.
 
 | Chave | Regra |
 | --- | --- |
 | `rotulo` | texto; vai na linha de contexto e na faixa do print do front |
-| `chamadas` | `metodo` (padrão GET), `caminho` (começa por uma única `/`), `corpo` opcional (só POST, PUT, PATCH, DELETE): vira `xh <M> <url> --raw '<json>' content-type:application/json`. Opcionais, no máximo um dos dois filtros: `fx` (expressão passada ao `fx` no lugar do `.`; resposta JSON) ou `grep` (a resposta sai por `grep -E '<padrão>' <arquivo>`; resposta em texto), digitados entre aspas simples, uma linha, e o comando aparece no print (o filtro roda sobre o corpo da resposta; com filtro, o corpo não aparece duas vezes). `anonima: true` tira a sessão do alvo daquela chamada (o `preparo` roda igual). `esperado`: o status que a chamada deve devolver, um inteiro de 100 a 599 (`401`) ou uma lista (`[200, 404]`); sem ele vale qualquer 2xx. Todas saem num print de terminal só, com um `traceparent` por chamada |
-| `legendaChamadas` | a afirmação do print de terminal (as chamadas têm uma só) |
-| `mostraChamadas` | o `mostra` do print de terminal |
-| `rotas` | texto, ou `{ "rota", "legenda", "mostra", "bloquear", "urlEsperada", "passos" }` (os três últimos: "Passos da tela") ou, com `frontend.comando` no alvo, `{ "rota", "legenda", "mostra", "urlEsperada", "seletor", "args" }` ("Tela delegada a um comando"); uma evidência `frontend-<n>` por item |
-| `loki` | `query` (obrigatória), `legenda`, `titulo` (sinônimo de `legenda`; valendo os dois, vale `legenda`), `chamada` (inteiro a partir de 1: a chamada de `chamadas` cujo `date` ancora a janela e cujo id de correlação entra na query), `ausencia` e `volume` ("Prova de ausência"). Uma evidência `loki-<n>` por item. `{trace_id}` na query vira o trace id da execução; `{correlation_id}`, o id que a resposta da chamada devolveu (a query é montada depois da resposta) |
-| `paineis` | Ou `promql` (a query; `legendFormat` e `datasourceUid` opcionais), ou `id` (inteiro; `dashboardUid` cai no do alvo; `titulo` opcional): com `id`, a query e o `legendFormat` saem do JSON do dashboard pela API do Grafana, na sessão do navegador, sem abrir a edição. Os dois juntos, ou nenhum, são erro de uso. `legenda`. Uma evidência `prometheus-<id>` por item com `id` e `prometheus-q<n>` por item com `promql`. O gráfico sai do **Explore do Prometheus** com período absoluto (`janelaMin` até a hora do fim da chamada, ou de agora); a evidência leva o link do Explore, o do painel (só com `id`: `viewPanel`), os dois recortes (a query e o gráfico) e a transcrição do `/api/ds/query` que a página faz. Query com variável do dashboard (`$instance`) reprova com o motivo: o Explore não a conhece (`$__rate_interval` e as embutidas passam) |
+| `chamadas` | `metodo` (padrão GET), `caminho` (começa por uma única `/`), `corpo` opcional (só POST, PUT, PATCH, DELETE): vira `xh <M> <url> --raw '<json>' content-type:application/json`. Opcionais, no máximo um dos dois filtros: `fx` (expressão passada ao `fx` no lugar do `.`; resposta JSON) ou `grep` (a resposta sai por `grep -E '<padrão>' <arquivo>`; resposta em texto), digitados entre aspas simples, uma linha, e o comando aparece no print (o filtro roda sobre o corpo da resposta; com filtro, o corpo não aparece duas vezes). `anonima: true` tira a sessão do alvo daquela chamada (o `preparo` roda igual). `esperado`: o status que a chamada deve devolver, um inteiro de 100 a 599 (`401`) ou uma lista (`[200, 404]`); sem ele vale qualquer 2xx. As de um grupo saem num print de terminal só, com um `traceparent` por chamada. Vale dentro de cada grupo de `afirmacoesApi`, ou no topo (forma curta, um grupo só) |
+| `afirmacoesApi` | lista de grupos `{ "legenda", "onde", "naoProva"?, "chamadas" }`: uma afirmação sobre a API, com as chamadas que a provam (lista não vazia, cada uma como em `chamadas`). Cada grupo tem a **própria captura de terminal** e a própria evidência `terminal-<n>`, na ordem da lista; o print de um grupo só mostra as chamadas dele. Não se mistura com a forma curta (`chamadas`, `legendaChamadas`, `ondeChamadas`, `naoProvaChamadas`): as duas juntas são erro de uso. O `chamada: <n>` do `loki` conta as chamadas na **ordem global**, grupo a grupo, a partir de 1 |
+| `legendaChamadas`, `ondeChamadas`, `naoProvaChamadas` | a forma curta: a Afirmação, o Onde conferir (obrigatórios com `chamadas`) e o Não prova (opcional) do grupo único. Sem `chamadas`, não valem |
+| `rotas` | objeto `{ "rota", "legenda", "onde", "naoProva"?, "bloquear", "urlEsperada", "passos" }` (os três últimos: "Passos da tela") ou, com `frontend.comando` no alvo, `{ "rota", "legenda", "onde", "naoProva"?, "urlEsperada", "seletor", "args" }` ("Tela delegada a um comando"); uma evidência `frontend-<n>` por item. Item em texto puro (`"/tela"`) é erro de uso: não tem onde pôr a Afirmação e o Onde conferir |
+| `loki` | `query` (obrigatória), `legenda`, `onde`, `naoProva`, `titulo` (sinônimo de `legenda`; valendo os dois, vale `legenda`), `chamada` (inteiro a partir de 1: a chamada de `chamadas` cujo `date` ancora a janela e cujo id de correlação entra na query), `ausencia` e `volume` ("Prova de ausência"). Uma evidência `loki-<n>` por item. `{trace_id}` na query vira o trace id da execução; `{correlation_id}`, o id que a resposta da chamada devolveu (a query é montada depois da resposta) |
+| `paineis` | Ou `promql` (a query; `legendFormat` e `datasourceUid` opcionais), ou `id` (inteiro; `dashboardUid` cai no do alvo; `titulo` opcional): com `id`, a query e o `legendFormat` saem do JSON do dashboard pela API do Grafana, na sessão do navegador, sem abrir a edição. Os dois juntos, ou nenhum, são erro de uso. `legenda`, `onde` e `naoProva`. Uma evidência `prometheus-<id>` por item com `id` e `prometheus-q<n>` por item com `promql`. O gráfico sai do **Explore do Prometheus** com período absoluto (`janelaMin` até a hora do fim da chamada, ou de agora); a evidência leva o link do Explore, o do painel (só com `id`: `viewPanel`), os dois recortes (a query e o gráfico) e a transcrição do `/api/ds/query` que a página faz. Query com variável do dashboard (`$instance`) reprova com o motivo: o Explore não a conhece (`$__rate_interval` e as embutidas passam) |
 
 Rota e caminho precisam começar por uma única `/` (`//outro.host/x` é recusado) e a URL resolvida precisa ter a
 origem de `frontend.url` ou de `api.base`; a checagem é antes da rede.
@@ -205,16 +215,24 @@ query devolve linha, ou se o volume é só zero. Antes de afirmar a ausência o 
 Query **sem** `ausencia` que volta vazia reprova assim que o Grafana responde "No logs found", sem esperar o `tetoMs`; só a que
 depende de um id da chamada (`{trace_id}`, `{correlation_id}`) espera a ingestão antes de desistir.
 
-### Afirmação (`legenda`) e `mostra`
+### Afirmação, Onde conferir e Não prova
 
-A `legenda` é a **afirmação** da evidência: o que o revisor pode verificar ("o faturamento bate com o Data Analytics"), não o
-que foi chamado. Uma linha, sem quebra de linha (com quebra, erro de uso). Ela vira o título `### N. <afirmação>`; sem
-ela, o título é a linha de contexto (a chamada, a URL e a hora, ou o Grafana).
+Em cada item de `rotas`, `loki` e `paineis`, em cada grupo de `afirmacoesApi` e, na forma curta, nas chaves `...Chamadas`, a sessão
+escreve o texto da legenda; o script não escreve nenhum. Cada campo é **uma linha**, sem quebra (com quebra, erro de uso):
 
-O `mostra` (opcional, uma linha, em cada item de `rotas`, `loki` e `paineis` e em `mostraChamadas`) é o texto do checkbox
-`- [ ] <o que o print mostra e por que prova a afirmação>`. Sem ele o script o escreve a partir dos fatos que conferiu: o status
-e o id de correlação das chamadas, o texto do último `esperar` da tela, o número de linhas que o Loki devolveu, os pontos de volume
-da ausência, o número de séries do gráfico. O manifest leva `mostra` e `mostra_gerada` (`true` quando foi o script) em cada evidência.
+| Campo | O que é | Regra |
+| --- | --- | --- |
+| `legenda` | a **Afirmação**: o que o revisor pode verificar ("o faturamento bate com o Data Analytics"), não o que foi chamado. Vira o título `### N. <afirmação>` | obrigatório |
+| `onde` | o **Onde conferir**: o campo ou a saída do print, o valor esperado e o valor que provaria o contrário. Vira o único checkbox, `- [ ] **Onde conferir:** <onde>`, logo abaixo do título (o revisor lê o topo) | obrigatório |
+| `naoProva` | o **Não prova**: o que o print não cobre. Vira `**Não prova:** <naoProva>`, só quando existe | opcional |
+
+O script confere a presença e a forma (existe, é texto, tem uma linha), não o conteúdo. Ausente ou vazio, `legenda` e `onde` são
+erro de uso que nomeia o item (`roteiro.rotas[1]: onde é obrigatório ...`). `mostra` e `mostraChamadas` saíram: presentes no roteiro,
+são erro de uso que aponta o `onde` (ou o `ondeChamadas`). O manifest leva `legenda`, `onde` e `naoProva` em cada evidência; não leva
+`mostra` nem `mostra_gerada`.
+
+Fora do roteiro (`--rota`, `--chamada`, os padrões do alvo) não há texto de legenda: o título da seção é a linha de contexto (a
+chamada, a URL e a hora, ou o Grafana) e o bloco não tem a linha de Onde conferir. A seção de uma PR sai sempre de um roteiro.
 
 ### Validação
 
@@ -223,7 +241,8 @@ os problemas. Entram: alvo ou roteiro com JSON inválido, alvo que não é objet
 `grafana.url` que não é URL, `esperado` que não é inteiro de 100 a 599 nem lista deles, roteiro que não é objeto (`null`, lista, texto, número), chave desconhecida
 (no topo ou dentro de um item de `chamadas`, `rotas`, `loki` e `paineis`), `fx` junto com `grep`, filtro com quebra
 de linha, rota ou caminho que não começa por uma única `/` ou que sai da origem, `--roteiro` misturado com `--rota`/`--chamada`/`--rotulo`,
-legenda com quebra de linha, pedir `frontend`, `api` ou `grafana` que o alvo não tem, rota fora de `rotasPermitidas`,
+`legenda` ou `onde` ausente, vazio ou com quebra de linha, `naoProva` com quebra de linha, `mostra` ou `mostraChamadas` (saíram),
+item de `rotas` em texto puro, `afirmacoesApi` misturada com a forma curta (ou grupo sem `chamadas`), pedir `frontend`, `api` ou `grafana` que o alvo não tem, rota fora de `rotasPermitidas`,
 método fora de `metodosPermitidos`, caminho fora de `caminhosPermitidos`, `{trace_id}` sem chamada, e roteiro sem
 nenhuma evidência. Nos itens de `rotas`: chave desconhecida no item ou no passo, `bloquear` que não é lista de caminhos,
 `urlEsperada` que não é caminho ou está fora de `rotasPermitidas`, `passos` que não é lista não vazia, passo sem verbo ou
@@ -272,15 +291,15 @@ se leve a tela ao estado certo e se tecle Enter neste terminal, e espera uma lin
 rota do caminho final (a mesma dos passos: `rotasPermitidas` ou `entrar`), tira o print com a faixa de carimbo e fecha.
 
 ```bash
-node evidencias.mjs fotografar --alvo <a> --rota </x> --legenda "<uma linha>" --out <pasta> [--rotulo txt]
+node evidencias.mjs fotografar --alvo <a> --rota </x> --legenda "<a Afirmação>" --onde "<o Onde conferir>" [--nao-prova "<o que não prova>"] --out <pasta> [--rotulo txt]
 ```
 
-Todas as opções menos `--rotulo` são obrigatórias; `--rota` vale uma vez e tem de estar em `rotasPermitidas`. Stdin
+`--legenda` e `--onde` são obrigatórios e `--nao-prova` é opcional, os três de uma linha, como no roteiro. Todas as opções menos `--rotulo` e `--nao-prova` são obrigatórias; `--rota` vale uma vez e tem de estar em `rotasPermitidas`. Stdin
 fechado sem linha é erro de uso (o comando precisa de um terminal). Não há guarda de escrita: a página é do dono.
 
 **Acrescenta** à `--out`: se a pasta já tem `manifest.json` e `evidencias.md` (de um `capturar` ou de outro `fotografar`),
 a evidência entra no fim dos dois (`frontend-<n>` seguinte, `kind: "frontend"`, `manual: true`, `checks`), e
-`checks.all_ok` e `falhas` são recalculados; se não tem nenhum dos dois, cria ambos com o cabeçalho do `capturar`. Só
+`checks.all_ok` e `falhas` são recalculados (o `executor` do manifest fica, se já havia); se não tem nenhum dos dois, cria ambos com o cabeçalho do `capturar`. Só
 um dos dois arquivos é erro de uso. No `evidencias.md` a transcrição recolhida leva a linha `preparada à mão pelo
 dono` no lugar dos passos. Os `checks` são `http_ok`, `url_ok`, `rota_ok` e `arquivo_ok`.
 
@@ -293,12 +312,13 @@ Enter vem por pipe (`(sleep 6; echo) | EVID_SEM_JANELA=1 node evidencias.mjs fot
 ## Saída
 
 Em `--out` (padrão `~/.local/state/evidencias/out/<carimbo>/`): `manifest.json` (também no stdout), `log.txt`,
-`evidencias.md`, os PNG, `terminal.ans` (o que o print mostra: o texto com cores, quebrado em 120 colunas e cortado em 100 linhas), `terminal.txt` (a transcrição inteira, sem cores) e `terminal.svg`.
+`evidencias.md`, os PNG e, por captura de terminal `<n>`, `terminal-<n>.ans` (o que o print mostra: o texto com cores, quebrado em 120 colunas e cortado em 100 linhas), `terminal-<n>.txt` (a transcrição inteira, sem cores) e `terminal-<n>.svg`.
 
 `manifest.json`: `versao_script`, `alvo`, `roteiro` (o conteúdo usado, ou `null`), `rotulo`, `capturado_em`,
-`commit` e `referencia` (`null` sem as opções), `traceparent` e `trace_id` (`null` sem chamada), `out`, `window`, `evidence` (lista), `checks`
-(`all_ok`, `falhas`), `timings_ms`. Cada item de `evidence` tem `id`, `kind` (`terminal`, `frontend`, `loki`,
-`prometheus`), `legenda`, `mostra`, `mostra_gerada`, `ok`, `checks`, `motivo` (se falhou), `path` (o print principal), na do terminal `texto`
+`executor` (o `user.name` do git da pasta de onde o `capturar` roda; sem ele, o `$USER`), `commit` e `referencia` (`null` sem as opções), `traceparent` e `trace_id` (`null` sem chamada), `out`, `window`, `evidence` (lista), `checks`
+(`all_ok`, `falhas`), `timings_ms`. Cada item de `evidence` tem `id` (`terminal-<n>`, `frontend-<n>`, `loki-<n>`...), `kind` (`terminal`, `frontend`, `loki`,
+`prometheus`), `legenda`, `onde` e `naoProva` (os dois só quando há), `ok`, `checks`, `motivo` (se falhou), `path` (o print principal), `sha256` (o
+hash do arquivo de `path`, em hex), `capturado_em` (a hora em que a evidência terminou), na do terminal `texto`
 (a transcrição do que o print mostra, sem ANSI: comandos, linha `HTTP ...` e corpo) e, nas do Grafana,
 `partes` (`query`, `logs` ou `grafico`, cada uma com `path` e `texto`) e `url` (o link). Na do front: `bloquear`, `url_esperada` e `passos` (o que rodou, cada um com o verbo, `texto` e `ok`;
 o que veio depois do passo que falhou não consta) quando o item os tem, `visiveis` quando um passo falhou, e `manual:
@@ -307,7 +327,7 @@ true` (mais `rotulo`, se veio) na do `fotografar`.
 ### `evidencias.md`
 
 Segue o `EVIDENCIAS.md` do fluxo do trabalho. Só entram as evidências com `ok: true`, e as imagens são referenciadas pelo nome do
-arquivo (`![Terminal](./terminal.png)`).
+arquivo (`![Terminal](./terminal-1.png)`).
 
 ```
 ## Evidências
@@ -316,9 +336,13 @@ Ambiente: <descricao do alvo> · Data: <UTC> · Commit: <--commit> · Referênci
 
 ### 1. <afirmação>
 
-- [ ] <mostra>
+- [ ] **Onde conferir:** <onde>
 
-![Terminal](./terminal.png)
+**Não prova:** <naoProva>
+
+Ambiente: <descricao do alvo> · Commit: <7 primeiros> · Hora: <ISO 8601 com fuso> · Executor: <executor> · sha256: <12 primeiros>
+
+![Terminal](./terminal-1.png)
 
 <details><summary>Transcrição: GET /api/x</summary>
 
@@ -328,7 +352,11 @@ Ambiente: <descricao do alvo> · Data: <UTC> · Commit: <--commit> · Referênci
 ```
 
 - O cabeçalho é uma linha; o campo que falta (`Commit`, `Referência`, `Trace id`) é omitido.
-- O checkbox nasce `[ ]`: só o dono o marca, depois de ver o print e a transcrição.
+- O checkbox é o Onde conferir e nasce `[ ]`: só o dono o marca, depois de ver o print e a transcrição. Sem `onde` (captura fora do roteiro), o
+  bloco não tem checkbox. O `**Não prova:**` só existe com `naoProva`.
+- A linha de contexto é uma por evidência, escrita pelo script: o ambiente (a `descricao` do alvo), o commit curto (os 7 primeiros se for um sha;
+  uma imagem testada vai como veio), a hora da evidência em ISO 8601 com fuso, o executor e os 12 primeiros caracteres do `sha256` do print
+  principal. O campo que falta é omitido.
 - Terminal: o print mostra as primeiras 100 linhas; se cortou, uma linha em itálico diz `mostra 100 de N linhas` (`N` conta
   as linhas depois da quebra em 120 colunas; no manifest, `linhas` é `{ total, mostradas }`), e o `<details>` leva a transcrição
   inteira (`texto`).
@@ -347,6 +375,9 @@ Ambiente: <descricao do alvo> · Data: <UTC> · Commit: <--commit> · Referênci
 
 ## Testes
 
+`~/dotfiles/agents/tests/test_evidencias_legenda.py` é o aceite da legenda por campos e da afirmação por captura: a validação de `legenda`,
+`onde`, `naoProva` e `afirmacoesApi`, e a seção e o manifest (sha256, executor, linha de contexto) numa captura com playwright falso e,
+para a API, com o terminal de verdade (pula sem tmux, `xh`, `fx` e `freeze`).
 `~/dotfiles/agents/tests/test_evidencias_de_pr.py` cobre a validação (passos, ausência, gráfico, comando, formato), os erros
 de uso do `fotografar`, `alvos`, `doctor`, a regra do status esperado, as regras puras (passos, quebra e corte do print, query
 do Loki, query do Explore, contrato do comando, seção do corpo) e o terminal de verdade contra um servidor HTTP local (tmux,
