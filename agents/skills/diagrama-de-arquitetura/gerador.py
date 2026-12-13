@@ -1574,6 +1574,10 @@ class Grade:
         self._posicionar_cabecalhos()
         self._est = self._itens_estaticos()
 
+    def _alt_cabecalhos(self):
+        """A altura do maior cabeçalho (o texto pode ter várias linhas): é ela que a grade reserva acima de si."""
+        return max((altura(t, TAM_CABECALHO) for t in self._cabecalhos.values()), default=0.0)
+
     def _posicionar_cabecalhos(self):
         """Onde cada cabeçalho fica: centrado na coluna, com o fundo do texto FOLGA_CABECALHO acima do ponto mais
         alto da grade (a primeira raia, ou a moldura ou o texto solto que sobe além dela)."""
@@ -1595,7 +1599,7 @@ class Grade:
         if not self._cabecalhos:
             return max(0.0, FOLGA_TITULO + (self.ys[0] - alto) - VAO_TITULO)
         # com cabeçalho, ele fica FOLGA_CABECALHO acima do ponto mais alto, e é ele que tem de caber sob o título
-        sobe = max(0.0, self.ys[0] - alto) + FOLGA_CABECALHO + altura("A", TAM_CABECALHO)
+        sobe = max(0.0, self.ys[0] - alto) + FOLGA_CABECALHO + self._alt_cabecalhos()
         return max(0.0, FOLGA_TITULO + sobe - VAO_TITULO) if self._titulo else sobe
 
     def _conferir_celulas(self):
@@ -1761,9 +1765,10 @@ class Grade:
         for k in range(1, self.nc):
             m = max(passa.get(k, 0.0), passa.get(k + 1, 0.0))
             if m > 0:
-                cy, ch = self._cab[0][3], self._cab[0][5]   # todos os cabeçalhos têm a mesma altura e o mesmo fundo
-                add("cols", k, "A", m + FOLGA_LINHA_CABECALHO - RESPIRO_BORDAS / 2, (cy, cy + ch))
-                add("cols", k, "B", m + FOLGA_LINHA_CABECALHO - RESPIRO_BORDAS / 2, (cy, cy + ch))
+                topo = min(c[3] for c in self._cab)   # o fundo é o mesmo em todos; o topo muda com as linhas do texto
+                fundo = self._cab[0][3] + self._cab[0][5]
+                add("cols", k, "A", m + FOLGA_LINHA_CABECALHO - RESPIRO_BORDAS / 2, (topo, fundo))
+                add("cols", k, "B", m + FOLGA_LINHA_CABECALHO - RESPIRO_BORDAS / 2, (topo, fundo))
         for p in self.pecas:
             fora = _rotulo_fora(p.forma, p.kw, p.caixa)
             if not fora:

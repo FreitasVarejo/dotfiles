@@ -1084,6 +1084,27 @@ class CabecalhoDeColuna(unittest.TestCase):
         t = self.texto(d, "O dono")
         self.assertGreaterEqual(f.rect[1] - (t["y"] + t["height"]), rf.FOLGA_CABECALHO - 0.5)
 
+    def test_cabecalho_de_varias_linhas_nao_invade_o_titulo_nem_o_subtitulo(self):
+        for textos in (("Linha um\nLinha dois\nLinha tres",), ("Curto", "Linha um\nLinha dois\nLinha tres")):
+            with self.subTest(textos):
+                d, g = nova()
+                g.titulo("Quem faz o quê", "Quem faz cada passo?")
+                g.peca(rf.estado, 1, 1, rotulo="a")
+                g.peca(rf.estado, 1, 2, rotulo="b")
+                for col, t in enumerate(textos, 1):
+                    g.cabecalho(col, t)
+                g.montar()
+                fim_subtitulo = g.y + rf.altura("Quem faz o quê", 28) + 4 + rf.altura("Quem faz cada passo?", 16)
+                for t in textos:
+                    topo = self.texto(d, t)["y"]
+                    self.assertGreaterEqual(topo - fim_subtitulo, rf.FOLGA_TITULO - 0.5)
+                # o mais alto fica exatamente a FOLGA_TITULO do subtítulo (a grade só desce o que falta)
+                mais_alto = min(self.texto(d, t)["y"] for t in textos)
+                self.assertAlmostEqual(mais_alto - fim_subtitulo, rf.FOLGA_TITULO, places=1)
+                # e o fundo do texto fica a FOLGA_CABECALHO da primeira raia
+                t = self.texto(d, textos[0])
+                self.assertAlmostEqual(g.ys[0] - (t["y"] + t["height"]), rf.FOLGA_CABECALHO, places=1)
+
     def test_coluna_que_nao_existe_repetida_ou_sem_texto_e_erro(self):
         d, g = nova()
         g.peca(rf.estado, 1, 1, rotulo="a")
