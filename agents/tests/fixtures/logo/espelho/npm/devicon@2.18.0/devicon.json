@@ -1,0 +1,314 @@
+[
+ {
+  "name": "docker",
+  "altnames": [],
+  "tags": [
+   "platform"
+  ],
+  "versions": {
+   "svg": [
+    "original",
+    "original-wordmark",
+    "plain",
+    "plain-wordmark"
+   ],
+   "font": [
+    "plain"
+   ]
+  },
+  "color": "#019bc6",
+  "aliases": []
+ },
+ {
+  "name": "amazonwebservices",
+  "altnames": [
+   "aws"
+  ],
+  "tags": [
+   "platform"
+  ],
+  "versions": {
+   "svg": [
+    "original-wordmark",
+    "plain-wordmark"
+   ],
+   "font": [
+    "plain"
+   ]
+  },
+  "color": "#f7a80d",
+  "aliases": []
+ },
+ {
+  "name": "dot-net",
+  "altnames": [
+   "dotnet",
+   ".net"
+  ],
+  "tags": [
+   "platform"
+  ],
+  "versions": {
+   "svg": [
+    "plain",
+    "plain-wordmark"
+   ],
+   "font": [
+    "plain"
+   ]
+  },
+  "color": "#1384c8",
+  "aliases": []
+ },
+ {
+  "name": "csharp",
+  "altnames": [],
+  "tags": [
+   "platform"
+  ],
+  "versions": {
+   "svg": [
+    "original",
+    "plain",
+    "line"
+   ],
+   "font": [
+    "plain"
+   ]
+  },
+  "color": "#9b4f96",
+  "aliases": []
+ },
+ {
+  "name": "vuejs",
+  "altnames": [],
+  "tags": [
+   "platform"
+  ],
+  "versions": {
+   "svg": [
+    "original",
+    "plain",
+    "line"
+   ],
+   "font": [
+    "plain"
+   ]
+  },
+  "color": "#41b883",
+  "aliases": []
+ },
+ {
+  "name": "postgresql",
+  "altnames": [
+   "postgres"
+  ],
+  "tags": [
+   "platform"
+  ],
+  "versions": {
+   "svg": [
+    "original",
+    "plain"
+   ],
+   "font": [
+    "plain"
+   ]
+  },
+  "color": "#336791",
+  "aliases": []
+ },
+ {
+  "name": "cplusplus",
+  "altnames": [],
+  "tags": [
+   "platform"
+  ],
+  "versions": {
+   "svg": [
+    "original",
+    "plain",
+    "line"
+   ],
+   "font": [
+    "plain"
+   ]
+  },
+  "color": "#00599c",
+  "aliases": []
+ },
+ {
+  "name": "atandt",
+  "altnames": [],
+  "tags": [
+   "platform"
+  ],
+  "versions": {
+   "svg": [
+    "original"
+   ],
+   "font": [
+    "plain"
+   ]
+  },
+  "color": "#00a8e0",
+  "aliases": []
+ },
+ {
+  "name": "cafe",
+  "altnames": [],
+  "tags": [
+   "platform"
+  ],
+  "versions": {
+   "svg": [
+    "original"
+   ],
+   "font": [
+    "plain"
+   ]
+  },
+  "color": "#6f4e37",
+  "aliases": []
+ },
+ {
+  "name": "foo",
+  "altnames": [],
+  "tags": [
+   "platform"
+  ],
+  "versions": {
+   "svg": [
+    "original"
+   ],
+   "font": [
+    "plain"
+   ]
+  },
+  "color": "#101010",
+  "aliases": []
+ },
+ {
+  "name": "abcplus",
+  "altnames": [],
+  "tags": [
+   "platform"
+  ],
+  "versions": {
+   "svg": [
+    "original"
+   ],
+   "font": [
+    "plain"
+   ]
+  },
+  "color": "#202020",
+  "aliases": []
+ },
+ {
+  "name": "soline",
+  "altnames": [],
+  "tags": [
+   "platform"
+  ],
+  "versions": {
+   "svg": [
+    "line",
+    "original-wordmark",
+    "plain-wordmark"
+   ],
+   "font": [
+    "plain"
+   ]
+  },
+  "color": "#303030",
+  "aliases": []
+ },
+ {
+  "name": "linhaesimple",
+  "altnames": [],
+  "tags": [
+   "platform"
+  ],
+  "versions": {
+   "svg": [
+    "line",
+    "plain-wordmark"
+   ],
+   "font": [
+    "plain"
+   ]
+  },
+  "color": "#404040",
+  "aliases": []
+ },
+ {
+  "name": "largona",
+  "altnames": [],
+  "tags": [
+   "platform"
+  ],
+  "versions": {
+   "svg": [
+    "original",
+    "plain"
+   ],
+   "font": [
+    "plain"
+   ]
+  },
+  "color": "#505050",
+  "aliases": []
+ },
+ {
+  "name": "limite",
+  "altnames": [],
+  "tags": [
+   "platform"
+  ],
+  "versions": {
+   "svg": [
+    "original"
+   ],
+   "font": [
+    "plain"
+   ]
+  },
+  "color": "#606060",
+  "aliases": []
+ },
+ {
+  "name": "duplalarga",
+  "altnames": [],
+  "tags": [
+   "platform"
+  ],
+  "versions": {
+   "svg": [
+    "original"
+   ],
+   "font": [
+    "plain"
+   ]
+  },
+  "color": "#707070",
+  "aliases": []
+ },
+ {
+  "name": "soorig",
+  "altnames": [],
+  "tags": [
+   "platform"
+  ],
+  "versions": {
+   "svg": [
+    "original"
+   ],
+   "font": [
+    "plain"
+   ]
+  },
+  "color": "#808080",
+  "aliases": []
+ }
+]

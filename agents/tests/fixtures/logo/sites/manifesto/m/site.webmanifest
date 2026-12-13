@@ -1,0 +1,9 @@
+{
+  "name": "Manifesto",
+  "icons": [
+    {"src": "mascara96.png", "sizes": "96x96", "type": "image/png", "purpose": "maskable"},
+    {"src": "any128.png", "sizes": "128x128", "type": "image/png", "purpose": "any maskable"},
+    {"src": "sem512.png", "sizes": "512x512", "type": "image/png"},
+    {"src": "mono80.png", "sizes": "80x80", "type": "image/png", "purpose": "monochrome"}
+  ]
+}

@@ -1,0 +1,119 @@
+[
+ {
+  "name": "Docker",
+  "shortname": "docker",
+  "url": "https://www.docker.com/",
+  "files": [
+   "docker-icon.svg",
+   "docker.svg"
+  ]
+ },
+ {
+  "name": "DigitalOcean",
+  "shortname": "digitalocean",
+  "url": "https://www.digitalocean.com/",
+  "files": [
+   "digital-ocean-icon.svg",
+   "digital-ocean.svg"
+  ]
+ },
+ {
+  "name": "AWS",
+  "shortname": "aws",
+  "url": "https://aws.amazon.com/",
+  "files": [
+   "aws.svg"
+  ]
+ },
+ {
+  "name": "Microsoft Azure",
+  "shortname": "microsoft-azure",
+  "url": "https://azure.microsoft.com/",
+  "files": [
+   "microsoft-azure.svg"
+  ]
+ },
+ {
+  "name": "Ordem",
+  "shortname": "ordem",
+  "url": "https://ordem.localhost/",
+  "files": [
+   "ordem.svg",
+   "ordem-icon.svg",
+   "ordem-outro-icon.svg"
+  ]
+ },
+ {
+  "name": "Node.js",
+  "shortname": "nodejs",
+  "url": "https://nodejs.org/",
+  "files": [
+   "nodejs-icon.svg",
+   "nodejs.svg"
+  ]
+ },
+ {
+  "name": "Raspberry Pi",
+  "shortname": "raspberry-pi",
+  "url": "https://www.raspberrypi.com/",
+  "files": [
+   "raspberry-pi.svg"
+  ]
+ },
+ {
+  "name": "Grafana",
+  "shortname": "grafana",
+  "url": "https://www.grafana.localhost/",
+  "files": [
+   "grafana.svg"
+  ]
+ },
+ {
+  "name": "Elastic Search Engine",
+  "shortname": "elasticsearch",
+  "url": "https://elastic.localhost/",
+  "files": [
+   "elasticsearch.svg"
+  ]
+ },
+ {
+  "name": "Largona",
+  "shortname": "largona",
+  "url": "https://largona.localhost/",
+  "files": [
+   "largona.svg"
+  ]
+ },
+ {
+  "name": "Faixa",
+  "shortname": "faixa",
+  "url": "https://faixa.localhost/",
+  "files": [
+   "faixa.svg"
+  ]
+ },
+ {
+  "name": "Limite",
+  "shortname": "limite",
+  "url": "https://limite.localhost/",
+  "files": [
+   "limite.svg"
+  ]
+ },
+ {
+  "name": "Duplalarga",
+  "shortname": "duplalarga",
+  "url": "https://duplalarga.localhost/",
+  "files": [
+   "duplalarga.svg"
+  ]
+ },
+ {
+  "name": "Só Cor",
+  "shortname": "so-cor",
+  "url": "https://socor.localhost/",
+  "files": [
+   "so-cor-icon.svg"
+  ]
+ }
+]
