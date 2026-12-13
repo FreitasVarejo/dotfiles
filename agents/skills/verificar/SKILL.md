@@ -6,7 +6,9 @@ background: false
 allowed-tools:
   - Bash(~/.claude/skills/verificar/scripts/portoes)
   - Bash(~/.claude/skills/verificar/scripts/portoes *)
-  - Bash(git -C *)
+  - Bash(git -C * diff *)
+  - Bash(git -C * status *)
+  - Bash(git -C * log *)
   - Bash(git diff *)
   - Bash(git status *)
   - Bash(git log *)
