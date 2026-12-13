@@ -748,8 +748,11 @@ TRACOS_FIXOS = {
     "passo_seguinte": dict(sentido="passo seguinte de um fluxo ou transição de estado (não é chamada)", estilo="solid",
                            cor=AZUL_PASSO, largura=LARGURA_PASSO, ini=None, fim="triangle"),
     "relacao": dict(sentido="relação que não é chamada", estilo="dashed", cor=CINZA_SETA, largura=1, ini=None, fim=None),
-    "acesso_banco": dict(sentido="acesso ao banco", estilo="solid", cor=LARANJA, largura=8, ini=None, fim="triangle"),
+    "acesso_dado": dict(sentido="acesso a dado (banco, pasta, arquivo, volume); a ponta segue o dado", estilo="solid",
+                        cor=LARANJA, largura=8, ini=None, fim="triangle"),
 }
+# Nomes antigos que ainda valem: o traço laranja se chamava `acesso_banco` quando só servia ao banco.
+ALIAS_TIPO = {"acesso_banco": "acesso_dado"}
 LARGURA_ANOTACAO = 1.5   # a seta de anotação não é um dos traços fixos: é só o ponteiro de uma nota
 
 
@@ -778,7 +781,7 @@ TEXTO_LEGENDA = {
     "assincrono": "Chamada assíncrona",
     "bidirecional": "Chamada síncrona nos dois sentidos",
     "passo_seguinte": "Passo seguinte",
-    "acesso_banco": "Acesso ao banco",
+    "acesso_dado": "Acesso a dado (a ponta segue o dado)",
     "relacao": "Relação (não é chamada)",
     "servico": "Serviço",
     "servico_plano": "Serviço plano",
@@ -808,7 +811,7 @@ TEXTO_LEGENDA = {
     "triangulo": "Mudança ou risco",
 }
 TIPOS_LEGENDA = tuple(TEXTO_LEGENDA)
-TIPOS_TRACO = ("sincrono", "assincrono", "bidirecional", "passo_seguinte", "acesso_banco", "relacao")
+TIPOS_TRACO = ("sincrono", "assincrono", "bidirecional", "passo_seguinte", "acesso_dado", "relacao")
 
 
 LARGURA_MAX_AMOSTRA = 6   # a miniatura de um traço grosso (o laranja tem 8) não passa disto: cabe na caixa 56x30
@@ -902,6 +905,7 @@ def _itens_da_legenda(d, itens):
         lista = []
         for i in itens:
             tipo, texto = (i, None) if isinstance(i, (str, Traco)) else i
+            tipo = ALIAS_TIPO.get(tipo, tipo)
             if isinstance(tipo, Traco):
                 if tipo.doc is not d:
                     raise ValueError(f"o traço {tipo.nome!r} foi declarado em outro Doc")
@@ -1182,10 +1186,22 @@ def anotacao_seta(d, a, b, rotulo="", de=None, para=None, via=(), curva=False, p
                      largura=LARGURA_ANOTACAO)
 
 
-def acesso_banco(d, a, b, rotulo="", de=None, para=None, via=(), curva=False, pelo=()):
-    """Acesso ao banco: seta laranja grossa."""
-    _usa(d, "acesso_banco")
-    return _conector(d, a, b, rotulo, de, para, via, curva=curva, pelo=pelo, **_visual("acesso_banco"))
+def acesso_dado(d, a, b, rotulo="", de=None, para=None, via=(), curva=False, pelo=(), le_e_grava=False):
+    """Acesso a dado: seta laranja grossa, para banco, pasta, arquivo ou volume; a forma na outra ponta (`banco`,
+    `tabela`, `volume`, `documento`) diz o que é. A ponta segue o dado: `a` é de onde o dado sai e `b` para onde
+    vai. Leitura: `acesso_dado(d, armazenamento, processo)`, com a ponta no processo. Gravação:
+    `acesso_dado(d, processo, armazenamento)`, com a ponta no armazenamento. Lê e grava: `le_e_grava=True`, com
+    ponta nas duas extremidades (a ordem de `a` e `b` não importa). Mesmos outros parâmetros de `sincrono`."""
+    _usa(d, "acesso_dado")
+    v = _visual("acesso_dado")
+    if le_e_grava:
+        v["ini"] = "triangle"
+    return _conector(d, a, b, rotulo, de, para, via, curva=curva, pelo=pelo, **v)
+
+
+def acesso_banco(d, a, b, rotulo="", de=None, para=None, via=(), curva=False, pelo=(), le_e_grava=False):
+    """O nome antigo de `acesso_dado`, quando o traço só servia ao banco. Mesmo desenho e mesmos parâmetros."""
+    return acesso_dado(d, a, b, rotulo, de, para, via, curva, pelo, le_e_grava)
 
 
 def passo_seguinte(d, a, b, rotulo="", de=None, para=None, via=(), curva=False, pelo=()):
@@ -1905,7 +1921,8 @@ def _entradas():
         ("Conector bidirecional", seta_livre(**_visual("bidirecional"))),
         ("Passo seguinte (seta azul)", seta_livre(**_visual("passo_seguinte"))),
         ("Conector de anotação", lambda d: _seta(d, [(0, 0), (80, 0)], largura=LARGURA_ANOTACAO)),
-        ("Acesso ao banco (seta laranja)", seta_livre(**_visual("acesso_banco"))),
+        ("Acesso a dado (seta laranja; a ponta segue o dado)", seta_livre(**_visual("acesso_dado"))),
+        ("Acesso a dado, lê e grava (ponta dupla)", seta_livre(**{**_visual("acesso_dado"), "ini": "triangle"})),
         ("Relação (tracejada cinza, sem ponta)", seta_livre(**_visual("relacao"))),
         ("Anotação (texto cinza-escuro)", lambda d: anotacao(d, 0, 0, "Anotação")),
         ("Título", lambda d: titulo(d, 0, 0, "Título do diagrama")),
@@ -2096,7 +2113,7 @@ def exemplo_modulos():
     relacao(d, criar, audit, rotulo="registra", de=("e", 0.3), para=("w", 0.3))
     relacao(d, confirmar, audit, rotulo="registra")
     relacao(d, repo, pedido, rotulo="mapeia")
-    acesso_banco(d, repo, banco_, rotulo="lê e grava")
+    acesso_dado(d, repo, banco_, rotulo="lê e grava", le_e_grava=True)
     g.legenda(pos="dir")
     g.montar()
     return d

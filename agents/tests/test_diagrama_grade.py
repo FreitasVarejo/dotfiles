@@ -540,7 +540,7 @@ class TracoDeclarado(unittest.TestCase):
                     (t["estilo"], t["cor"], t["largura"], t["ini"], t["fim"]))
 
     def test_a_tabela_tem_so_os_cinco_e_o_bidirecional_e_o_sincrono_com_ponta_dupla(self):
-        self.assertEqual(set(rf.TRACOS_FIXOS), {"sincrono", "assincrono", "passo_seguinte", "relacao", "acesso_banco"})
+        self.assertEqual(set(rf.TRACOS_FIXOS), {"sincrono", "assincrono", "passo_seguinte", "relacao", "acesso_dado"})
         d = rf.Doc()
         rf.bidirecional(d, rf.servico(d, 0, 0), rf.servico(d, 300, 0))
         seta = self.setas(d)[0]
@@ -592,14 +592,14 @@ class TracoDeclarado(unittest.TestCase):
     def test_traco_que_repete_um_fixo_falha_dizendo_com_qual_colidiu(self):
         casos = {"sincrono": ("solid", rf.PRETO), "assincrono": ("dotted", rf.PRETO),
                  "passo_seguinte": ("solid", rf.AZUL_PASSO),
-                 "relacao": ("dashed", rf.CINZA_SETA), "acesso_banco": ("solid", rf.LARANJA)}
+                 "relacao": ("dashed", rf.CINZA_SETA), "acesso_dado": ("solid", rf.LARANJA)}
         for fixo, (estilo, cor) in casos.items():
             with self.subTest(fixo):
                 with self.assertRaisesRegex(ValueError, f"traço fixo `{fixo}`"):
                     rf.traco(rf.Doc(), "novo", "s", estilo=estilo, cor=cor)
 
     def test_a_colisao_ignora_maiuscula_da_cor(self):
-        with self.assertRaisesRegex(ValueError, "traço fixo `acesso_banco`"):
+        with self.assertRaisesRegex(ValueError, "traço fixo `acesso_dado`"):
             rf.traco(rf.Doc(), "novo", "s", estilo="solid", cor=rf.LARANJA.lower())
 
     def test_mudar_so_o_estilo_ou_so_a_cor_de_um_fixo_basta(self):
@@ -758,6 +758,105 @@ class PassoSeguinte(unittest.TestCase):
         self.assertIn("Passo seguinte (seta azul)", nomes)
 
 
+class AcessoADado(unittest.TestCase):
+    """O laranja é "acesso a dado": vale para banco, pasta, arquivo e volume (a forma na outra ponta diz o que é) e a
+    ponta segue o dado: leitura aponta para o processo, gravação para o armazenamento, lê e grava tem ponta dupla."""
+
+    @staticmethod
+    def seta(d):
+        return [e for e in d.els if e["type"] == "arrow"][0]
+
+    def cena(self):
+        d = rf.Doc()
+        proc = rf.servico(d, 0, 0, rotulo="Etapa")
+        arm = rf.volume(d, 360, 20, rotulo="media/")
+        return d, proc, arm
+
+    def test_gravacao_aponta_para_o_armazenamento(self):
+        d, proc, arm = self.cena()
+        rf.acesso_dado(d, proc, arm, rotulo="grava")
+        s = self.seta(d)
+        self.assertEqual((s["startArrowhead"], s["endArrowhead"]), (None, "triangle"))
+        self.assertEqual(s["endBinding"]["elementId"], arm["id"])
+        self.assertEqual(s["startBinding"]["elementId"], proc["id"])
+
+    def test_leitura_aponta_para_o_processo(self):
+        d, proc, arm = self.cena()
+        rf.acesso_dado(d, arm, proc, rotulo="lê")
+        s = self.seta(d)
+        self.assertEqual((s["startArrowhead"], s["endArrowhead"]), (None, "triangle"))
+        self.assertEqual(s["endBinding"]["elementId"], proc["id"])
+        self.assertEqual(s["startBinding"]["elementId"], arm["id"])
+
+    def test_le_e_grava_tem_ponta_dupla_e_o_resto_do_visual_do_laranja(self):
+        d, proc, arm = self.cena()
+        rf.acesso_dado(d, proc, arm, rotulo="lê e grava", le_e_grava=True)
+        s = self.seta(d)
+        t = rf.TRACOS_FIXOS["acesso_dado"]
+        self.assertEqual((s["startArrowhead"], s["endArrowhead"]), ("triangle", "triangle"))
+        self.assertEqual((s["strokeColor"], s["strokeWidth"], s["strokeStyle"]), (t["cor"], t["largura"], t["estilo"]))
+
+    def test_sem_le_e_grava_o_visual_fixo_nao_muda_para_quem_vem_depois(self):
+        d, proc, arm = self.cena()
+        rf.acesso_dado(d, proc, arm, le_e_grava=True)
+        self.assertIsNone(rf.TRACOS_FIXOS["acesso_dado"]["ini"])
+        rf.acesso_dado(d, proc, arm)
+        self.assertIsNone([e for e in d.els if e["type"] == "arrow"][1]["startArrowhead"])
+
+    def test_serve_a_cada_armazenamento_pela_forma_da_outra_ponta(self):
+        for nome, forma in (("banco", rf.banco), ("tabela", rf.tabela), ("volume", rf.volume), ("arquivo", rf.documento)):
+            with self.subTest(nome):
+                d = rf.Doc()
+                proc = rf.servico(d, 0, 0)
+                arm = forma(d, 360, 20)
+                rf.acesso_dado(d, proc, arm)
+                self.assertEqual(self.seta(d)["strokeColor"], rf.LARANJA)
+
+    def test_entre_pecas_da_grade_a_ponta_dupla_chega_ao_desenho(self):
+        d, g = nova()
+        a = g.peca(rf.modulo_adaptador, 1, 1, rotulo="Repositório")
+        b = g.peca(rf.banco, 1, 2, rotulo="PostgreSQL")
+        rf.acesso_dado(d, a, b, rotulo="lê e grava", le_e_grava=True)
+        g.montar()
+        self.assertEqual((self.seta(d)["startArrowhead"], self.seta(d)["endArrowhead"]), ("triangle", "triangle"))
+
+    def test_o_texto_da_legenda_e_a_amostra_de_ponta_simples(self):
+        d = rf.Doc()
+        rf.acesso_dado(d, rf.servico(d, 0, 0), rf.banco(d, 360, 0), le_e_grava=True)
+        rf.legenda(d, 0, 200)
+        self.assertIn("Acesso a dado (a ponta segue o dado)", LegendaDoQueFoiUsado.textos(d))
+        self.assertNotIn("Acesso ao banco", LegendaDoQueFoiUsado.textos(d))
+        amostra = [e for e in d.els if e["type"] == "arrow" and e["strokeColor"] == rf.LARANJA][-1]
+        self.assertEqual((amostra["startArrowhead"], amostra["endArrowhead"]), (None, "triangle"))
+
+    def test_o_nome_antigo_continua_funcionando(self):
+        d, proc, arm = self.cena()
+        rf.acesso_banco(d, proc, arm, rotulo="grava", le_e_grava=True)
+        s = self.seta(d)
+        self.assertEqual((s["strokeColor"], s["startArrowhead"], s["endArrowhead"]), (rf.LARANJA, "triangle", "triangle"))
+        self.assertIn("acesso_dado", d.usados)
+        self.assertNotIn("acesso_banco", d.usados)
+
+    def test_a_chave_antiga_na_lista_da_legenda_vale_com_o_texto_novo(self):
+        d, proc, arm = self.cena()
+        rf.acesso_dado(d, proc, arm)
+        self.assertEqual(rf._itens_da_legenda(d, [("acesso_banco", "Lê"), "servico", "volume"])[0], ("acesso_dado", "Lê"))
+        self.assertEqual(rf._itens_da_legenda(d, ["acesso_banco", "servico", "volume"])[0][0], "acesso_dado")
+
+    def test_a_biblioteca_traz_as_duas_entradas(self):
+        nomes = [i["name"] for i in rf.entradas()]
+        self.assertIn("Acesso a dado (seta laranja; a ponta segue o dado)", nomes)
+        self.assertIn("Acesso a dado, lê e grava (ponta dupla)", nomes)
+        self.assertNotIn("Acesso ao banco (seta laranja)", nomes)
+
+    def test_o_exemplo_de_modulos_desenha_o_le_e_grava_com_ponta_dupla(self):
+        d = rf.exemplo_modulos()
+        laranja = [e for e in d.els if e["type"] == "arrow" and e["strokeColor"] == rf.LARANJA
+                   and e["strokeWidth"] == rf.TRACOS_FIXOS["acesso_dado"]["largura"]]   # a amostra da legenda é mais fina
+        self.assertEqual(len(laranja), 1)
+        self.assertEqual((laranja[0]["startArrowhead"], laranja[0]["endArrowhead"]), ("triangle", "triangle"))
+
+
 class LegendaDoQueFoiUsado(unittest.TestCase):
     """A legenda sem lista mostra exatamente os tipos que a cena desenhou (traços primeiro, depois as formas);
     com lista, ela tem de trazer exatamente esses."""
@@ -780,28 +879,29 @@ class LegendaDoQueFoiUsado(unittest.TestCase):
 
     def test_sem_lista_mostra_exatamente_os_tipos_usados_com_os_textos_de_sempre(self):
         d, g, a, b = self.cena()
-        rf.acesso_banco(d, a, b)
+        rf.acesso_dado(d, a, b)
         rf.sincrono(d, a, b)
         g.legenda()
         g.montar()
-        self.assertEqual(self.textos(d), ["Chamada síncrona", "Acesso ao banco", "Serviço", "Banco de dados"])
+        self.assertEqual(self.textos(d), ["Chamada síncrona", "Acesso a dado (a ponta segue o dado)", "Serviço",
+                                           "Banco de dados"])
 
     def test_tipo_nao_usado_fica_fora_da_legenda(self):
         d, g, a, b = self.cena()
         rf.sincrono(d, a, b)
         g.legenda()
         g.montar()
-        for fora in ("Chamada assíncrona", "Evento", "Canal de eventos", "Acesso ao banco", "Relação (não é chamada)"):
+        for fora in ("Chamada assíncrona", "Evento", "Canal de eventos", "Acesso a dado (a ponta segue o dado)", "Relação (não é chamada)"):
             self.assertNotIn(fora, self.textos(d))
 
-    def test_acesso_ao_banco_e_relacao_entram_quando_usados(self):
+    def test_acesso_a_dado_e_relacao_entram_quando_usados(self):
         d, g, a, b = self.cena()
         rf.relacao(d, a, b)
-        rf.acesso_banco(d, b, a)
+        rf.acesso_dado(d, b, a)
         g.legenda()
         g.montar()
-        self.assertEqual(self.tipos(d), ["acesso_banco", "relacao", "servico", "banco"])
-        self.assertEqual(self.textos(d)[:2], ["Acesso ao banco", "Relação (não é chamada)"])
+        self.assertEqual(self.tipos(d), ["acesso_dado", "relacao", "servico", "banco"])
+        self.assertEqual(self.textos(d)[:2], ["Acesso a dado (a ponta segue o dado)", "Relação (não é chamada)"])
 
     def test_a_ordem_e_estavel_e_nao_depende_da_ordem_de_desenho(self):
         def tipos(ordem):
@@ -846,10 +946,10 @@ class LegendaDoQueFoiUsado(unittest.TestCase):
         a = g.peca(rf.banco, 1, 1, rotulo="B")
         t = g.peca(rf.tabela, 1, 2, rotulo="outbox")
         g.peca(rf.servico, 1, 3, rotulo="S")
-        rf.acesso_banco(d, a, t)
+        rf.acesso_dado(d, a, t)
         g.legenda()
         g.montar()
-        self.assertEqual(self.tipos(d), ["acesso_banco", "servico", "banco", "tabela"])
+        self.assertEqual(self.tipos(d), ["acesso_dado", "servico", "banco", "tabela"])
         self.assertEqual(self.textos(d)[-1], "Tabela")
 
     def test_lista_com_tabela_confere_como_os_outros_tipos(self):

@@ -55,7 +55,7 @@ banco) e com instâncias; componente (o módulo neutro) e os cinco módulos de p
 de dados (duas cores); schema (tracejado, texto vermelho); canal de eventos e canal em caixa;
 documento ou payload; tabela; fronteira de quantum (tracejada); pessoa ou ator; triângulo
 vermelho; marcadores ✗, ✓, ! e ?; estrela; conectores síncrono, assíncrono, bidirecional, passo
-seguinte (azul escuro), de anotação, de acesso ao banco (laranja) e relação; anotação; título; legenda.
+seguinte (azul escuro), de anotação, de acesso a dado (laranja) e relação; anotação; título; legenda.
 
 Acrescentadas ao vocabulário do draw.io, para diagramas de estado e de implantação:
 
@@ -133,7 +133,7 @@ rf.salvar_cena(d, "meu.excalidraw")
   `canal_em_caixa`, `documento`, `tabela`, `pessoa`, `triangulo`, `estrela`, `marcador_falha`,
   `marcador_ok`, `marcador_exclamacao`, `marcador_interrogacao`, `quantum`, `estado`,
   `parada`, `estado_inicial`, `estado_final`, `decisao`, `host`, `volume`, `anotacao`, `titulo`, `legenda`.
-- Conectores: `sincrono`, `assincrono`, `bidirecional`, `passo_seguinte`, `anotacao_seta`, `acesso_banco`,
+- Conectores: `sincrono`, `assincrono`, `bidirecional`, `passo_seguinte`, `anotacao_seta`, `acesso_dado`,
   `relacao`, todos `(d, a, b, rotulo="", de=None, para=None, via=(), curva=False)`. O lado de saída e de
   chegada se escolhe sozinho; force com `de="s"`, `para="w"` (ou `("s", 0.3)`, o lado e a fração
   dele). `via=[(x, y), ...]` dá pontos intermediários, e os cotovelos saem retos (`curva=True` os
@@ -146,8 +146,14 @@ rf.salvar_cena(d, "meu.excalidraw")
   largura 3 (a do síncrono) e ponta. Serve ao passo de um fluxo (o que vem depois) e à transição de um diagrama de
   estados; não é chamada. O azul é escuro de propósito, para ler-se como linha e não se confundir com o `AZUL` claro
   de preenchimento do serviço.
+- **Acesso a dado:** `acesso_dado` é o laranja grosso, para banco, pasta, arquivo e volume; a forma na outra ponta
+  diz o que é (`banco` ou `tabela`, `volume`, `documento` para arquivo). A ponta segue o dado: em `acesso_dado(d, a, b)`
+  o dado vai de `a` para `b` e a ponta fica em `b`. Leitura aponta para o processo (`acesso_dado(d, armazenamento,
+  processo)`), gravação para o armazenamento (`acesso_dado(d, processo, armazenamento)`), e `le_e_grava=True` põe
+  ponta nas duas extremidades. A legenda diz "Acesso a dado (a ponta segue o dado)". O nome antigo, `acesso_banco`
+  (função, e chave em `itens` da legenda), continua valendo e desenha o mesmo.
 - **Traço novo:** os cinco traços (cheio preto síncrono, pontilhado preto assíncrono, cheio azul passo seguinte,
-  cinza tracejado relação, laranja acesso ao banco) têm sentido fixo. Outro traço se declara uma vez, com nome e sentido, e se
+  cinza tracejado relação, laranja acesso a dado) têm sentido fixo. Outro traço se declara uma vez, com nome e sentido, e se
   usa como um conector:
 
   ```python
@@ -162,7 +168,7 @@ rf.salvar_cena(d, "meu.excalidraw")
   nome; o declarado e não usado fica de fora. Com a lista explícita de `legenda`, o traço entra como item (`t`, ou
   `(t, "texto")`).
 - **Legenda:** o gerador registra cada forma e cada conector fixo que desenha no `Doc`, e a legenda sem lista mostra
-  exatamente esses tipos: os traços primeiro (síncrono, assíncrono, bidirecional, passo seguinte, acesso ao banco, relação, depois
+  exatamente esses tipos: os traços primeiro (síncrono, assíncrono, bidirecional, passo seguinte, acesso a dado, relação, depois
   os declarados), depois as formas, na ordem de `TEXTO_LEGENDA` (o texto padrão de cada tipo, em `gerador.py`).
   Fronteiras (`quantum`, `host`) entram quando usadas; título, anotação, `anotacao_seta`, marcadores, estrela,
   schema e camadas não têm amostra e ficam de fora. A `tabela` entra como "Tabela", logo depois do banco. Na `Grade`, `g.legenda()` é montada no `montar()` e já
@@ -194,7 +200,7 @@ a = g.peca(rf.servico, 2, 1, rotulo="Pedidos")
 b = g.peca(rf.banco, 2, 2, rotulo="Banco")
 nota = g.peca(rf.anotacao, 3, 1, texto="Texto da nota")           # a anotação também ocupa célula
 g.fronteira(rf.quantum, [a, b], "contexto")
-rf.sincrono(d, ui, a); rf.acesso_banco(d, a, b); rf.anotacao_seta(d, nota, a)
+rf.sincrono(d, ui, a); rf.acesso_dado(d, a, b); rf.anotacao_seta(d, nota, a)
 g.legenda(pos="baixo-esq")                     # "baixo-esq", "baixo-dir" ou "dir"; legenda fora da grade
 g.montar()
 rf.salvar_cena(d, "meu.excalidraw")
@@ -229,7 +235,7 @@ rf.salvar_cena(d, "meu.excalidraw")
   fronteiras, com o passo das aninhadas e o rótulo no topo, e o texto solto de `pos_rotulo="cima"`) também conta:
   a grade desce o que faltar para esse ponto ficar `FOLGA_TITULO` (30 px) abaixo do fim do título, e sem nada
   acima o vão é o de 50 px.
-- **Setas:** os conectores (`sincrono`, `assincrono`, `bidirecional`, `passo_seguinte`, `acesso_banco`, `relacao`,
+- **Setas:** os conectores (`sincrono`, `assincrono`, `bidirecional`, `passo_seguinte`, `acesso_dado`, `relacao`,
   `anotacao_seta`) aceitam peças no lugar das formas; a rota padrão é a de sempre (reta, um cotovelo ou um
   degrau em Z, sempre com cotovelo reto), e `de=`/`para=` com a fração do lado também. Com uma fração só
   (`para=("s", 0.25)`), a outra ponta acompanha a mesma linha se ela cair dentro da forma. Com peças, o

@@ -35,7 +35,7 @@ g.fronteira(rf.quantum, [fila, worker], "Assíncrono: depois da resposta")
 # Setas entre peças (o gerador as desenha em montar()). O rótulo diz a intenção; o protocolo, na 2ª linha.
 rf.sincrono(d, cliente, web, rotulo="faz o pedido")
 rf.sincrono(d, web, api, rotulo="POST /pedidos\nHTTPS")
-rf.acesso_banco(d, api, banco, rotulo="grava o pedido")
+rf.acesso_dado(d, api, banco, rotulo="grava o pedido")   # a ponta segue o dado: grava, aponta para o banco
 rf.assincrono(d, api, fila, rotulo="publica\npedido criado")
 rf.assincrono(d, fila, worker, rotulo="entrega")
 rf.sincrono(d, worker, gateway, rotulo="cobra\nHTTPS")

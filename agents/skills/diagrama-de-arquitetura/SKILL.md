@@ -93,8 +93,15 @@ estão abaixo descem retas.
   `assincrono`; cheio azul escuro `passo_seguinte` (o que vem depois num fluxo, ou a
   transição de um diagrama de estados; não é chamada: para chamada entre duas
   peças, `sincrono`); cinza tracejado `relacao` (o que não é chamada: montagem,
-  dependência opcional); laranja `acesso_banco`. A seta fina `anotacao_seta` liga a
+  dependência opcional); laranja `acesso_dado`. A seta fina `anotacao_seta` liga a
   nota ao que ela comenta.
+- **Acesso a dado** (o laranja): vale para banco, pasta, arquivo e volume, e a forma
+  na outra ponta diz o que é (`banco` ou `tabela`, `volume` para pasta ou volume,
+  `documento` para arquivo). A ponta segue o dado, e `acesso_dado(d, a, b)` põe a
+  ponta em `b`: leitura aponta para o processo (`acesso_dado(d, armazenamento,
+  processo)`), gravação para o armazenamento (`acesso_dado(d, processo,
+  armazenamento)`), e quem lê e grava leva ponta dupla (`le_e_grava=True`). O nome
+  `acesso_banco` ainda funciona.
 - **Traço novo:** declare-o com nome e sentido, e use-o como um conector:
   `opcional = rf.traco(d, "opcional", "etapa que pode não rodar", estilo="dotted", cor=rf.CINZA_SETA)`
   e `opcional(d, a, b, rotulo="notifica")`. Ele entra sozinho na legenda, com o
@@ -115,7 +122,7 @@ estão abaixo descem retas.
 
 1. O título diz o quê e o escopo; o subtítulo é a pergunta.
 2. Todo elemento tem nome, e o de software diz o tipo ou a tecnologia.
-3. Toda seta de chamada e de acesso ao banco tem rótulo, com a intenção ("grava o
+3. Toda seta de chamada e de acesso a dado tem rótulo, com a intenção ("grava o
    pedido"); o protocolo vai na segunda linha (`"POST /pedidos\nHTTPS"`). A ponta
    mostra a direção, e o rótulo concorda com ela.
 4. A cor nunca é o único sinal: a forma ou o traço diz o mesmo.

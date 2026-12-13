@@ -2595,7 +2595,7 @@
      82.0
     ]
    ],
-   "startArrowhead": null,
+   "startArrowhead": "triangle",
    "endArrowhead": "triangle",
    "startBinding": {
     "elementId": "m21",
@@ -2661,7 +2661,7 @@
    "type": "rectangle",
    "x": 901.76,
    "y": 129.0,
-   "width": 299,
+   "width": 379,
    "height": 466,
    "angle": 0,
    "strokeColor": "#000000",
@@ -2696,7 +2696,7 @@
   {
    "id": "m59",
    "type": "text",
-   "x": 1012.28,
+   "x": 1052.28,
    "y": 141.0,
    "width": 77.96,
    "height": 25.0,
@@ -2864,7 +2864,7 @@
    "type": "text",
    "x": 987.76,
    "y": 221.0,
-   "width": 121.44,
+   "width": 275.41,
    "height": 20.0,
    "angle": 0,
    "strokeColor": "#000000",
@@ -2887,8 +2887,8 @@
    "updated": 1,
    "link": null,
    "locked": false,
-   "text": "Acesso ao banco",
-   "originalText": "Acesso ao banco",
+   "text": "Acesso a dado (a ponta segue o dado)",
+   "originalText": "Acesso a dado (a ponta segue o dado)",
    "fontSize": 16,
    "fontFamily": 6,
    "textAlign": "left",
