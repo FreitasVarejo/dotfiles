@@ -9,6 +9,7 @@ import importlib.util
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -1138,6 +1139,22 @@ class CabecalhoDeColuna(unittest.TestCase):
         g.legenda()
         g.montar()
         self.assertEqual(LegendaDoQueFoiUsado.textos(d), ["Passo seguinte", "Serviço", "Estado"])
+        # a posição: alinhada à esquerda da cena e a 60 px do fim das peças, com ou sem cabeçalho
+        def caixa_da_legenda(d):
+            t = self.texto(d, "Legenda")
+            return [e for e in d.els if e["id"] == t["containerId"]][0]
+        fim = max(p.caixa[1] + p.caixa[3] for p in g.pecas)
+        self.assertEqual((caixa_da_legenda(d)["x"], caixa_da_legenda(d)["y"]), (g.x, fim + 60))
+        d2, g2 = nova()
+        g2.peca(rf.estado, 1, 1, rotulo="A")
+        g2.peca(rf.servico, 1, 2, rotulo="B")
+        g2.peca(rf.estado, 2, 1, rotulo="C")
+        g2.peca(rf.servico, 3, 1, rotulo="D")
+        rf.passo_seguinte(d2, g2.pecas[0], g2.pecas[1])
+        g2.legenda()
+        g2.montar()
+        fim2 = max(p.caixa[1] + p.caixa[3] for p in g2.pecas)
+        self.assertEqual((caixa_da_legenda(d2)["x"], caixa_da_legenda(d2)["y"]), (g2.x, fim2 + 60))
 
     # -- a linha some onde uma seta corre paralela e perto dela
 
@@ -1185,8 +1202,8 @@ class CabecalhoDeColuna(unittest.TestCase):
         abaixo = [i for i, _ in daqui if i >= yb]
         # a linha acima termina a 6 px do começo do trecho, ou antes (um rótulo pode ter cortado mais cedo)
         self.assertTrue(acima and max(acima) <= ya - rf.FOLGA_CORTE_SETA + 0.01)
-        if abaixo:
-            self.assertGreaterEqual(min(abaixo), yb + rf.FOLGA_CORTE_SETA - 0.01)
+        self.assertTrue(abaixo, "a linha devia voltar depois do trecho da seta")
+        self.assertGreaterEqual(min(abaixo), yb + rf.FOLGA_CORTE_SETA - 0.01)
 
     def test_seta_vertical_a_8_px_ou_mais_da_linha_nao_corta_nada(self):
         d, g = nova()
@@ -1234,9 +1251,27 @@ class CabecalhoDeColuna(unittest.TestCase):
         d2, _ = self.cena_do_ramo_nao()
         self.assertEqual(d1.els, d2.els)
 
-    def test_a_legenda_e_o_resto_nao_mudam_com_o_corte(self):
-        d, g = self.cena_do_ramo_nao()
-        self.assertEqual(len([e for e in d.els if e["type"] == "text" and e["text"] == "O script"]), 1)
+    def test_a_legenda_e_as_pecas_saem_iguais_com_o_corte_e_sem_ele(self):
+        def sem_linhas(d):
+            return [(e["type"], e["x"], e["y"], e["width"], e["height"], e.get("text"))
+                    for e in d.els if not (e["type"] == "line" and e["strokeColor"] == rf.COR_LINHA_COLUNA)]
+
+        def monta(corta):
+            with mock.patch.object(rf, "PERTO_DA_LINHA", rf.PERTO_DA_LINHA if corta else 0):
+                d, g = nova()
+                g.cabecalho(1, "O script")
+                g.cabecalho(2, "O GitHub")
+                a = g.peca(rf.estado, 1, 2, rotulo="checks")
+                p = g.peca(rf.parada, 2, 1, rotulo="PR vermelha")
+                rf.passo_seguinte(d, a, p, rotulo="não", de="w", para="e")
+                g.legenda()
+                g.montar()
+            return d
+        com, sem = monta(True), monta(False)
+        def comprimento(d):
+            return sum(e["height"] for e in d.els if e["type"] == "line" and e["strokeColor"] == rf.COR_LINHA_COLUNA)
+        self.assertLess(comprimento(com), comprimento(sem) - 1)   # o corte só encurta a linha, e encurtou de fato
+        self.assertEqual(sem_linhas(com), sem_linhas(sem))        # nada do resto muda: peças, setas, rótulos e legenda
 
 
 class LegendaDoQueFoiUsado(unittest.TestCase):
