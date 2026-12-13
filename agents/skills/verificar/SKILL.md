@@ -6,9 +6,6 @@ background: false
 allowed-tools:
   - Bash(~/.claude/skills/verificar/scripts/portoes)
   - Bash(~/.claude/skills/verificar/scripts/portoes *)
-  - Bash(git -C * diff *)
-  - Bash(git -C * status *)
-  - Bash(git -C * log *)
   - Bash(git diff *)
   - Bash(git status *)
   - Bash(git log *)
@@ -31,7 +28,8 @@ Você não escreveu esta mudança e não a conserta: confere e relata. Pronto n�
      que está sujo.
 2. **Diff.** Leia `git diff HEAD` e os não rastreados que o script listou, com as
    checagens de [reference.md](reference.md). Com `--desde`, o diff a ler é
-   `git diff <base>...HEAD`; com raiz, `git -C <raiz> ...`. Teste verde não
+   `git diff <base>...HEAD`; com raiz, rode o git de dentro dela
+   (`cd <raiz> && git diff ...`). Teste verde não
    basta: um teste afrouxado também fica verde.
 3. **Git.** Branch, o que está commitado e o que não está.
 4. **À mão.** Se o diff mexe no que só um humano vê (tela, efeito de deploy ou de
