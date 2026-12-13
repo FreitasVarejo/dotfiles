@@ -6,12 +6,12 @@ import readline from "node:readline";
 import { execFile, spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import net from "node:net";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-const VERSAO = "2.0.0";
+const VERSAO = "3.0.0";
 const PLAYWRIGHT_VERSAO = "1.63.0";
 const SOCK = `evidencia-${process.pid}`; // um servidor tmux por execução: duas capturas não se derrubam
 const MIN_PNG = 5000;
@@ -102,6 +102,8 @@ function lerAlvo(v) {
 
 const ehLista = (v) => Array.isArray(v) && v.every((x) => typeof x === "string");
 const umaLinha = (v) => typeof v === "string" && v.trim() !== "" && !/[\r\n]/.test(v);
+// Os campos da legenda de uma evidência, como vão para o manifest: a Afirmação (`legenda`, ou null fora do roteiro), o Onde conferir e o Não prova, só se houver.
+const comLegenda = ({ legenda, onde, naoProva }) => ({ legenda: legenda ?? null, ...(onde ? { onde } : {}), ...(naoProva ? { naoProva } : {}) });
 
 const urlValida = (v) => { try { return Boolean(new URL(v)); } catch { return false; } };
 const statusOk = (n) => Number.isInteger(n) && n >= 100 && n <= 599;
@@ -173,7 +175,9 @@ function validarAlvo(alvo) {
 
 const METODOS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"];
 const COM_CORPO = ["POST", "PUT", "PATCH", "DELETE"];
-const CHAVES_ROTEIRO = ["rotulo", "chamadas", "legendaChamadas", "mostraChamadas", "rotas", "loki", "paineis"];
+const CHAVES_ROTEIRO = ["rotulo", "chamadas", "legendaChamadas", "ondeChamadas", "naoProvaChamadas", "afirmacoesApi", "rotas", "loki", "paineis"];
+const CHAVES_GRUPO = ["legenda", "onde", "naoProva", "chamadas"];
+const CHAVES_CHAMADA = ["metodo", "caminho", "corpo", "fx", "grep", "anonima", "esperado"];
 
 function lerRoteiro(arq) {
   const p = expandir(arq);
@@ -191,12 +195,13 @@ const mesmaOrigem = (resolvida, base) => {
   try { return new URL(resolvida).origin === new URL(base).origin; } catch { return false; }
 };
 
-const lista = (v) => (v === undefined || v === null ? [] : v);
+// Valor que não é lista já tem o seu erro de uso ("deve ser uma lista"): aqui vira lista vazia, para o resto da validação não cair.
+const lista = (v) => (Array.isArray(v) ? v : []);
 
 // ---------- passos do roteiro (funções puras: testáveis sem navegador) ----------
 const VERBOS = ["clicar", "preencher", "selecionar", "tecla", "apagarCookies", "esperar"];
 const CLICAVEIS = ["button", "link", "tab", "menuitem", "checkbox", "radio", "switch", "option"];
-const CHAVES_ROTA = ["rota", "legenda", "mostra", "bloquear", "urlEsperada", "passos", "seletor", "args"];
+const CHAVES_ROTA = ["rota", "legenda", "onde", "naoProva", "bloquear", "urlEsperada", "passos", "seletor", "args"];
 const MARCADORES_DO_COMANDO = ["{url}", "{rota}", "{seletor}", "{saida}"];
 const TETO_PASSO = 5000;
 const semBarraFinal = (c) => (c.length > 1 ? c.replace(/\/+$/, "") : c);
@@ -276,7 +281,7 @@ function planejar(alvo, opts, roteiro) {
   const p = validarAlvo(alvo);
   const nome = alvo.nome;
   const g = alvo.grafana ?? null;
-  const plano = { rotulo: null, chamadas: [], legendaChamadas: null, mostraChamadas: null, commit: null, referencia: null, rotas: [], loki: [], paineis: [] };
+  const plano = { rotulo: null, chamadas: [], grupos: [], commit: null, referencia: null, rotas: [], loki: [], paineis: [] };
 
   for (const f of ["commit", "referencia"]) {
     if (opts[f] === undefined) continue;
@@ -284,12 +289,12 @@ function planejar(alvo, opts, roteiro) {
     else p.push(`--${f} deve ser texto de uma linha, sem quebra de linha`);
   }
   const comRoteiro = opts.roteiro !== undefined; // roteiro null (ou lista, número...) é roteiro, e inválido
-  const chavesDoItem = (onde, obj, validas) => {
-    for (const k of Object.keys(obj)) if (!validas.includes(k)) p.push(`${onde}: chave desconhecida "${k}" (valem: ${validas.join(", ")})`);
+  const chavesDoItem = (lugar, obj, validas, ignorar = []) => {
+    for (const k of Object.keys(obj)) if (!validas.includes(k) && !ignorar.includes(k)) p.push(`${lugar}: chave desconhecida "${k}" (valem: ${validas.join(", ")})`);
   };
-  const semQuebra = (onde, k, v) => {
+  const semQuebra = (lugar, k, v) => {
     if (v === undefined) return null;
-    if (typeof v !== "string" || v === "" || /[\r\n]/.test(v)) { p.push(`${onde}: "${k}" deve ser texto de uma linha, sem quebra de linha`); return null; }
+    if (typeof v !== "string" || v === "" || /[\r\n]/.test(v)) { p.push(`${lugar}: "${k}" deve ser texto de uma linha, sem quebra de linha`); return null; }
     return v;
   };
   if (comRoteiro) {
@@ -301,181 +306,223 @@ function planejar(alvo, opts, roteiro) {
       roteiro = {};
     }
     for (const k of Object.keys(roteiro)) {
-      if (!CHAVES_ROTEIRO.includes(k)) p.push(`roteiro: chave desconhecida "${k}" (valem: ${CHAVES_ROTEIRO.join(", ")})`);
+      if (!CHAVES_ROTEIRO.includes(k) && k !== "mostraChamadas") p.push(`roteiro: chave desconhecida "${k}" (valem: ${CHAVES_ROTEIRO.join(", ")})`);
     }
-    for (const k of ["chamadas", "rotas", "loki", "paineis"]) {
+    for (const k of ["chamadas", "afirmacoesApi", "rotas", "loki", "paineis"]) {
       if (roteiro[k] !== undefined && roteiro[k] !== null && !Array.isArray(roteiro[k])) p.push(`roteiro.${k}: deve ser uma lista`);
     }
     if (roteiro.rotulo !== undefined && roteiro.rotulo !== null && !umaLinha(roteiro.rotulo)) p.push("roteiro.rotulo: deve ser texto de uma linha");
     plano.rotulo = roteiro.rotulo ?? null;
-    if (roteiro.legendaChamadas !== undefined && roteiro.legendaChamadas !== null) {
-      if (umaLinha(roteiro.legendaChamadas)) plano.legendaChamadas = roteiro.legendaChamadas.trim();
-      else p.push("roteiro.legendaChamadas: deve ser texto de uma linha, sem quebra de linha");
-    }
-    if (roteiro.mostraChamadas !== undefined && roteiro.mostraChamadas !== null) {
-      if (umaLinha(roteiro.mostraChamadas)) plano.mostraChamadas = roteiro.mostraChamadas.trim();
-      else p.push("roteiro.mostraChamadas: deve ser texto de uma linha, sem quebra de linha");
-    }
   } else {
     plano.rotulo = opts.rotulo ?? null;
   }
 
-  const legendaDe = (onde, v) => {
-    if (v === undefined || v === null) return null;
-    if (!umaLinha(v)) { p.push(`${onde}: legenda deve ser texto de uma linha, sem quebra de linha`); return null; }
+  // Os campos da legenda de um item: `legenda` (a Afirmação) e `onde` (Onde conferir) obrigatórios, `naoProva` opcional, os três de uma
+  // linha. O script confere presença e forma, não o conteúdo. `ref(k)` diz de onde o problema fala (o item, ou a chave do topo do roteiro).
+  const DICAS = {
+    legenda: "a Afirmação: o que o revisor verifica, numa linha",
+    onde: "o Onde conferir: o campo ou a saída do print, o valor esperado e o valor que provaria o contrário, numa linha",
+  };
+  const campo = (ref, k, v, obrigatorio) => {
+    if (v === undefined || v === null) {
+      if (obrigatorio) p.push(`${ref(k)} é obrigatório (${DICAS[obrigatorio]})`);
+      return null;
+    }
+    if (!umaLinha(v)) { p.push(`${ref(k)} deve ser texto de uma linha, sem quebra de linha`); return null; }
     return v.trim();
   };
+  const camposDaLegenda = (ref, x, nomes = { legenda: "legenda", onde: "onde", naoProva: "naoProva" }, { exigir = true, titulo } = {}) => {
+    const legenda = campo(ref, nomes.legenda, x[nomes.legenda] ?? titulo, exigir && "legenda");
+    const onde = campo(ref, nomes.onde, x[nomes.onde], exigir && "onde");
+    const naoProva = campo(ref, nomes.naoProva, x[nomes.naoProva], false);
+    return { legenda, onde, naoProva };
+  };
+  const itemRef = (lugar) => (k) => `${lugar}: ${k}`;
+  const topoRef = (k) => `roteiro.${k}`;
+  // `mostra` e `mostraChamadas` saíram: o script não escreve mais texto de legenda.
+  const mostraSaiu = (ref, x, k, legenda, onde, naoProva) => {
+    if (x[k] !== undefined) p.push(`${ref(k)} saiu: escreva "${legenda}" (a Afirmação) e "${onde}" (o Onde conferir); o que o print não prova vai em "${naoProva}"`);
+  };
+  const mostraDoItem = (lugar, x) => mostraSaiu(itemRef(lugar), x, "mostra", "legenda", "onde", "naoProva");
 
   // --- chamadas ---
-  let chamadas;
+  // Cada chamada vai para um grupo: o que tem a sua Afirmação, o seu Onde conferir e a sua captura de terminal. `chamadas` é a lista
+  // de todas, na ordem global (a que `chamada` do Loki conta, a partir de 1); `grupos`, onde cada grupo começa e termina nela.
+  const lerChamada = (c, lugar) => {
+    if (typeof c !== "object" || c === null || Array.isArray(c)) { p.push(`${lugar}: deve ser { "metodo", "caminho" }`); return null; }
+    chavesDoItem(lugar, c, CHAVES_CHAMADA);
+    if (c.esperado !== undefined && !esperadoOk(c.esperado)) p.push(`${lugar}: "esperado" deve ser inteiro de 100 a 599 ou lista deles`);
+    if (c.fx !== undefined && c.grep !== undefined) p.push(`${lugar}: "fx" e "grep" não se misturam (um filtro por chamada)`);
+    if (c.anonima !== undefined && typeof c.anonima !== "boolean") p.push(`${lugar}: "anonima" deve ser true ou false`);
+    return { lugar, metodo: String(c.metodo ?? "GET").toUpperCase(), caminho: c.caminho, corpo: c.corpo, fx: semQuebra(lugar, "fx", c.fx), grep: semQuebra(lugar, "grep", c.grep), anonima: c.anonima === true, esperado: c.esperado };
+  };
+  const chamadas = [];
+  const grupos = [];
+  const novoGrupo = (legenda, lista) => {
+    const inicio = chamadas.length;
+    chamadas.push(...lista);
+    grupos.push({ ...legenda, inicio, fim: chamadas.length });
+  };
   if (comRoteiro) {
-    chamadas = lista(roteiro.chamadas).map((c, i) => {
-      const onde = `roteiro.chamadas[${i}]`;
-      if (typeof c !== "object" || c === null || Array.isArray(c)) { p.push(`${onde}: deve ser { "metodo", "caminho" }`); return null; }
-      chavesDoItem(onde, c, ["metodo", "caminho", "corpo", "fx", "grep", "anonima", "esperado"]);
-      if (c.esperado !== undefined && !esperadoOk(c.esperado)) p.push(`${onde}: "esperado" deve ser inteiro de 100 a 599 ou lista deles`);
-      if (c.fx !== undefined && c.grep !== undefined) p.push(`${onde}: "fx" e "grep" não se misturam (um filtro por chamada)`);
-      if (c.anonima !== undefined && typeof c.anonima !== "boolean") p.push(`${onde}: "anonima" deve ser true ou false`);
-      return { onde, metodo: String(c.metodo ?? "GET").toUpperCase(), caminho: c.caminho, corpo: c.corpo, fx: semQuebra(onde, "fx", c.fx), grep: semQuebra(onde, "grep", c.grep), anonima: c.anonima === true, esperado: c.esperado };
-    });
+    const curta = ["legendaChamadas", "ondeChamadas", "naoProvaChamadas", "mostraChamadas"];
+    const temCurta = (Array.isArray(roteiro.chamadas) && roteiro.chamadas.length > 0) || curta.some((k) => roteiro[k] !== undefined && roteiro[k] !== null);
+    const temLista = roteiro.afirmacoesApi !== undefined && roteiro.afirmacoesApi !== null;
+    if (temLista && temCurta) p.push('roteiro.afirmacoesApi não se mistura com a forma curta (chamadas, legendaChamadas, ondeChamadas, naoProvaChamadas): use uma das duas formas, uma afirmação por grupo de chamadas');
+    if (temLista) {
+      lista(roteiro.afirmacoesApi).forEach((g, i) => {
+        const lugar = `roteiro.afirmacoesApi[${i}]`;
+        if (typeof g !== "object" || g === null || Array.isArray(g)) { p.push(`${lugar}: deve ser { "legenda", "onde", "chamadas" }`); return; }
+        chavesDoItem(lugar, g, CHAVES_GRUPO, ["mostra"]);
+        mostraDoItem(lugar, g);
+        const legenda = camposDaLegenda(itemRef(lugar), g);
+        if (!Array.isArray(g.chamadas) || g.chamadas.length === 0) { p.push(`${lugar}: "chamadas" deve ser uma lista não vazia de { "metodo", "caminho" }`); return; }
+        novoGrupo(legenda, g.chamadas.map((c, j) => lerChamada(c, `${lugar}.chamadas[${j}]`)).filter(Boolean));
+      });
+    } else if (temCurta) {
+      mostraSaiu(topoRef, roteiro, "mostraChamadas", "legendaChamadas", "ondeChamadas", "naoProvaChamadas");
+      const legenda = camposDaLegenda(topoRef, roteiro, { legenda: "legendaChamadas", onde: "ondeChamadas", naoProva: "naoProvaChamadas" });
+      const todas = lista(roteiro.chamadas);
+      if (!todas.length) p.push('roteiro.legendaChamadas, roteiro.ondeChamadas e roteiro.naoProvaChamadas só valem com "chamadas"');
+      else novoGrupo(legenda, todas.map((c, i) => lerChamada(c, `roteiro.chamadas[${i}]`)).filter(Boolean));
+    }
   } else if (opts.chamada?.length) {
-    chamadas = opts.chamada.map((c, i) => {
+    novoGrupo({ legenda: null }, opts.chamada.map((c, i) => {
       const [metodo, caminho, esp, ...resto] = c.trim().split(/\s+/);
-      const onde = `--chamada #${i + 1}`;
-      if (!caminho || resto.length || (esp !== undefined && !(/^\d{3}$/.test(esp) && statusOk(Number(esp))))) { p.push(`${onde}: use "METODO /caminho [status esperado]"`); return null; }
-      return { onde, metodo: metodo.toUpperCase(), caminho, ...(esp !== undefined ? { esperado: Number(esp) } : {}) };
-    });
+      const lugar = `--chamada #${i + 1}`;
+      if (!caminho || resto.length || (esp !== undefined && !(/^\d{3}$/.test(esp) && statusOk(Number(esp))))) { p.push(`${lugar}: use "METODO /caminho [status esperado]"`); return null; }
+      return { lugar, metodo: metodo.toUpperCase(), caminho, ...(esp !== undefined ? { esperado: Number(esp) } : {}) };
+    }).filter(Boolean));
   } else if (alvo.api?.chamadasPadrao && !opts.painel) {
-    chamadas = alvo.api.chamadasPadrao.map((c, i) => {
-      const onde = `api.chamadasPadrao[${i}]`;
-      if (typeof c !== "object" || c === null) { p.push(`${onde}: deve ser { "metodo", "caminho" }`); return null; }
-      return { onde, metodo: String(c.metodo ?? "GET").toUpperCase(), caminho: c.caminho, fx: c.fx ?? null, grep: c.grep ?? null, anonima: c.anonima === true, esperado: c.esperado };
-    });
-  } else {
-    chamadas = [];
+    novoGrupo({ legenda: null }, alvo.api.chamadasPadrao.map((c, i) => {
+      const lugar = `api.chamadasPadrao[${i}]`;
+      if (typeof c !== "object" || c === null) { p.push(`${lugar}: deve ser { "metodo", "caminho" }`); return null; }
+      return { lugar, metodo: String(c.metodo ?? "GET").toUpperCase(), caminho: c.caminho, fx: c.fx ?? null, grep: c.grep ?? null, anonima: c.anonima === true, esperado: c.esperado };
+    }).filter(Boolean));
   }
-  chamadas = chamadas.filter(Boolean);
   if (chamadas.length && !alvo.api) p.push(`o alvo "${nome}" não tem api: não há como fazer chamadas`);
   for (const c of chamadas) {
-    if (!METODOS.includes(c.metodo)) p.push(`${c.onde}: método "${c.metodo}" desconhecido`);
-    if (!caminhoOk(c.caminho)) { p.push(`${c.onde}: caminho deve ser texto começando por uma única "/" (recebi ${JSON.stringify(c.caminho)})`); continue; }
+    if (!METODOS.includes(c.metodo)) p.push(`${c.lugar}: método "${c.metodo}" desconhecido`);
+    if (!caminhoOk(c.caminho)) { p.push(`${c.lugar}: caminho deve ser texto começando por uma única "/" (recebi ${JSON.stringify(c.caminho)})`); continue; }
     if (alvo.api && urlValida(alvo.api.base) && !mesmaOrigem(alvo.api.base.replace(/\/+$/, "") + c.caminho, alvo.api.base)) {
-      p.push(`${c.onde}: caminho ${c.caminho} sairia da origem de api.base (${alvo.api.base})`);
+      p.push(`${c.lugar}: caminho ${c.caminho} sairia da origem de api.base (${alvo.api.base})`);
       continue;
     }
-    if (c.corpo !== undefined && !COM_CORPO.includes(c.metodo)) p.push(`${c.onde}: ${c.metodo} não leva corpo`);
+    if (c.corpo !== undefined && !COM_CORPO.includes(c.metodo)) p.push(`${c.lugar}: ${c.metodo} não leva corpo`);
     const a = alvo.api;
     if (!a) continue;
     if (a.metodosPermitidos && !a.metodosPermitidos.map((m) => m.toUpperCase()).includes(c.metodo)) {
-      p.push(`${c.onde}: ${c.metodo} ${c.caminho} recusado: o alvo "${nome}" só permite os métodos [${a.metodosPermitidos.join(", ")}] (api.metodosPermitidos)`);
+      p.push(`${c.lugar}: ${c.metodo} ${c.caminho} recusado: o alvo "${nome}" só permite os métodos [${a.metodosPermitidos.join(", ")}] (api.metodosPermitidos)`);
     }
     if (a.caminhosPermitidos && !a.caminhosPermitidos.includes(c.caminho)) {
-      p.push(`${c.onde}: ${c.metodo} ${c.caminho} recusado: o alvo "${nome}" só permite os caminhos [${a.caminhosPermitidos.join(", ")}] (api.caminhosPermitidos)`);
+      p.push(`${c.lugar}: ${c.metodo} ${c.caminho} recusado: o alvo "${nome}" só permite os caminhos [${a.caminhosPermitidos.join(", ")}] (api.caminhosPermitidos)`);
     }
   }
   plano.chamadas = chamadas.map(({ metodo, caminho, corpo, fx, grep, anonima, esperado }) => ({
     metodo, caminho, ...(corpo !== undefined ? { corpo } : {}), ...(fx ? { fx } : {}), ...(grep ? { grep } : {}), ...(anonima ? { anonima } : {}),
     ...(esperado !== undefined ? { esperado } : {}),
   }));
+  plano.grupos = grupos;
   if (opts.painel && plano.chamadas.length) p.push("--painel (captura de um painel do tmux) não se mistura com chamadas");
 
   // --- rotas ---
   let rotas;
   if (comRoteiro) {
     rotas = lista(roteiro.rotas).map((r, i) => {
-      const onde = `roteiro.rotas[${i}]`;
-      if (typeof r === "string") return { rota: r, legenda: null, onde };
+      const lugar = `roteiro.rotas[${i}]`;
+      if (typeof r === "string") {
+        p.push(`${lugar}: o item em texto puro não vale: use { "rota": ${aspas(r)}, "legenda": "<a Afirmação>", "onde": "<o Onde conferir>" }`);
+        return { rota: r, legenda: null, lugar };
+      }
       if (r && typeof r === "object" && !Array.isArray(r)) {
-        chavesDoItem(onde, r, CHAVES_ROTA);
-        const item = { rota: r.rota, legenda: legendaDe(onde, r.legenda), onde };
-        const mostra = semQuebra(onde, "mostra", r.mostra);
-        if (mostra) item.mostra = mostra.trim();
+        chavesDoItem(lugar, r, CHAVES_ROTA, ["mostra"]);
+        mostraDoItem(lugar, r);
+        const item = { rota: r.rota, ...camposDaLegenda(itemRef(lugar), r), lugar };
         const comComando = Boolean(alvo.frontend?.comando);
         if (comComando) {
           for (const k of ["passos", "bloquear"]) {
-            if (r[k] !== undefined) p.push(`${onde}: "${k}" só vale no caminho nativo; o alvo "${nome}" delega a tela a um comando (frontend.comando): leve os passos no comando, com "args"`);
+            if (r[k] !== undefined) p.push(`${lugar}: "${k}" só vale no caminho nativo; o alvo "${nome}" delega a tela a um comando (frontend.comando): leve os passos no comando, com "args"`);
           }
         }
         if (r.seletor !== undefined) {
-          if (!comComando) p.push(`${onde}: "seletor" só vale quando o alvo delega a tela a um comando (frontend.comando)`);
-          else { const sel = semQuebra(onde, "seletor", r.seletor); if (sel) item.seletor = sel.trim(); }
+          if (!comComando) p.push(`${lugar}: "seletor" só vale quando o alvo delega a tela a um comando (frontend.comando)`);
+          else { const sel = semQuebra(lugar, "seletor", r.seletor); if (sel) item.seletor = sel.trim(); }
         }
         if (r.args !== undefined) {
-          if (!comComando) p.push(`${onde}: "args" só vale quando o alvo delega a tela a um comando (frontend.comando)`);
-          else if (!ehLista(r.args) || r.args.some((a) => /[\r\n]/.test(a))) p.push(`${onde}: "args" deve ser lista de strings de uma linha`);
+          if (!comComando) p.push(`${lugar}: "args" só vale quando o alvo delega a tela a um comando (frontend.comando)`);
+          else if (!ehLista(r.args) || r.args.some((a) => /[\r\n]/.test(a))) p.push(`${lugar}: "args" deve ser lista de strings de uma linha`);
           else item.args = r.args;
         }
         if (r.bloquear !== undefined) {
           const b = r.bloquear;
           if (!Array.isArray(b) || b.length === 0 || !b.every((c) => caminhoOk(c) && !/[?#]/.test(c))) {
-            p.push(`${onde}: "bloquear" deve ser uma lista não vazia de caminhos, cada um começando por uma única "/" e sem query`);
+            p.push(`${lugar}: "bloquear" deve ser uma lista não vazia de caminhos, cada um começando por uma única "/" e sem query`);
           } else item.bloquear = b;
         }
         if (r.urlEsperada !== undefined) {
-          if (!caminhoOk(r.urlEsperada) || /[?#]/.test(r.urlEsperada)) p.push(`${onde}: "urlEsperada" deve ser um caminho começando por uma única "/" e sem query`);
+          if (!caminhoOk(r.urlEsperada) || /[?#]/.test(r.urlEsperada)) p.push(`${lugar}: "urlEsperada" deve ser um caminho começando por uma única "/" e sem query`);
           else item.urlEsperada = r.urlEsperada;
         }
         if (r.passos !== undefined) {
-          validarPassos(onde, r.passos, p);
+          validarPassos(lugar, r.passos, p);
           if (Array.isArray(r.passos)) item.passos = r.passos;
         }
         return item;
       }
-      p.push(`${onde}: deve ser "/rota" ou { "rota", "legenda", "mostra", "bloquear", "urlEsperada", "passos", "seletor", "args" }`);
+      p.push(`${lugar}: deve ser { ${CHAVES_ROTA.map(aspas).join(", ")} }`);
       return null;
     });
   } else if (opts.rota?.length) {
-    rotas = opts.rota.map((r, i) => ({ rota: r, legenda: null, onde: `--rota #${i + 1}` }));
+    rotas = opts.rota.map((r, i) => ({ rota: r, legenda: null, lugar: `--rota #${i + 1}` }));
   } else if (alvo.frontend) {
-    rotas = (alvo.frontend.rotas ?? ["/"]).map((r, i) => ({ rota: r, legenda: null, onde: `frontend.rotas[${i}]` }));
+    rotas = (alvo.frontend.rotas ?? ["/"]).map((r, i) => ({ rota: r, legenda: null, lugar: `frontend.rotas[${i}]` }));
   } else {
     rotas = [];
   }
   rotas = rotas.filter(Boolean);
   if (rotas.length && !alvo.frontend) p.push(`o alvo "${nome}" não tem frontend: não há como capturar rotas`);
   for (const r of rotas) {
-    if (!caminhoOk(r.rota)) { p.push(`${r.onde}: rota deve ser texto começando por uma única "/" (recebi ${JSON.stringify(r.rota)})`); continue; }
+    if (!caminhoOk(r.rota)) { p.push(`${r.lugar}: rota deve ser texto começando por uma única "/" (recebi ${JSON.stringify(r.rota)})`); continue; }
     if (alvo.frontend && urlValida(alvo.frontend.url) && !mesmaOrigem(new URL(r.rota, alvo.frontend.url).href, alvo.frontend.url)) {
-      p.push(`${r.onde}: rota ${r.rota} sairia da origem de frontend.url (${alvo.frontend.url})`);
+      p.push(`${r.lugar}: rota ${r.rota} sairia da origem de frontend.url (${alvo.frontend.url})`);
       continue;
     }
     const perm = alvo.frontend?.rotasPermitidas;
     if (perm && !perm.includes(r.rota)) {
-      p.push(`${r.onde}: rota ${r.rota} recusada: o alvo "${nome}" só permite as rotas [${perm.join(", ")}] (frontend.rotasPermitidas)`);
+      p.push(`${r.lugar}: rota ${r.rota} recusada: o alvo "${nome}" só permite as rotas [${perm.join(", ")}] (frontend.rotasPermitidas)`);
     }
   }
   for (const r of rotas) {
     const perm = alvo.frontend?.rotasPermitidas;
     const entrar = alvo.frontend?.entrar;
     if (r.urlEsperada && perm && !perm.includes(r.urlEsperada) && !(entrar && semBarraFinal(entrar) === semBarraFinal(r.urlEsperada))) {
-      p.push(`${r.onde}: urlEsperada ${r.urlEsperada} recusada: o alvo "${nome}" só permite as rotas [${perm.join(", ")}] e a tela de entrar (frontend.rotasPermitidas, frontend.entrar)`);
+      p.push(`${r.lugar}: urlEsperada ${r.urlEsperada} recusada: o alvo "${nome}" só permite as rotas [${perm.join(", ")}] e a tela de entrar (frontend.rotasPermitidas, frontend.entrar)`);
     }
   }
-  plano.rotas = rotas.map(({ rota, legenda, mostra, bloquear, urlEsperada, passos, seletor, args }) => ({
-    rota, legenda, ...(mostra ? { mostra } : {}), ...(seletor ? { seletor } : {}), ...(args ? { args } : {}), ...(bloquear ? { bloquear } : {}), ...(urlEsperada ? { urlEsperada } : {}), ...(passos ? { passos } : {}),
+  plano.rotas = rotas.map(({ rota, legenda, onde, naoProva, bloquear, urlEsperada, passos, seletor, args }) => ({
+    rota, ...comLegenda({ legenda, onde, naoProva }), ...(seletor ? { seletor } : {}), ...(args ? { args } : {}), ...(bloquear ? { bloquear } : {}), ...(urlEsperada ? { urlEsperada } : {}), ...(passos ? { passos } : {}),
   }));
 
   // --- loki ---
   let consultas;
   if (comRoteiro) {
     consultas = lista(roteiro.loki).map((q, i) => {
-      const onde = `roteiro.loki[${i}]`;
-      if (typeof q !== "object" || q === null || Array.isArray(q)) { p.push(`${onde}: deve ser { "query", "titulo"|"legenda" }`); return null; }
-      chavesDoItem(onde, q, ["query", "titulo", "legenda", "mostra", "chamada", "ausencia", "volume"]);
-      if (typeof q.query !== "string" || q.query.trim() === "") { p.push(`${onde}: falta "query"`); return null; }
-      if (q.chamada !== undefined && !(Number.isInteger(q.chamada) && q.chamada >= 1)) p.push(`${onde}: "chamada" deve ser inteiro a partir de 1 (a posição da chamada em "chamadas")`);
-      if (q.ausencia !== undefined && typeof q.ausencia !== "boolean") p.push(`${onde}: "ausencia" deve ser true ou false`);
+      const lugar = `roteiro.loki[${i}]`;
+      if (typeof q !== "object" || q === null || Array.isArray(q)) { p.push(`${lugar}: deve ser { "query", "titulo"|"legenda" }`); return null; }
+      chavesDoItem(lugar, q, ["query", "titulo", "legenda", "onde", "naoProva", "chamada", "ausencia", "volume"], ["mostra"]);
+      mostraDoItem(lugar, q);
+      if (typeof q.query !== "string" || q.query.trim() === "") { p.push(`${lugar}: falta "query"`); return null; }
+      if (q.chamada !== undefined && !(Number.isInteger(q.chamada) && q.chamada >= 1)) p.push(`${lugar}: "chamada" deve ser inteiro a partir de 1 (a posição da chamada, contando as de todos os grupos de "afirmacoesApi" em ordem)`);
+      if (q.ausencia !== undefined && typeof q.ausencia !== "boolean") p.push(`${lugar}: "ausencia" deve ser true ou false`);
       const ausencia = q.ausencia === true;
       if (ausencia && !(typeof q.volume === "string" && q.volume.trim() !== "" && !/[\r\n]/.test(q.volume))) {
-        p.push(`${onde}: "ausencia" pede "volume": a query de volume do serviço na mesma janela (uma linha), que prova que o serviço estava ativo`);
-      } else if (!ausencia && q.volume !== undefined) p.push(`${onde}: "volume" só vale com "ausencia": true`);
-      else if (ausencia && /\{(trace_id|correlation_id)\}/.test(q.volume)) p.push(`${onde}: "volume" é do serviço inteiro: sem {trace_id} nem {correlation_id}`);
-      const legenda = legendaDe(onde, q.legenda) ?? legendaDe(onde, q.titulo);
-      const mostra = semQuebra(onde, "mostra", q.mostra);
-      return { onde, query: q.query, legenda, ...(mostra ? { mostra: mostra.trim() } : {}), ...(Number.isInteger(q.chamada) ? { chamada: q.chamada } : {}), ...(ausencia ? { ausencia: true, volume: q.volume } : {}) };
+        p.push(`${lugar}: "ausencia" pede "volume": a query de volume do serviço na mesma janela (uma linha), que prova que o serviço estava ativo`);
+      } else if (!ausencia && q.volume !== undefined) p.push(`${lugar}: "volume" só vale com "ausencia": true`);
+      else if (ausencia && /\{(trace_id|correlation_id)\}/.test(q.volume)) p.push(`${lugar}: "volume" é do serviço inteiro: sem {trace_id} nem {correlation_id}`);
+      const { legenda, onde, naoProva } = camposDaLegenda(itemRef(lugar), q, undefined, { titulo: q.titulo });
+      return { lugar, query: q.query, legenda, onde, naoProva, ...(Number.isInteger(q.chamada) ? { chamada: q.chamada } : {}), ...(ausencia ? { ausencia: true, volume: q.volume } : {}) };
     });
   } else if (g?.loki?.query) {
-    consultas = [{ onde: "grafana.loki.query", query: g.loki.query, legenda: null }];
+    consultas = [{ lugar: "grafana.loki.query", query: g.loki.query, legenda: null, onde: null, naoProva: null }];
   } else {
     consultas = [];
   }
@@ -484,53 +531,53 @@ function planejar(alvo, opts, roteiro) {
   else if (consultas.length && !g.loki) p.push(`o alvo "${nome}" não tem grafana.loki: não há como capturar Loki`);
   for (const q of consultas) {
     if (q.query.includes("{trace_id}") && !plano.chamadas.length) {
-      p.push(`${q.onde}: a query usa {trace_id}, mas o roteiro não tem nenhuma chamada (sem chamada não há trace id)`);
+      p.push(`${q.lugar}: a query usa {trace_id}, mas o roteiro não tem nenhuma chamada (sem chamada não há trace id)`);
     }
     if (q.chamada !== undefined && q.chamada > plano.chamadas.length) {
-      p.push(`${q.onde}: "chamada" ${q.chamada}, mas o roteiro tem ${plano.chamadas.length} chamada(s)`);
+      p.push(`${q.lugar}: "chamada" ${q.chamada}, mas o roteiro tem ${plano.chamadas.length} chamada(s)`);
     }
     if (q.query.includes("{correlation_id}")) {
-      if (!alvo.api?.correlacao) p.push(`${q.onde}: a query usa {correlation_id}, mas o alvo "${nome}" não diz o cabeçalho de correlação da resposta (api.correlacao)`);
-      if (!plano.chamadas.length) p.push(`${q.onde}: a query usa {correlation_id}, mas o roteiro não tem nenhuma chamada (sem chamada não há id de correlação)`);
-      else if (plano.chamadas.length > 1 && q.chamada === undefined) p.push(`${q.onde}: a query usa {correlation_id} e o roteiro tem ${plano.chamadas.length} chamadas: diga de qual com "chamada" (1 a ${plano.chamadas.length})`);
+      if (!alvo.api?.correlacao) p.push(`${q.lugar}: a query usa {correlation_id}, mas o alvo "${nome}" não diz o cabeçalho de correlação da resposta (api.correlacao)`);
+      if (!plano.chamadas.length) p.push(`${q.lugar}: a query usa {correlation_id}, mas o roteiro não tem nenhuma chamada (sem chamada não há id de correlação)`);
+      else if (plano.chamadas.length > 1 && q.chamada === undefined) p.push(`${q.lugar}: a query usa {correlation_id} e o roteiro tem ${plano.chamadas.length} chamadas: diga de qual com "chamada" (1 a ${plano.chamadas.length})`);
     }
   }
-  plano.loki = consultas.map(({ query, legenda, mostra, chamada, ausencia, volume }) => ({ query, legenda, ...(mostra ? { mostra } : {}), ...(chamada !== undefined ? { chamada } : {}), ...(ausencia ? { ausencia, volume } : {}) }));
+  plano.loki = consultas.map(({ query, legenda, onde, naoProva, chamada, ausencia, volume }) => ({ query, ...comLegenda({ legenda, onde, naoProva }), ...(chamada !== undefined ? { chamada } : {}), ...(ausencia ? { ausencia, volume } : {}) }));
 
   // --- painéis ---
-  const CHAVES_PAINEL = ["id", "dashboardUid", "titulo", "legenda", "mostra", "promql", "legendFormat", "datasourceUid"];
-  const validarPainel = (onde, x) => {
-    if (typeof x !== "object" || x === null || Array.isArray(x)) { p.push(`${onde}: deve ser { "promql", "legenda" } ou { "dashboardUid", "id", "legenda" }`); return null; }
-    chavesDoItem(onde, x, CHAVES_PAINEL);
+  const CHAVES_PAINEL = ["id", "dashboardUid", "titulo", "legenda", "onde", "naoProva", "promql", "legendFormat", "datasourceUid"];
+  const validarPainel = (lugar, x, exigir) => {
+    if (typeof x !== "object" || x === null || Array.isArray(x)) { p.push(`${lugar}: deve ser { "promql", "legenda" } ou { "dashboardUid", "id", "legenda" }`); return null; }
+    chavesDoItem(lugar, x, CHAVES_PAINEL, ["mostra"]);
+    mostraDoItem(lugar, x);
     const temPromql = x.promql !== undefined, temId = x.id !== undefined;
-    if (temPromql && temId) { p.push(`${onde}: "promql" e "id" não se misturam: ou a query vem do roteiro, ou do painel do dashboard`); return null; }
-    if (!temPromql && !temId) { p.push(`${onde}: falta "promql" (a query) ou "id" (o painel do dashboard)`); return null; }
-    const mostra = semQuebra(onde, "mostra", x.mostra);
-    const comMostra = mostra ? { mostra: mostra.trim() } : {};
+    if (temPromql && temId) { p.push(`${lugar}: "promql" e "id" não se misturam: ou a query vem do roteiro, ou do painel do dashboard`); return null; }
+    if (!temPromql && !temId) { p.push(`${lugar}: falta "promql" (a query) ou "id" (o painel do dashboard)`); return null; }
+    const textos = comLegenda(camposDaLegenda(itemRef(lugar), x, undefined, { exigir }));
     if (temPromql) {
-      semQuebra(onde, "promql", x.promql);
-      if (typeof x.promql !== "string" || x.promql.trim() === "") p.push(`${onde}: "promql" deve ser texto de uma linha, sem quebra de linha`);
-      if (x.legendFormat !== undefined) semQuebra(onde, "legendFormat", x.legendFormat);
-      for (const k of ["dashboardUid", "titulo"]) if (x[k] !== undefined) p.push(`${onde}: "${k}" só vale com "id" (painel de dashboard)`);
+      semQuebra(lugar, "promql", x.promql);
+      if (typeof x.promql !== "string" || x.promql.trim() === "") p.push(`${lugar}: "promql" deve ser texto de uma linha, sem quebra de linha`);
+      if (x.legendFormat !== undefined) semQuebra(lugar, "legendFormat", x.legendFormat);
+      for (const k of ["dashboardUid", "titulo"]) if (x[k] !== undefined) p.push(`${lugar}: "${k}" só vale com "id" (painel de dashboard)`);
       const ds = x.datasourceUid ?? g?.prometheus?.datasourceUid;
-      if (g?.prometheus && typeof ds !== "string") p.push(`${onde}: "promql" precisa do uid do datasource: "datasourceUid" no item ou grafana.prometheus.datasourceUid no alvo`);
-      return { onde, promql: x.promql, ...(x.legendFormat ? { legendFormat: x.legendFormat } : {}), ...(x.datasourceUid ? { datasourceUid: x.datasourceUid } : {}), legenda: legendaDe(onde, x.legenda), ...comMostra };
+      if (g?.prometheus && typeof ds !== "string") p.push(`${lugar}: "promql" precisa do uid do datasource: "datasourceUid" no item ou grafana.prometheus.datasourceUid no alvo`);
+      return { lugar, promql: x.promql, ...(x.legendFormat ? { legendFormat: x.legendFormat } : {}), ...(x.datasourceUid ? { datasourceUid: x.datasourceUid } : {}), ...textos };
     }
-    if (!Number.isInteger(x.id)) { p.push(`${onde}: "id" deve ser inteiro`); return null; }
-    if (x.legendFormat !== undefined) p.push(`${onde}: "legendFormat" só vale com "promql" (com "id", vem do JSON do painel)`);
-    return { onde, id: x.id, dashboardUid: x.dashboardUid ?? g?.prometheus?.dashboardUid, ...(x.titulo ? { titulo: x.titulo } : {}), ...(x.datasourceUid ? { datasourceUid: x.datasourceUid } : {}), legenda: legendaDe(onde, x.legenda), ...comMostra };
+    if (!Number.isInteger(x.id)) { p.push(`${lugar}: "id" deve ser inteiro`); return null; }
+    if (x.legendFormat !== undefined) p.push(`${lugar}: "legendFormat" só vale com "promql" (com "id", vem do JSON do painel)`);
+    return { lugar, id: x.id, dashboardUid: x.dashboardUid ?? g?.prometheus?.dashboardUid, ...(x.titulo ? { titulo: x.titulo } : {}), ...(x.datasourceUid ? { datasourceUid: x.datasourceUid } : {}), ...textos };
   };
   let paineis;
-  if (comRoteiro) paineis = lista(roteiro.paineis).map((x, i) => validarPainel(`roteiro.paineis[${i}]`, x));
-  else if (g?.prometheus?.paineis) paineis = g.prometheus.paineis.map((x, i) => validarPainel(`grafana.prometheus.paineis[${i}]`, x));
+  if (comRoteiro) paineis = lista(roteiro.paineis).map((x, i) => validarPainel(`roteiro.paineis[${i}]`, x, true));
+  else if (g?.prometheus?.paineis) paineis = g.prometheus.paineis.map((x, i) => validarPainel(`grafana.prometheus.paineis[${i}]`, x, false));
   else paineis = [];
   paineis = paineis.filter(Boolean);
   if (paineis.length && !g) p.push(`o alvo "${nome}" não tem grafana: não há como capturar painéis`);
   else if (paineis.length && !g.prometheus) p.push(`o alvo "${nome}" não tem grafana.prometheus: não há como capturar painéis`);
   for (const x of paineis) {
-    if (g?.prometheus && x.id !== undefined && typeof x.dashboardUid !== "string") p.push(`${x.onde}: sem "dashboardUid" no painel nem em grafana.prometheus.dashboardUid`);
+    if (g?.prometheus && x.id !== undefined && typeof x.dashboardUid !== "string") p.push(`${x.lugar}: sem "dashboardUid" no painel nem em grafana.prometheus.dashboardUid`);
   }
-  plano.paineis = paineis.map(({ onde, ...resto }) => resto);
+  plano.paineis = paineis.map(({ lugar, ...resto }) => resto);
 
   if (opts.painel === undefined && !plano.chamadas.length && !plano.rotas.length && !plano.loki.length && !plano.paineis.length && !p.length) {
     p.push(comRoteiro ? "roteiro sem nenhuma evidência (chamadas, rotas, loki e paineis estão vazios ou ausentes)" : `o padrão do alvo "${nome}" não tem nenhuma evidência: passe --roteiro`);
@@ -587,17 +634,20 @@ function recortarParaPrint(ansi, colunas = COLUNAS_DO_PRINT, max = LINHAS_DO_PRI
   return { texto: linhas.slice(0, max).join("\n") + "\n", total: linhas.length, mostradas: Math.min(max, linhas.length) };
 }
 
+// Uma captura de terminal por grupo de chamadas (`plano.grupos`: onde cada um começa e termina em `plano.chamadas`; sem grupos, um só com todas),
+// no mesmo tmux: entre um grupo e outro a tela é limpa, e o print de cada um só tem as chamadas dele. Devolve `capturas`: por grupo, o texto
+// com cores (`ansi`), os comandos (`cmds`), o SVG (`terminal-<n>.svg`) e `linhas` do print.
 async function terminal(alvo, plano, opts, ctx) {
   const { out, traceId } = ctx;
   const { chamadas } = plano;
-  let ansi, cmds = [];
+  const grupos = plano.grupos?.length ? plano.grupos : [{ inicio: 0, fim: chamadas.length }];
+  const brutos = []; // { ansi, cmds } de cada grupo
   let janela = null;
   let statuses = [];
   if (opts.painel) {
     const base = opts["tmux-socket"] ? ["-L", opts["tmux-socket"]] : [];
-    ansi = await run("tmux", [...base, "capture-pane", "-p", "-e", "-J", "-S", "-", "-t", opts.painel]);
-    cmds = [`tmux capture-pane -p -e -t ${opts.painel}`];
-    ansi = ansi.replace(/\s+$/, "") + "\n";
+    const ansi = await run("tmux", [...base, "capture-pane", "-p", "-e", "-J", "-S", "-", "-t", opts.painel]);
+    brutos.push({ ansi: ansi.replace(/\s+$/, "") + "\n", cmds: [`tmux capture-pane -p -e -t ${opts.painel}`] });
   } else {
     const fx = achar("fx");
     if (!fx) throw new Error(`fx não encontrado no PATH nem em ${path.join(DADOS, "bin")}: rode "doctor"`);
@@ -693,6 +743,7 @@ async function terminal(alvo, plano, opts, ctx) {
     fs.writeFileSync(path.join(tmp, "gravar"), "");
     const t0 = agora();
     const base = alvo.api.base.replace(/\/+$/, "");
+    let cmds = [], g = 0;
     for (const [i, c] of chamadas.entries()) {
       const tp = `00-${traceId}-${hex(8)}-01`;
       const autenticada = Boolean(alvo.api.tokenOrigem) && !c.anonima; // chamada anônima: sem a sessão (o preparo já rodou)
@@ -711,6 +762,16 @@ async function terminal(alvo, plano, opts, ctx) {
         await digita(filtro);
         await esperaPrompt();
       }
+      if (i + 1 === grupos[g].fim) {
+        // -J junta o que o terminal quebrou: a quebra do print é nossa, em COLUNAS_DO_PRINT
+        brutos.push({ ansi: (await tmux(["capture-pane", "-p", "-e", "-J", "-S", "-", "-t", "ev"])).replace(/\s+$/, "") + "\n", cmds });
+        cmds = [];
+        if (++g < grupos.length) {
+          await digita("clear");
+          await esperaPrompt();
+          await tmux(["clear-history", "-t", "ev"]);
+        }
+      }
     }
     janela = { de: t0, ate: agora() };
     // resposta de cada chamada, lida dos arquivos do wrapper (sequência 1..n)
@@ -720,19 +781,21 @@ async function terminal(alvo, plano, opts, ctx) {
       const r = lerResposta(lido("txt") ?? "");
       return { code: r.status, cabecalhos: r.cabecalhos, rc: rc === null ? null : Number(rc.trim()) };
     });
-    // -J junta o que o terminal quebrou: a quebra do print é nossa, em COLUNAS_DO_PRINT
-    ansi = (await tmux(["capture-pane", "-p", "-e", "-J", "-S", "-", "-t", "ev"])).replace(/\s+$/, "") + "\n";
     await tmux(["kill-server"]).catch(() => {});
     ctx.tmuxSubiu = false;
   }
-  const recorte = recortarParaPrint(ansi);
-  fs.writeFileSync(path.join(out, "terminal.ans"), recorte.texto);
-  fs.writeFileSync(path.join(out, "terminal.txt"), semAnsi(ansi) + "\n");
-  const svg = path.join(out, "terminal.svg");
   const freeze = achar("freeze");
   if (!freeze) throw new Error(`freeze não encontrado no PATH nem em ${path.join(DADOS, "bin")}: rode "doctor"`);
-  await run(freeze, ["-c", "full", "--language", "ansi", "-o", svg], { input: recorte.texto });
-  return { ansi, cmds, janela, svg, statuses, linhas: { total: recorte.total, mostradas: recorte.mostradas } };
+  const capturas = [];
+  for (const [k, { ansi, cmds }] of brutos.entries()) {
+    const recorte = recortarParaPrint(ansi);
+    fs.writeFileSync(path.join(out, `terminal-${k + 1}.ans`), recorte.texto);
+    fs.writeFileSync(path.join(out, `terminal-${k + 1}.txt`), semAnsi(ansi) + "\n");
+    const svg = path.join(out, `terminal-${k + 1}.svg`);
+    await run(freeze, ["-c", "full", "--language", "ansi", "-o", svg], { input: recorte.texto });
+    capturas.push({ ansi, cmds, svg, linhas: { total: recorte.total, mostradas: recorte.mostradas } });
+  }
+  return { janela, statuses, capturas };
 }
 
 // Derruba o tmux privado (se ficou de pé), apaga o socket e a pasta temporária da execução (sessão do xh incluída).
@@ -835,7 +898,23 @@ async function comMedida(ev, fn) {
     log(`erro em ${ev.id}: ${e.stack ?? e}`);
   }
   ev.ms = agora() - t;
+  ev.capturado_em = iso(agora());
   return ev;
+}
+
+// Integridade: o sha256 do print principal da evidência, para quem a lê depois conferir que a imagem é a que o script gravou.
+function lacrar(ev) {
+  if (ev.path && fs.existsSync(ev.path)) ev.sha256 = createHash("sha256").update(fs.readFileSync(ev.path)).digest("hex");
+  return ev;
+}
+
+// Quem rodou a captura: o `user.name` do git da pasta de onde o script roda; sem ele (fora de repo, sem git, sem o nome), o $USER.
+async function executorDe() {
+  try {
+    const nome = (await run("git", ["config", "user.name"], { timeout: 5000, semLog: true })).trim();
+    if (nome) return nome;
+  } catch { /* sem git, ou git sem user.name */ }
+  return process.env.USER || os.userInfo().username;
 }
 
 // login do front (opcional): uma chamada pelo request do contexto, que divide o pote de cookies com as páginas
@@ -969,11 +1048,11 @@ async function executarPassos(page, context, alvo, passos) {
 const comTransferencia = (m) => !["GET", "HEAD", "OPTIONS"].includes(m);
 
 async function frontend(context, alvo, out, rotulo, item, indice, loginP) {
-  const { rota, legenda, mostra, bloquear, urlEsperada, passos } = item;
+  const { rota, bloquear, urlEsperada, passos } = item;
   const png = path.join(out, `frontend-${indice}.png`);
   const alvoUrl = new URL(rota, alvo.frontend.url).href;
   const ev = {
-    id: `frontend-${indice}`, kind: "frontend", legenda, ...(mostra ? { mostra } : {}), rota, path: png, url: alvoUrl, ok: false,
+    id: `frontend-${indice}`, kind: "frontend", ...comLegenda(item), rota, path: png, url: alvoUrl, ok: false,
     ...(bloquear ? { bloquear } : {}), ...(urlEsperada ? { url_esperada: urlEsperada } : {}),
   };
   const avancada = Boolean(passos || bloquear || urlEsperada); // tela sem nada disto fica como sempre foi
@@ -1083,11 +1162,11 @@ function lerSaidaDoComando(stdout) {
 }
 
 async function frontendPorComando(alvo, out, rotulo, item, indice) {
-  const { rota, legenda, mostra, urlEsperada, seletor, args } = item;
+  const { rota, urlEsperada, seletor, args } = item;
   const saida = path.join(out, `frontend-${indice}.png`);
   const alvoUrl = new URL(rota, alvo.frontend.url).href;
   const ev = {
-    id: `frontend-${indice}`, kind: "frontend", legenda, ...(mostra ? { mostra } : {}), rota, path: saida, url: alvoUrl, ok: false, comando: true,
+    id: `frontend-${indice}`, kind: "frontend", ...comLegenda(item), rota, path: saida, url: alvoUrl, ok: false, comando: true,
     ...(seletor ? { seletor } : {}), ...(args?.length ? { args } : {}), ...(urlEsperada ? { url_esperada: urlEsperada } : {}),
   };
   return comMedida(ev, async () => {
@@ -1323,7 +1402,7 @@ async function loki(context, alvo, out, ctx, consulta, n) {
   const amarras = [...(usaTrace ? [ctx.traceId] : []), ...(usaCorrelacao && correlationId ? [correlationId] : [])]; // o que tem de aparecer nas linhas
   const janela = janelaDoLoki(consulta, ctx);
   const link = linkExploreLoki(g, expr, janela);
-  const ev = { id, kind: "loki", legenda: consulta.legenda, ...(consulta.mostra ? { mostra: consulta.mostra } : {}), path: pngLogs, url: link, query: expr, usa_trace_id: usaTrace, ...(usaCorrelacao ? { usa_correlation_id: true, correlation_id: correlationId } : {}), periodo: { de: isoZ(janela.de), ate: isoZ(janela.ate) }, ok: false };
+  const ev = { id, kind: "loki", ...comLegenda(consulta), path: pngLogs, url: link, query: expr, usa_trace_id: usaTrace, ...(usaCorrelacao ? { usa_correlation_id: true, correlation_id: correlationId } : {}), periodo: { de: isoZ(janela.de), ate: isoZ(janela.ate) }, ok: false };
   if (ctx.tunelErro) return Object.assign(ev, { motivo: `túnel: ${ctx.tunelErro}`, ms: 0 });
   if (motivoQuery) return Object.assign(ev, { motivo: motivoQuery, ms: 0 });
   return comMedida(ev, async () => {
@@ -1419,7 +1498,7 @@ async function lokiAusencia(context, alvo, out, ctx, consulta, n) {
   const link = linkExploreLoki(g, expr, janela);
   const linkVolume = linkExploreLoki(g, consulta.volume, janela);
   const ev = {
-    id, kind: "loki", ausencia: true, legenda: consulta.legenda, ...(consulta.mostra ? { mostra: consulta.mostra } : {}), path: pngLogs, url: link, url_volume: linkVolume, query: expr, volume: consulta.volume,
+    id, kind: "loki", ausencia: true, ...comLegenda(consulta), path: pngLogs, url: link, url_volume: linkVolume, query: expr, volume: consulta.volume,
     usa_trace_id: consulta.query.includes("{trace_id}"), ...(correlationId ? { usa_correlation_id: true, correlation_id: correlationId } : {}),
     periodo: { de: isoZ(janela.de), ate: isoZ(janela.ate) }, ok: false,
   };
@@ -1569,7 +1648,7 @@ async function prometheus(context, alvo, out, ctx, painel, id) {
   const de = ate - (pr.janelaMin ?? 30) * 60000;
   const doDashboard = painel.promql === undefined;
   const ev = {
-    id, kind: "prometheus", legenda: painel.legenda, ...(painel.mostra ? { mostra: painel.mostra } : {}), ...(doDashboard ? { painel: painel.id, dashboardUid: painel.dashboardUid } : {}),
+    id, kind: "prometheus", ...comLegenda(painel), ...(doDashboard ? { painel: painel.id, dashboardUid: painel.dashboardUid } : {}),
     titulo: painel.titulo ?? null, path: pngGrafico, url: null, query: null, periodo: { de: isoZ(de), ate: isoZ(ate) }, ok: false,
   };
   if (ctx.tunelErro) return Object.assign(ev, { motivo: `túnel: ${ctx.tunelErro}`, ms: 0 });
@@ -1718,34 +1797,37 @@ async function capturar(opts) {
     }
 
     etapa = "evidencias";
-    const pTerm = term && (async () => {
-      const png = path.join(out, "terminal.png");
-      const ev = { id: "terminal", kind: "terminal", legenda: plano.legendaChamadas, ...(plano.mostraChamadas ? { mostra: plano.mostraChamadas } : {}), path: png, cmd: term.cmds, ok: false, ...(opts.painel ? { painel: opts.painel } : {}) };
+    // Uma evidência de terminal por grupo de chamadas (`terminal-<n>`, na ordem do roteiro), cada uma com a sua captura.
+    const pTerms = (term?.capturas ?? []).map((cap, k) => {
+      const grupo = plano.grupos[k] ?? { inicio: 0, fim: plano.chamadas.length, legenda: null };
+      const id = `terminal-${k + 1}`;
+      const png = path.join(out, `${id}.png`);
+      const ev = { id, kind: "terminal", ...comLegenda(grupo), path: png, cmd: cap.cmds, ok: false, ...(opts.painel ? { painel: opts.painel } : {}) };
       return comMedida(ev, async () => {
-        await svgParaPng(context, term.svg, png);
-        const texto = semAnsi(term.ansi);
+        await svgParaPng(context, cap.svg, png);
+        const texto = semAnsi(cap.ansi);
         ev.texto = texto; // a transcrição inteira; o print mostra as primeiras linhas dela (quebradas em colunas)
-        ev.linhas = term.linhas;
-        // status de cada chamada, vindo do wrapper do xh (não do texto do painel)
-        const avaliacoes = opts.painel ? [] : plano.chamadas.map((c, i) => ({ chamada: `${c.metodo} ${c.caminho}`, ...avaliarStatus(c, term.statuses[i]?.code, term.statuses[i]?.rc) }));
-        if (avaliacoes.length) {
-          ev.chamadas = avaliacoes.map(({ chamada, ok, status, esperado }, i) => ({
+        ev.linhas = cap.linhas;
+        // status de cada chamada do grupo, vindo do wrapper do xh (não do texto do painel)
+        const dele = opts.painel ? [] : plano.chamadas.slice(grupo.inicio, grupo.fim).map((c, j) => ({ chamada: `${c.metodo} ${c.caminho}`, resumo: ctx.chamadas[grupo.inicio + j], ...avaliarStatus(c, term.statuses[grupo.inicio + j]?.code, term.statuses[grupo.inicio + j]?.rc) }));
+        if (dele.length) {
+          ev.chamadas = dele.map(({ chamada, ok, status, esperado, resumo }) => ({
             chamada, status, esperado, ok,
-            ...(ctx.chamadas[i].correlacao ? { correlacao: ctx.chamadas[i].correlacao } : {}),
-            ...(ctx.chamadas[i].date ? { data: iso(ctx.chamadas[i].date) } : {}),
+            ...(resumo.correlacao ? { correlacao: resumo.correlacao } : {}),
+            ...(resumo.date ? { data: iso(resumo.date) } : {}),
           }));
         }
         ev.checks = {
           arquivo_ok: tamanhoOk(png),
           trace_id_ok: opts.painel ? true : texto.includes(traceId),
-          status_ok: avaliacoes.every((a) => a.ok),
+          status_ok: dele.every((a) => a.ok),
         };
         ev.ok = Object.values(ev.checks).every(Boolean);
-        const motivos = avaliacoes.filter((a) => !a.ok).map((a) => a.motivo);
+        const motivos = dele.filter((a) => !a.ok).map((a) => a.motivo);
         if (motivos.length) ev.motivo = motivos.join("; ");
         else if (!ev.ok) ev.motivo = `checagens: ${JSON.stringify(ev.checks)}`;
       });
-    })();
+    });
     let pGrafana = [];
     if (precisaGrafana) {
       const g = alvo.grafana;
@@ -1771,7 +1853,7 @@ async function capturar(opts) {
         ...plano.paineis.map((x, i) => prometheus(context, alvo, out, ctx, x, idDoPainel(x, i))),
       ];
     }
-    const resultados = await Promise.all([pTerm, ...pFront, ...pGrafana].filter(Boolean));
+    const resultados = await Promise.all([...pTerms, ...pFront, ...pGrafana]);
     evidencias.push(...resultados);
 
     etapa = "fechar navegador";
@@ -1780,9 +1862,9 @@ async function capturar(opts) {
     if (ctx.tunel) await ctx.tunel.fechar();
     timings.navegador = agora() - tNav;
 
-    for (const e of evidencias) timings[e.id === "terminal" ? "terminal_png" : e.id] = e.ms ?? 0;
+    for (const e of evidencias) timings[e.kind === "terminal" ? `${e.id}_png` : e.id] = e.ms ?? 0;
     timings.total = agora() - T0;
-    for (const e of evidencias) if (e.ok === true) { e.mostra_gerada = e.mostra === undefined; e.mostra ??= mostraGerada(e, { trace_id: traceId }); }
+    for (const e of evidencias) lacrar(e);
     const falhas = evidencias.filter((e) => e.ok === false).map((e) => e.id);
     const capturadoEm = agora();
     const manifest = {
@@ -1793,6 +1875,7 @@ async function capturar(opts) {
       commit: plano.commit,
       referencia: plano.referencia,
       capturado_em: iso(capturadoEm),
+      executor: await executorDe(),
       traceparent: plano.chamadas[0]?.traceparent ?? null,
       trace_id: traceId,
       out,
@@ -1822,7 +1905,7 @@ async function capturar(opts) {
 
 // ---------- a seção do corpo da PR (evidencias.md) ----------
 // Formato do EVIDENCIAS.md do fluxo do trabalho: título `## Evidências`; um cabeçalho com ambiente, data, commit e referência; e, por item,
-// `### N. <afirmação>`, o checkbox do que o print prova, o print visível e a transcrição recolhida num <details>.
+// `### N. <afirmação>`, o Onde conferir (o checkbox), o Não prova se houver, a linha de contexto, o print visível e a transcrição recolhida num <details>.
 const escHtml = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;");
 const cercaMd = (t) => { const c = String(t).includes("```") ? "````" : "```"; return `${c}\n${t}\n${c}\n`; };
 // Código em linha: o delimitador é maior que qualquer sequência de crases do texto.
@@ -1834,38 +1917,26 @@ const codigoEmLinha = (t) => {
 const detalhesMd = (resumo, corpo) => `<details><summary>Transcrição: ${escHtml(resumo)}</summary>\n\n${corpo}\n</details>\n`;
 const dataCurta = (ms) => horaUtc(ms).replace(/:\d\d UTC$/, " UTC"); // 2026-12-12 15:03 UTC
 
-// O que o print mostra e por que prova, escrito a partir dos fatos que o script conferiu. O `mostra` do roteiro, quando há, vale no lugar.
-function mostraGerada(e, m) {
-  const n = (k, um, varios) => `${k} ${k === 1 ? um : varios}`;
-  if (e.kind === "terminal") {
-    if (e.painel) return `O print mostra o painel ${e.painel} do tmux, com a transcrição do que ele tinha.`;
-    const por = (e.chamadas ?? []).map((c) => `${c.chamada} devolveu HTTP ${c.status} (esperado ${c.esperado})${c.correlacao ? `, com o X-Correlation-Id ${c.correlacao}` : ""}`);
-    return `O print mostra ${por.join("; ")}${m.trace_id ? `; a chamada foi feita com o trace id ${m.trace_id}` : ""}.`;
-  }
-  if (e.kind === "frontend") {
-    const caminho = (() => { try { return new URL(e.url_final ?? e.url).pathname; } catch { return e.rota; } })();
-    if (e.manual) return `O print mostra ${e.rota} no estado que o dono preparou à mão; a afirmação é conferida a olho.`;
-    const esperar = [...(e.passos ?? [])].reverse().find((p) => p.esperar !== undefined);
-    if (esperar) return `O print mostra ${caminho} depois de ${n(e.passos.length, "passo", "passos")}, com o texto ${aspas(esperar.esperar)} visível.`;
-    if (e.comando) return `O print mostra ${caminho}${e.seletor ? `, recortado em ${e.seletor}` : ""}, tirado pelo comando do alvo.`;
-    return `O print mostra ${caminho} aberta e carregada${e.checks?.logado_ok ? ", com a sessão ativa" : ""}.`;
-  }
-  if (e.kind === "loki") {
-    const quem = [...(e.usa_trace_id ? [`o trace id ${m.trace_id}`] : []), ...(e.correlation_id ? [`o correlation id ${e.correlation_id}`] : [])];
-    if (e.ausencia) {
-      const v = e.volume_pontos;
-      return `A query não devolveu nenhuma linha, e o volume do serviço na mesma janela tem ${v ? `${v.naoZero} ${v.naoZero === 1 ? "ponto" : "pontos"} não zero (de ${v.total})` : "pontos não zero"}: o serviço estava ativo e nada casou.`;
-    }
-    return `A query devolveu ${e.linhas_achadas ?? "as"} ${e.linhas_achadas === 1 ? "linha" : "linhas"} de log${quem.length ? `, com ${quem.join(" e ")}` : ""}.`;
-  }
-  const serie = e.series ? `${e.series} ${e.series === 1 ? "série" : "séries"}` : "a série";
-  return `O gráfico mostra ${serie} da query ${e.titulo ? `do painel "${e.titulo}"` : "abaixo"} entre ${e.periodo?.de ?? "?"} e ${e.periodo?.ate ?? "?"}.`;
-}
-
 const ROTULO_PARTE = { query: "Query", logs: "Logs", grafico: "Gráfico", volume: "Volume do serviço na mesma janela" };
 
-// O bloco de uma evidência. `numero` é o N de `### N.`.
-function blocoMd(e, m, numero) {
+// A linha de contexto de uma evidência (o carimbo): ambiente, commit curto, hora ISO 8601 com fuso, executor e os 12 primeiros caracteres do sha256.
+// O que falta é omitido. Commit que é um sha de 8 a 40 hex vira os 7 primeiros; uma imagem testada vai como veio.
+const commitCurto = (c) => (/^[0-9a-f]{8,40}$/i.test(c) ? c.slice(0, 7) : c);
+function linhaDeContexto(e, m, alvo) {
+  const hora = e.capturado_em ?? m.capturado_em;
+  const campos = [
+    ["Ambiente", alvo ? (alvo.descricao ?? alvo.nome) : null],
+    ["Commit", m.commit ? commitCurto(m.commit) : null],
+    ["Hora", hora ? hora.replace(/\.\d+Z$/, "Z") : null],
+    ["Executor", m.executor],
+    ["sha256", e.sha256?.slice(0, 12)],
+  ].filter(([, v]) => v);
+  return campos.map(([k, v]) => `${k}: ${v}`).join(" · ");
+}
+
+// O bloco de uma evidência. `numero` é o N de `### N.`. Abre com a Afirmação (`legenda`), o Onde conferir (o único checkbox) e o Não prova, se houver;
+// depois a linha de contexto, o print e a transcrição recolhida. A evidência de fora do roteiro (sem `onde`) não tem checkbox.
+function blocoMd(e, m, numero, alvo) {
   const rot = (e.rotulo ?? m.rotulo) ? ` (${e.rotulo ?? m.rotulo})` : "";
   const contexto = {
     terminal: () => (e.painel ? `Terminal${rot}: painel ${e.painel}` : `Terminal${rot}: ${(e.chamadas ?? []).map((c) => c.chamada).join(", ")}`),
@@ -1873,19 +1944,22 @@ function blocoMd(e, m, numero) {
     loki: () => `Logs no Grafana (Loki)${e.ausencia ? ", ausência" : ""}`,
     prometheus: () => `Métricas no Grafana${e.titulo ? `: ${e.titulo}` : ""}`,
   }[e.kind]();
-  const mostra = e.mostra ?? mostraGerada(e, m);
-  let b = `### ${numero}. ${e.legenda ?? contexto}\n\n- [ ] ${mostra}\n`;
+  let b = `### ${numero}. ${e.legenda ?? contexto}\n\n`;
+  if (e.onde) b += `- [ ] **Onde conferir:** ${e.onde}\n\n`;
+  if (e.naoProva) b += `**Não prova:** ${e.naoProva}\n\n`;
+  const carimbo = linhaDeContexto(e, m, alvo);
+  if (carimbo) b += `${carimbo}\n\n`;
   if (e.partes) {
     // Grafana: cada parte é o print recortado, visível, e a transcrição dele recolhida; no fim, o link do Explore, o período e a query.
-    for (const p of e.partes) b += `\n![${ROTULO_PARTE[p.tipo]}](./${path.basename(p.path)})\n\n${detalhesMd(ROTULO_PARTE[p.tipo].toLowerCase(), cercaMd(p.texto))}`;
+    for (const p of e.partes) b += `![${ROTULO_PARTE[p.tipo]}](./${path.basename(p.path)})\n\n${detalhesMd(ROTULO_PARTE[p.tipo].toLowerCase(), cercaMd(p.texto))}\n`;
     const links = [`[abrir no Explore](${e.url})`, ...(e.url_volume ? [`[abrir o volume no Explore](${e.url_volume})`] : []), ...(e.url_painel ? [`[abrir o painel](${e.url_painel})`] : [])];
     const periodo = e.periodo ? `Período: ${e.periodo.de} a ${e.periodo.ate} (UTC)` : null;
     const query = String(e.query ?? "");
-    b += `\n${[...links, periodo].filter(Boolean).join(" · ")}\n\n`;
+    b += `${[...links, periodo].filter(Boolean).join(" · ")}\n\n`;
     b += query.includes("\n") ? `Query:\n\n${cercaMd(query)}` : `Query: ${codigoEmLinha(query)}\n`;
     return b;
   }
-  b += `\n![${e.kind === "terminal" ? "Terminal" : `Front ${e.rota}`}](./${path.basename(e.path)})\n`;
+  b += `![${e.kind === "terminal" ? "Terminal" : `Front ${e.rota}`}](./${path.basename(e.path)})\n`;
   if (e.kind === "terminal") {
     if (e.linhas && e.linhas.total > e.linhas.mostradas) b += `\n_O print mostra ${e.linhas.mostradas} de ${e.linhas.total} linhas; a transcrição inteira está abaixo._\n`;
     return `${b}\n${detalhesMd(e.painel ? `painel ${e.painel}` : (e.chamadas ?? []).map((c) => c.chamada).join(", "), cercaMd(e.texto))}`;
@@ -1910,7 +1984,7 @@ const cabecalhoMd = (m, alvo) => {
 };
 
 function gerarMd(m, alvo) {
-  const blocos = m.evidence.filter((e) => e.ok === true).map((e, i) => blocoMd(e, m, i + 1));
+  const blocos = m.evidence.filter((e) => e.ok === true).map((e, i) => blocoMd(e, m, i + 1, alvo));
   return `${cabecalhoMd(m, alvo)}${blocos.join("\n")}`;
 }
 // O próximo N de `### N.` num evidencias.md que já existe (o `fotografar` acrescenta ao fim).
@@ -1927,8 +2001,11 @@ function prepararFoto(opts) {
   if (!alvo.frontend) p.push(`o alvo "${nome}" não tem frontend: não há como fotografar`);
   if (rotas.length === 0) p.push("falta --rota (o caminho da tela, ex.: /tela)");
   else if (rotas.length > 1) p.push("--rota só pode vir uma vez: uma fotografia por comando");
-  if (opts.legenda === undefined) p.push("falta --legenda (uma linha dizendo o que a tela prova)");
+  if (opts.legenda === undefined) p.push("falta --legenda (a Afirmação: o que o revisor verifica na tela, numa linha)");
   else if (!umaLinha(opts.legenda)) p.push("--legenda deve ser texto de uma linha, sem quebra de linha");
+  if (opts.onde === undefined) p.push("falta --onde (o Onde conferir: o campo da tela, o valor esperado e o valor que provaria o contrário, numa linha)");
+  else if (!umaLinha(opts.onde)) p.push("--onde deve ser texto de uma linha, sem quebra de linha");
+  if (opts["nao-prova"] !== undefined && !umaLinha(opts["nao-prova"])) p.push("--nao-prova deve ser texto de uma linha, sem quebra de linha");
   if (opts.rotulo !== undefined && !umaLinha(opts.rotulo)) p.push("--rotulo deve ser texto de uma linha, sem quebra de linha");
   const rota = rotas[0];
   if (rota !== undefined && alvo.frontend) {
@@ -1941,7 +2018,7 @@ function prepararFoto(opts) {
     }
   }
   if (p.length) throw new UsoError(p);
-  return { alvo, rota, legenda: opts.legenda.trim(), rotulo: opts.rotulo?.trim() ?? null, out: path.resolve(opts.out) };
+  return { alvo, rota, legenda: opts.legenda.trim(), onde: opts.onde.trim(), naoProva: opts["nao-prova"]?.trim() ?? null, rotulo: opts.rotulo?.trim() ?? null, out: path.resolve(opts.out) };
 }
 
 // Uma linha do stdin (Enter). Stdin fechado sem linha: false.
@@ -1954,7 +2031,7 @@ function esperarEnter() {
 }
 
 async function fotografar(opts) {
-  const { alvo, rota, legenda, rotulo, out } = prepararFoto(opts);
+  const { alvo, rota, legenda, onde, naoProva, rotulo, out } = prepararFoto(opts);
   const arqManifest = path.join(out, "manifest.json");
   const arqMd = path.join(out, "evidencias.md");
   const temManifest = fs.existsSync(arqManifest), temMd = fs.existsSync(arqMd);
@@ -1999,7 +2076,7 @@ async function fotografar(opts) {
     while (fs.existsSync(path.join(out, `frontend-${n}.png`))) n++;
     const png = path.join(out, `frontend-${n}.png`);
     const t0 = agora();
-    const ev = { id: `frontend-${n}`, kind: "frontend", legenda, rota, path: png, url: alvoUrl, ok: false, manual: true, ...(rotulo ? { rotulo } : {}) };
+    const ev = { id: `frontend-${n}`, kind: "frontend", ...comLegenda({ legenda, onde, naoProva }), rota, path: png, url: alvoUrl, ok: false, manual: true, ...(rotulo ? { rotulo } : {}) };
     await page.evaluate(() => document.fonts.ready);
     const fu = new URL(page.url());
     const g = guardaDeRota(fu.pathname, alvo.frontend);
@@ -2018,12 +2095,14 @@ async function fotografar(opts) {
     ev.ok = Object.values(ev.checks).every(Boolean);
     if (!ev.ok) ev.motivo = `checagens: ${JSON.stringify(ev.checks)} (status ${status})`;
     ev.ms = agora() - t0;
-    if (ev.ok) { ev.mostra_gerada = true; ev.mostra = mostraGerada(ev, { trace_id: null }); }
+    ev.capturado_em = iso(agora());
+    lacrar(ev);
 
     const novo = manifest ?? {
-      versao_script: VERSAO, alvo: alvo.nome, roteiro: null, rotulo, commit: null, referencia: null, capturado_em: iso(agora()), traceparent: null, trace_id: null,
+      versao_script: VERSAO, alvo: alvo.nome, roteiro: null, rotulo, commit: null, referencia: null, capturado_em: iso(agora()), executor: null, traceparent: null, trace_id: null,
       out, window: null, evidence: [], checks: { all_ok: true, falhas: [] }, timings_ms: {},
     };
+    novo.executor ??= await executorDe();
     novo.evidence.push({ id: ev.id, ...Object.fromEntries(Object.entries(ev).filter(([k]) => k !== "id" && k !== "ms")), ms: ev.ms });
     novo.timings_ms = { ...(novo.timings_ms ?? {}), [ev.id]: ev.ms };
     const falhas = novo.evidence.filter((e) => e.ok === false).map((e) => e.id);
@@ -2031,7 +2110,7 @@ async function fotografar(opts) {
     fs.writeFileSync(arqManifest, JSON.stringify(novo, null, 2) + "\n");
     if (manifest) {
       const antes = fs.readFileSync(arqMd, "utf8").replace(/\s+$/, "\n");
-      fs.writeFileSync(arqMd, ev.ok ? `${antes}\n${blocoMd(novo.evidence.at(-1), novo, proximoNumero(antes))}` : antes);
+      fs.writeFileSync(arqMd, ev.ok ? `${antes}\n${blocoMd(novo.evidence.at(-1), novo, proximoNumero(antes), alvo)}` : antes);
     } else {
       fs.writeFileSync(arqMd, gerarMd(novo, alvo));
     }
@@ -2209,7 +2288,8 @@ const AJUDA = `uso: node evidencias.mjs <comando> [opções]
   capturar --alvo <nome|caminho.json> [--roteiro <arquivo.json> | --rota /x ... --chamada "GET /x" ... --rotulo txt]
            [--out <pasta>] [--commit <sha ou imagem>] [--referencia <texto>]
            [--painel <alvo tmux> [--tmux-socket <socket>]]
-  fotografar --alvo <a> --rota </x> --legenda "<uma linha>" --out <pasta> [--rotulo txt]
+  fotografar --alvo <a> --rota </x> --legenda "<a Afirmação>" --onde "<o Onde conferir>" [--nao-prova "<o que não prova>"]
+             --out <pasta> [--rotulo txt]
                                          (abre a janela; o dono prepara a tela e tecla Enter; a evidência entra no fim da pasta)
   login    --alvo <nome|caminho.json>   (abre o Chromium para logar no Grafana)
   instalar                               (playwright e Chromium em ${DADOS})
@@ -2232,6 +2312,8 @@ async function main() {
       chamada: { type: "string", multiple: true },
       rotulo: { type: "string" },
       legenda: { type: "string" },
+      onde: { type: "string" },
+      "nao-prova": { type: "string" },
       roteiro: { type: "string" },
       repo: { type: "string" },
       painel: { type: "string" },
@@ -2250,7 +2332,7 @@ async function main() {
   return 1;
 }
 
-export { avaliarStatus, esperadoOk, caminhoBloqueado, guardaDeRota, transcricaoDosPassos, lerResposta, contarLinhasDeLog, terminal, encerrarTerminal, quebrarAnsi, recortarParaPrint, montarConsultaLoki, janelaDoLoki, resumirChamadas, pontosDeVolume, consultasDoExplore, consultasDoPainel, linkExplorePrometheus, mostraGerada, frontendPorComando, montarComando, lerSaidaDoComando, blocoMd, cabecalhoMd, gerarMd, proximoNumero };
+export { avaliarStatus, esperadoOk, caminhoBloqueado, guardaDeRota, transcricaoDosPassos, lerResposta, contarLinhasDeLog, terminal, encerrarTerminal, quebrarAnsi, recortarParaPrint, montarConsultaLoki, janelaDoLoki, resumirChamadas, pontosDeVolume, consultasDoExplore, consultasDoPainel, linkExplorePrometheus, frontendPorComando, montarComando, lerSaidaDoComando, blocoMd, linhaDeContexto, cabecalhoMd, gerarMd, proximoNumero };
 
 // Importado (pelos testes), o módulo não roda o main.
 const executado = process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(new URL(import.meta.url));

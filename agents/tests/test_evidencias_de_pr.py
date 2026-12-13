@@ -45,6 +45,8 @@ ALVO_COMPLETO = {
         "prometheus": {"dashboardUid": "abc", "datasourceUid": "prom", "paineis": [{"id": 1, "titulo": "Painel"}]},
     },
 }
+# O Onde conferir de um item de roteiro: o script só confere que existe e que é de uma linha.
+ONDE = "o campo X: espero Y; Z provaria o contrário"
 ALVO_SO_API = {"repos": ["outro/repo"], "api": {"base": "http://localhost:5180"}}
 ALVO_COM_ENTRAR = {
     "nome": "com-entrar",
@@ -167,6 +169,30 @@ class UsoDeCapturar(UsoBase):
     def test_legenda_com_quebra_de_linha(self):
         self.uso({"rotas": [{"rota": "/", "legenda": "a\nb"}]}, "legenda deve ser texto de uma linha")
         self.uso({"chamadas": [{"caminho": "/api/health"}], "legendaChamadas": "a\nb"}, "roteiro.legendaChamadas")
+
+    def test_item_de_rotas_em_texto_puro_e_erro(self):
+        """Sem objeto não há onde pôr a Afirmação e o Onde conferir; a mensagem diz a forma, e o resto do item ainda é conferido."""
+        err = self.uso({"rotas": ["/", "/perfil"]}, "roteiro.rotas[0]: o item em texto puro não vale", '"legenda"', '"onde"')
+        self.assertIn("rota /perfil recusada", err)
+
+    def test_valor_que_nao_e_lista_e_erro_de_uso_e_nunca_pilha_de_javascript(self):
+        for chave in ("chamadas", "afirmacoesApi", "rotas", "loki", "paineis"):
+            for valor in ("x", {}, {"a": 1}, 3, True):
+                err = self.uso({chave: valor}, f"roteiro.{chave}: deve ser uma lista")
+                self.assertNotIn("is not a function", err)
+                self.assertNotIn("erro:", err)
+
+    def test_afirmacoes_api_que_nao_e_lista_de_grupos_com_chamadas(self):
+        self.uso({"afirmacoesApi": "x"}, "roteiro.afirmacoesApi: deve ser uma lista")
+        self.uso({"afirmacoesApi": ["x"]}, "roteiro.afirmacoesApi[0]: deve ser")
+        for chamadas in (None, [], "x"):
+            self.uso({"afirmacoesApi": [{"legenda": "x", "onde": ONDE, "chamadas": chamadas}]}, "roteiro.afirmacoesApi[0]", '"chamadas" deve ser uma lista não vazia')
+        self.uso({"afirmacoesApi": [{"legenda": "x", "onde": ONDE, "chamadas": [{"caminho": "/api/health"}], "foo": 1}]}, "roteiro.afirmacoesApi[0]", 'chave desconhecida "foo"')
+
+    def test_nao_prova_das_chamadas_e_de_uma_linha_e_so_vale_com_chamadas(self):
+        curta = {"chamadas": [{"caminho": "/api/health"}], "legendaChamadas": "x", "ondeChamadas": ONDE}
+        self.uso({**curta, "naoProvaChamadas": "a\nb"}, "roteiro.naoProvaChamadas")
+        self.uso({"rotas": [{"rota": "/", "legenda": "x", "onde": ONDE}], "legendaChamadas": "x", "ondeChamadas": ONDE}, "só valem com", "chamadas")
 
     def test_trace_id_sem_chamada(self):
         self.uso({"loki": [{"query": '{app="x"} |= "{trace_id}"'}]}, "{trace_id}", "nenhuma chamada")
@@ -295,7 +321,7 @@ class UsoDeCapturarComPassos(UsoBase):
     def test_item_valido_passa_da_validacao(self):
         """Sem erro de uso: o que sobra é só a falta do playwright (a pasta de dados é vazia neste teste)."""
         item = {
-            "rota": "/tela", "legenda": "Abre", "bloquear": ["/api/x"], "urlEsperada": "/entrar",
+            "rota": "/tela", "legenda": "Abre", "onde": ONDE, "bloquear": ["/api/x"], "urlEsperada": "/entrar",
             "passos": [
                 {"clicar": "A", "papel": "button", "n": 2}, {"preencher": "Início", "valor": "20:00"}, {"selecionar": "Dia", "valor": "Quarta"},
                 {"tecla": "Escape"}, {"apagarCookies": True}, {"esperar": "Pronto"},
@@ -324,7 +350,7 @@ class UsoDeFotografar(Base):
 
     def uso(self, *trechos, alvo="completo", args=None):
         if args is None:
-            args = ["--rota", "/tela", "--legenda", "Uma linha", "--out", str(self.out)]
+            args = ["--rota", "/tela", "--legenda", "Uma linha", "--onde", "o campo: espero x", "--out", str(self.out)]
         done = self.rodar("fotografar", "--alvo", alvo, *args)
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         self.assertEqual(done.stdout, "")
@@ -343,7 +369,16 @@ class UsoDeFotografar(Base):
         self.uso("falta --legenda", args=["--rota", "/tela", "--out", str(self.out)])
 
     def test_falta_out(self):
-        self.uso("falta --out", args=["--rota", "/tela", "--legenda", "x"])
+        self.uso("falta --out", args=["--rota", "/tela", "--legenda", "x", "--onde", "y"])
+
+    def test_falta_onde(self):
+        self.uso("falta --onde", args=["--rota", "/tela", "--legenda", "x", "--out", str(self.out)])
+
+    def test_onde_e_nao_prova_de_uma_linha(self):
+        base = ["--rota", "/tela", "--legenda", "x", "--out", str(self.out)]
+        self.uso("--onde deve ser texto de uma linha", args=[*base, "--onde", "a\nb"])
+        self.uso("--onde deve ser texto de uma linha", args=[*base, "--onde", "  "])
+        self.uso("--nao-prova deve ser texto de uma linha", args=[*base, "--onde", "y", "--nao-prova", "a\nb"])
 
     def test_legenda_com_quebra_de_linha(self):
         self.uso("--legenda deve ser texto de uma linha", args=["--rota", "/tela", "--legenda", "a\nb", "--out", str(self.out)])
@@ -377,7 +412,7 @@ class UsoDeFotografar(Base):
     def test_pasta_com_so_um_dos_dois_arquivos(self):
         self.out.mkdir()
         (self.out / "manifest.json").write_text("{}", encoding="utf-8")
-        done = self.rodar("fotografar", "--alvo", "completo", "--rota", "/tela", "--legenda", "x", "--out", str(self.out))
+        done = self.rodar("fotografar", "--alvo", "completo", "--rota", "/tela", "--legenda", "x", "--onde", "y", "--out", str(self.out))
         self.assertEqual(done.returncode, 1, done.stderr)
         self.assertIn("manifest.json sem evidencias.md", done.stderr)
         self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["manifest.json"])
@@ -386,12 +421,12 @@ class UsoDeFotografar(Base):
         self.out.mkdir()
         (self.out / "manifest.json").write_text("[]", encoding="utf-8")
         (self.out / "evidencias.md").write_text("", encoding="utf-8")
-        done = self.rodar("fotografar", "--alvo", "completo", "--rota", "/tela", "--legenda", "x", "--out", str(self.out))
+        done = self.rodar("fotografar", "--alvo", "completo", "--rota", "/tela", "--legenda", "x", "--onde", "y", "--out", str(self.out))
         self.assertEqual(done.returncode, 1, done.stderr)
         self.assertIn("não é um manifest", done.stderr)
 
     def test_pedido_valido_so_para_no_playwright_ausente(self):
-        done = self.rodar("fotografar", "--alvo", "completo", "--rota", "/tela", "--legenda", "x", "--out", str(self.out))
+        done = self.rodar("fotografar", "--alvo", "completo", "--rota", "/tela", "--legenda", "x", "--onde", "y", "--nao-prova", "z", "--out", str(self.out))
         self.assertEqual(done.returncode, 1, done.stderr)
         self.assertNotIn("erro de uso", done.stderr)
         self.assertIn("playwright não encontrado", done.stderr)
@@ -649,7 +684,8 @@ class UsoDaAmarraPorCorrelacao(UsoBase):
     def test_uma_chamada_basta_sem_dizer_qual(self):
         """Sem erro de uso: o que sobra é só a falta do playwright."""
         done = self.rodar("capturar", "--alvo", "com-correlacao", "--out", str(self.out),
-                          "--roteiro", self.roteiro({"chamadas": [{"caminho": "/api/health"}], "loki": [{"query": self.QUERY}]}))
+                          "--roteiro", self.roteiro({"chamadas": [{"caminho": "/api/health"}], "legendaChamadas": "A API responde", "ondeChamadas": ONDE,
+                                        "loki": [{"query": self.QUERY, "legenda": "O log traz o id", "onde": ONDE}]}))
         self.assertNotIn("erro de uso", done.stderr)
         self.assertIn("playwright não encontrado", done.stderr)
 
@@ -699,7 +735,7 @@ class UsoDaAusenciaNoLoki(UsoBase):
     VOLUME = "sum(count_over_time({app=\"x\"}[1m]))"
 
     def loki(self, **item):
-        return {"loki": [{"query": '{app="x"} |= "erro"', **item}]}
+        return {"loki": [{"query": '{app="x"} |= "erro"', "legenda": "O log não tem erro", "onde": ONDE, **item}]}
 
     def test_ausencia_sem_volume(self):
         self.uso(self.loki(ausencia=True), '"ausencia" pede "volume"')
@@ -760,6 +796,9 @@ class UsoDoGraficoPeloExplore(UsoBase):
     def paineis(self, **item):
         return {"paineis": [item]}
 
+    def paineis_legendados(self, **item):
+        return self.paineis(legenda="A taxa não caiu", onde=ONDE, **item)
+
     def test_promql_e_id_nao_se_misturam(self):
         self.uso(self.paineis(promql="up", id=1), '"promql" e "id" não se misturam')
 
@@ -780,14 +819,14 @@ class UsoDoGraficoPeloExplore(UsoBase):
         self.uso(self.paineis(promql="up"), "precisa do uid do datasource", alvo="sem-ds")
         alvo["grafana"]["prometheus"]["datasourceUid"] = "prom"
         self.alvo("sem-ds", alvo)  # com o uid no alvo, valida
-        done = self.rodar("capturar", "--alvo", "sem-ds", "--out", str(self.out), "--roteiro", self.roteiro(self.paineis(promql="up")))
+        done = self.rodar("capturar", "--alvo", "sem-ds", "--out", str(self.out), "--roteiro", self.roteiro(self.paineis_legendados(promql="up")))
         self.assertNotIn("erro de uso", done.stderr)
 
     def test_editpanel_saiu_do_codigo(self):
         self.assertNotIn("editPanel", SCRIPT.read_text(encoding="utf-8"))
 
     def test_formas_validas_passam_da_validacao(self):
-        for item in ({"promql": "up", "legendFormat": "{{job}}", "legenda": "x"}, {"id": 3, "dashboardUid": "d", "legenda": "x", "titulo": "T"}):
+        for item in ({"promql": "up", "legendFormat": "{{job}}", "legenda": "x", "onde": ONDE}, {"id": 3, "dashboardUid": "d", "legenda": "x", "onde": ONDE, "titulo": "T"}):
             done = self.rodar("capturar", "--alvo", "completo", "--out", str(self.out), "--roteiro", self.roteiro(self.paineis(**item)))
             self.assertNotIn("erro de uso", done.stderr)
             self.assertIn("playwright não encontrado", done.stderr)
@@ -853,20 +892,22 @@ class ConsultaDoExplore(Base):
 
 
 class UsoDoFormatoDaSecao(UsoBase):
-    """`mostra`, `mostraChamadas`, `--commit` e `--referencia`: texto de uma linha."""
+    """`mostra` e `mostraChamadas` (que saíram), `--commit` e `--referencia`: texto de uma linha."""
 
-    def test_mostra_com_quebra_de_linha(self):
-        self.uso({"rotas": [{"rota": "/", "mostra": "a\nb"}]}, 'roteiro.rotas[0]: "mostra" deve ser texto de uma linha')
-        self.uso({"loki": [{"query": "q", "mostra": "a\nb"}]}, 'roteiro.loki[0]: "mostra" deve ser texto de uma linha')
-        self.uso({"paineis": [{"promql": "up", "mostra": ""}]}, 'roteiro.paineis[0]: "mostra" deve ser texto de uma linha')
-        self.uso({"chamadas": [{"caminho": "/api/health"}], "mostraChamadas": "a\nb"}, "roteiro.mostraChamadas")
+    def test_mostra_saiu_qualquer_que_seja_o_valor(self):
+        """O texto do checkbox não é mais do roteiro nem do script: o erro aponta os campos novos, com quebra de linha ou sem."""
+        for valor in ("a\nb", "", "O print mostra x"):
+            self.uso({"rotas": [{"rota": "/", "legenda": "x", "onde": ONDE, "mostra": valor}]}, 'roteiro.rotas[0]: mostra saiu', '"onde"')
+            self.uso({"loki": [{"query": "q", "legenda": "x", "onde": ONDE, "mostra": valor}]}, 'roteiro.loki[0]: mostra saiu', '"onde"')
+            self.uso({"paineis": [{"promql": "up", "legenda": "x", "onde": ONDE, "mostra": valor}]}, 'roteiro.paineis[0]: mostra saiu', '"onde"')
+            self.uso({"chamadas": [{"caminho": "/api/health"}], "legendaChamadas": "x", "ondeChamadas": ONDE, "mostraChamadas": valor}, "roteiro.mostraChamadas saiu", '"ondeChamadas"')
 
     def test_commit_e_referencia_de_uma_linha(self):
         self.uso({"rotas": ["/"]}, "--commit deve ser texto de uma linha", extra=["--commit", "a\nb"])
         self.uso({"rotas": ["/"]}, "--referencia deve ser texto de uma linha", extra=["--referencia", " "])
 
     def test_commit_e_referencia_valem_com_roteiro(self):
-        done = self.rodar("capturar", "--alvo", "completo", "--out", str(self.out), "--roteiro", self.roteiro({"rotas": ["/"]}), "--commit", "abc1234", "--referencia", "main")
+        done = self.rodar("capturar", "--alvo", "completo", "--out", str(self.out), "--roteiro", self.roteiro({"rotas": [{"rota": "/", "legenda": "A página abre", "onde": ONDE}]}), "--commit", "abc1234", "--referencia", "main")
         self.assertNotIn("erro de uso", done.stderr)
         self.assertIn("playwright não encontrado", done.stderr)
 
@@ -880,8 +921,10 @@ class SecaoDoCorpo(Base):
     def manifest(self, evidencias, **campos):
         return {"capturado_em": self.CAPTURADO, "trace_id": None, "commit": None, "referencia": None, "rotulo": None, "evidence": evidencias, **campos}
 
+    ONDE = "o status na linha HTTP: espero 401; 200 provaria o contrário"
+
     def terminal(self, **kw):
-        return {"id": "terminal", "kind": "terminal", "ok": True, "legenda": "A API exige login", "path": "/x/terminal.png", "texto": "$ xh GET /a\nHTTP/1.1 401\n",
+        return {"id": "terminal-1", "kind": "terminal", "ok": True, "legenda": "A API exige login", "onde": self.ONDE, "path": "/x/terminal-1.png", "texto": "$ xh GET /a\nHTTP/1.1 401\n",
                 "chamadas": [{"chamada": "GET /api/session", "status": 401, "esperado": "401", "ok": True}], **kw}
 
     def md(self, manifest, alvo=ALVO):
@@ -907,8 +950,8 @@ class SecaoDoCorpo(Base):
 
     def test_item_com_afirmacao_checkbox_print_e_transcricao_recolhida(self):
         md = self.md(self.manifest([self.terminal()], trace_id="t" * 32))
-        self.assertIn("### 1. A API exige login\n\n- [ ] O print mostra GET /api/session devolveu HTTP 401 (esperado 401)", md)
-        self.assertIn("\n\n![Terminal](./terminal.png)\n", md)
+        self.assertIn(f"### 1. A API exige login\n\n- [ ] **Onde conferir:** {self.ONDE}\n\n", md)
+        self.assertIn("\n\n![Terminal](./terminal-1.png)\n", md)
         self.assertIn("<details><summary>Transcrição: GET /api/session</summary>\n\n```\n$ xh GET /a\nHTTP/1.1 401\n\n```\n\n</details>", md)
         self.assertLess(md.index("![Terminal]"), md.index("<details>"), "o print vem antes da transcrição, e fora dela")
 
@@ -920,10 +963,36 @@ class SecaoDoCorpo(Base):
         self.assertNotIn("Falhou", md)
         self.assertNotIn("### 3.", md)
 
-    def test_mostra_do_roteiro_vale_no_lugar_da_gerada(self):
-        md = self.md(self.manifest([self.terminal(mostra="O 401 prova que o endpoint exige login.")]))
-        self.assertIn("- [ ] O 401 prova que o endpoint exige login.\n", md)
-        self.assertNotIn("O print mostra", md)
+    def test_o_script_nao_escreve_texto_de_legenda(self):
+        """O checkbox é o Onde conferir que a sessão escreveu; nada do que o script conferiu vira texto de legenda."""
+        md = self.md(self.manifest([self.terminal()], trace_id="t" * 32))
+        self.assertNotIn("O print mostra GET", md)
+        self.assertEqual([l for l in md.splitlines() if l.startswith("- [")], [f"- [ ] **Onde conferir:** {self.ONDE}"])
+
+    def test_nao_prova_so_aparece_quando_ha(self):
+        md = self.md(self.manifest([self.terminal(naoProva="o 403 de quem tem outro perfil"), self.terminal(legenda="Outra")]))
+        primeiro, segundo = md.split("### 2.")
+        self.assertIn(f"- [ ] **Onde conferir:** {self.ONDE}\n\n**Não prova:** o 403 de quem tem outro perfil\n\n", primeiro)
+        self.assertNotIn("Não prova", segundo)
+
+    def test_captura_fora_do_roteiro_sai_sem_o_onde_conferir(self):
+        md = self.md(self.manifest([self.terminal(legenda=None, onde=None)]))
+        self.assertIn("### 1. Terminal: GET /api/session\n", md)
+        self.assertNotIn("Onde conferir", md)
+        self.assertNotIn("- [", md)
+
+    def test_linha_de_contexto_com_ambiente_commit_hora_executor_e_hash(self):
+        sha = "ab12cd34ef56" + "0" * 52
+        manifest = self.manifest([self.terminal(sha256=sha, capturado_em="2026-12-12T15:04:05.678Z")], commit="0123456789abcdef0123456789abcdef01234567", executor="Fulana")
+        md = self.md(manifest)
+        self.assertIn("Ambiente: ambiente de UAT · Commit: 0123456 · Hora: 2026-12-12T15:04:05Z · Executor: Fulana · sha256: ab12cd34ef56\n", md)
+        self.assertNotIn("ab12cd34ef560", md)
+
+    def test_commit_que_e_imagem_vai_como_veio_e_o_que_falta_e_omitido(self):
+        md = self.md(self.manifest([self.terminal()], commit="registry/app:1.2.3"))
+        self.assertIn("Commit: registry/app:1.2.3 · Hora: 2026-12-12T15:03:44Z\n", md)
+        for campo in ("Executor", "sha256"):
+            self.assertNotIn(campo, md)
 
     def test_sem_afirmacao_o_titulo_e_o_contexto(self):
         md = self.md(self.manifest([self.terminal(legenda=None)]))
@@ -935,7 +1004,7 @@ class SecaoDoCorpo(Base):
         self.assertNotIn("mostra 100 de", self.md(self.manifest([self.terminal(linhas={"total": 30, "mostradas": 30})])))
 
     def test_item_do_grafana_leva_link_periodo_e_query(self):
-        loki = {"id": "loki-1", "kind": "loki", "ok": True, "legenda": "O log traz o id", "url": "http://g/explore?x=1", "query": '{a="b"} |= "id"',
+        loki = {"id": "loki-1", "kind": "loki", "ok": True, "legenda": "O log traz o id", "onde": "a linha de log: espero o trace id", "url": "http://g/explore?x=1", "query": '{a="b"} |= "id"',
                 "periodo": {"de": "2026-12-12T15:01:00Z", "ate": "2026-12-12T15:04:00Z"}, "linhas_achadas": 1, "usa_trace_id": True,
                 "path": "/x/loki-1-logs.png", "partes": [{"tipo": "query", "path": "/x/loki-1-query.png", "texto": '{a="b"} |= "id"'}, {"tipo": "logs", "path": "/x/loki-1-logs.png", "texto": "linha"}]}
         md = self.md(self.manifest([loki], trace_id="t" * 32))
@@ -943,31 +1012,35 @@ class SecaoDoCorpo(Base):
         self.assertIn("![Logs](./loki-1-logs.png)", md)
         self.assertEqual(md.count("<details>"), 2)
         self.assertIn("[abrir no Explore](http://g/explore?x=1) · Período: 2026-12-12T15:01:00Z a 2026-12-12T15:04:00Z (UTC)\n\nQuery: `{a=\"b\"} |= \"id\"`", md)
-        self.assertIn(f"- [ ] A query devolveu 1 linha de log, com o trace id {'t' * 32}.", md)
+        self.assertIn("- [ ] **Onde conferir:** a linha de log: espero o trace id\n", md)
+        self.assertNotIn("A query devolveu", md)
 
     def test_grafico_leva_o_link_do_painel(self):
-        prom = {"id": "prometheus-15", "kind": "prometheus", "ok": True, "legenda": "Taxa estável", "url": "http://g/explore", "url_painel": "http://g/d/x/_?viewPanel=15",
+        prom = {"id": "prometheus-15", "kind": "prometheus", "ok": True, "legenda": "Taxa estável", "onde": "a série req/s: espero acima de zero", "url": "http://g/explore", "url_painel": "http://g/d/x/_?viewPanel=15",
                 "query": "up", "series": 2, "path": "/x/p.png", "partes": [{"tipo": "grafico", "path": "/x/p.png", "texto": "t"}]}
         md = self.md(self.manifest([prom]))
         self.assertIn("[abrir no Explore](http://g/explore) · [abrir o painel](http://g/d/x/_?viewPanel=15)", md)
-        self.assertIn("O gráfico mostra 2 séries", md)
+        self.assertIn("- [ ] **Onde conferir:** a série req/s: espero acima de zero\n", md)
+        self.assertNotIn("O gráfico mostra", md)
 
     def test_query_de_varias_linhas_vai_em_cerca(self):
         prom = {"id": "p", "kind": "prometheus", "ok": True, "legenda": "x", "url": "u", "query": "a\nb", "path": "/x/p.png", "partes": []}
         self.assertIn("Query:\n\n```\na\nb\n```\n", self.md(self.manifest([prom])))
 
     def test_ausencia_conta_os_pontos_do_volume(self):
-        loki = {"id": "loki-1", "kind": "loki", "ok": True, "ausencia": True, "legenda": "Nada de erro", "url": "u", "url_volume": "uv", "query": "q", "volume_pontos": {"total": 9, "naoZero": 7},
+        loki = {"id": "loki-1", "kind": "loki", "ok": True, "ausencia": True, "legenda": "Nada de erro", "onde": "o painel Logs: espero No logs found", "url": "u", "url_volume": "uv", "query": "q", "volume_pontos": {"total": 9, "naoZero": 7},
                 "path": "/x/l.png", "partes": [{"tipo": "volume", "path": "/x/v.png", "texto": "v"}]}
         md = self.md(self.manifest([loki]))
-        self.assertIn("A query não devolveu nenhuma linha, e o volume do serviço na mesma janela tem 7 pontos não zero (de 9)", md)
+        self.assertIn("- [ ] **Onde conferir:** o painel Logs: espero No logs found\n", md)
+        self.assertNotIn("A query não devolveu", md)
         self.assertIn("[abrir o volume no Explore](uv)", md)
 
     def test_tela_leva_os_passos_e_o_link_na_transcricao(self):
-        tela = {"id": "frontend-1", "kind": "frontend", "ok": True, "legenda": "Abre em 24h", "rota": "/tela", "path": "/x/frontend-1.png", "url": "http://h/tela", "url_final": "http://h/tela",
+        tela = {"id": "frontend-1", "kind": "frontend", "ok": True, "legenda": "Abre em 24h", "onde": "o campo Início: espero 20:00", "rota": "/tela", "path": "/x/frontend-1.png", "url": "http://h/tela", "url_final": "http://h/tela",
                 "hora_utc": "2026-12-12 15:00:00 UTC", "passos": [{"clicar": "Novo"}, {"esperar": "Início"}]}
         md = self.md(self.manifest([tela]))
-        self.assertIn("- [ ] O print mostra /tela depois de 2 passos, com o texto \"Início\" visível.", md)
+        self.assertIn("- [ ] **Onde conferir:** o campo Início: espero 20:00\n", md)
+        self.assertNotIn("O print mostra /tela", md)
         self.assertIn("<details><summary>Transcrição: tela e passos</summary>\n\n```\n1. clicar \"Novo\"\n2. esperar \"Início\"\nlink: http://h/tela\nhora: 2026-12-12 15:00:00 UTC\n```", md)
 
     def test_resumo_do_details_escapa_html(self):
@@ -1035,7 +1108,7 @@ class UsoDaTelaPorComando(UsoBase):
 
     def test_item_valido_passa_da_validacao(self):
         done = self.rodar("capturar", "--alvo", "delegado", "--out", str(self.out),
-                          "--roteiro", self.roteiro({"rotas": [{"rota": "/tela", "legenda": "x", "seletor": "#a", "args": ["-p", "passos.js"], "urlEsperada": "/tela"}, "/"]}))
+                          "--roteiro", self.roteiro({"rotas": [{"rota": "/tela", "legenda": "x", "onde": ONDE, "seletor": "#a", "args": ["-p", "passos.js"], "urlEsperada": "/tela"}, {"rota": "/", "legenda": "y", "onde": ONDE}]}))
         self.assertNotIn("erro de uso", done.stderr)
         self.assertIn("playwright não encontrado", done.stderr)
 
@@ -1203,9 +1276,9 @@ class TelaPeloComandoDeExemplo(Base):
                          "comando": [NODE, str(EXEMPLO), "--url", "{url}", "--seletor", "{seletor}", "--saida", "{saida}"]},
         })
         roteiro = {"rotas": [
-            {"rota": "/tela.html", "legenda": "O cartão aparece", "seletor": "#card"},
-            {"rota": "/tela.html", "legenda": "O cartão abre depois do clique", "seletor": "#card", "args": ["-p", str(passos)]},
-            {"rota": "/tela.html", "legenda": "A página inteira"},
+            {"rota": "/tela.html", "legenda": "O cartão aparece", "onde": "o texto do cartão: espero Cartao 24h", "seletor": "#card"},
+            {"rota": "/tela.html", "legenda": "O cartão abre depois do clique", "onde": "o texto do cartão: espero Aberto; Cartao 24h provaria o contrário", "seletor": "#card", "args": ["-p", str(passos)]},
+            {"rota": "/tela.html", "legenda": "A página inteira", "onde": "o título da página: espero Titulo"},
         ]}
         out = self.tmp / "saida"
         real = str(BIN_REAL.parent.parent)
@@ -1219,7 +1292,7 @@ class TelaPeloComandoDeExemplo(Base):
         self.assertGreater(inteira["altura"], 58, "sem seletor é a página inteira")
         self.assertNotEqual((out / "frontend-1.png").read_bytes(), (out / "frontend-2.png").read_bytes(), "o passo mudou o cartão")
         md = (out / "evidencias.md").read_text(encoding="utf-8")
-        self.assertIn("### 2. O cartão abre depois do clique", md)
+        self.assertIn("### 2. O cartão abre depois do clique\n\n- [ ] **Onde conferir:** o texto do cartão: espero Aberto", md)
         self.assertIn("![Front /tela.html](./frontend-2.png)", md)
         self.assertIn("comando do alvo, seletor #card, args -p", md)
 
@@ -1319,7 +1392,8 @@ class TerminalComXh(Base):
         const ctx = { out: %s, traceId: "ab".repeat(16) };
         try {
           const r = await m.terminal(alvo, plano, {}, ctx);
-          console.log(JSON.stringify({ ansi: r.ansi, statuses: r.statuses, cmds: r.cmds, linhas: r.linhas }));
+          const c = r.capturas[0];
+          console.log(JSON.stringify({ ansi: c.ansi, statuses: r.statuses, cmds: c.cmds, linhas: c.linhas, capturas: r.capturas.length }));
         } finally { await m.encerrarTerminal(ctx); }
         """ % (json.dumps(alvo_api), json.dumps(chamadas), json.dumps(str(self.out)))
         return self.js(corpo, PATH=PATH_COM_BIN)
@@ -1363,7 +1437,7 @@ class TerminalComXh(Base):
         self.assertNotIn("X-Interno", ansi)
         self.assertNotIn("User-Agent", ansi)
         self.assertNotIn("Accept-Encoding", ansi)
-        self.assertNotIn(token, (self.out / "terminal.ans").read_text(encoding="utf-8"))
+        self.assertNotIn(token, (self.out / "terminal-1.ans").read_text(encoding="utf-8"))
 
     def test_cabecalhos_do_alvo_e_filtro_sem_corpo_duplicado(self):
         srv = self.servidor(cabecalhos={"X-Correlation-Id": "cid-1", "X-Interno": "visivel-agora"}, corpo=b'{"itens": [{"nome": "primeiro"}]}')
@@ -1382,10 +1456,10 @@ class TerminalComXh(Base):
         itens = [{"id": i, "texto": "palavra " * 30 if i % 5 == 0 else "curto"} for i in range(80)]
         srv = self.servidor(corpo=json.dumps({"itens": itens}).encode())
         r = self.chamar({"base": srv.base}, [{"metodo": "GET", "caminho": "/lista"}])
-        impresso = (self.out / "terminal.ans").read_text(encoding="utf-8").rstrip("\n").split("\n")
+        impresso = (self.out / "terminal-1.ans").read_text(encoding="utf-8").rstrip("\n").split("\n")
         self.assertEqual(len(impresso), 100)
         self.assertEqual((r["linhas"]["mostradas"], r["linhas"]["total"] > 100), (100, True))
-        transcricao = (self.out / "terminal.txt").read_text(encoding="utf-8")
+        transcricao = (self.out / "terminal-1.txt").read_text(encoding="utf-8")
         self.assertIn('"id": 79', transcricao, "o fim da resposta está na transcrição inteira")
         self.assertNotIn('"id": 79', "\n".join(impresso))
         larguras = [len(re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", "", l)) for l in impresso]
