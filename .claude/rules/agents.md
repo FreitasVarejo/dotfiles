@@ -16,20 +16,20 @@ the repo declares; whatever the machine added stays.
 - `skills/<skill>/` → one symlink per skill in `~/.claude/skills/`. Never link `~/.claude`
   (it holds state) nor the whole skills dir (Claude Code writes `synced/` there).
 - `mcp/<name>.json`: one file per server, the why in `mcp/README.md`. An MCP registered by
-  hand and absent from this directory is a local experiment (ADR 0011).
+  hand and absent from this directory is a local experiment (ADR 0011, in the `supersedidas/` of `~/ObsidianVault/projects/workflow-ia/decisoes/`).
 - `permissions/deny.json`: what no agent may read or run, and which subagents Claude
   Code may not spawn, merged into each present agent's `permissions.deny`; for OpenCode
   it is translated into `policies`, never into `permissions` (ADR 0046). Which category
   reaches which agent: the docstring of `~/dotfiles/agents/hooks/agent_config.py`.
 - `travas/`: one script per trava plus `travas.json` in Claude Code's `hooks` format
-  (ADR 0028). A trava is for a rule whose breach is irreparable and cheap to detect;
+  (ADR 0028, in `supersedidas/`). A trava is for a rule whose breach is irreparable and cheap to detect;
   for a use the owner approves case by case it answers `ask` instead of `deny`.
   The rule's text stays where it lives (the vault's `AGENTS.md` is the floor for
   channels without hooks). A trava with no tool to call does nothing (ADR 0027).
   OpenCode runs the same scripts through `plugins/travas/` (see below): never a second copy
   of a trava for it.
 - `settings/claude.json`: keys only Claude Code reads (`skillOverrides`, `autoMode`, …),
-  merged key by key into its `settings.json` (ADR 0028). `autoMode` holds no project
+  merged key by key into its `settings.json` (ADR 0028, in `supersedidas/`). `autoMode` holds no project
   fact: the classifier reads it only from user scope, so it reaches every repo.
   `disableClaudeAiConnectors` stays on: an MCP reaches Claude Code only through `mcp/`,
   never through the claude.ai account, so nothing touches the vault around the travas.
@@ -49,7 +49,7 @@ the repo declares; whatever the machine added stays.
   don't rewrite it in the vendoring commit. Its tests stay upstream: the gate only
   validates a mod that has an `UPSTREAM`.
 - `instructions/user.md` → `CLAUDE.md`, and `instructions/machines/<hostname>.md` →
-  `rules/maquina.md`, both under `~/.claude/`, one symlink per file (ADR 0026). A line
+  `rules/maquina.md`, both under `~/.claude/`, one symlink per file (ADR 0026, in `supersedidas/`). A line
   goes in `user.md` only when it holds in two repos and names no project noun. OpenCode
   gets the same two files through `instructions` in its `opencode.json`, by absolute path.
 - `subagents/<nome>.md` → `~/.claude/agents/<nome>.md`, one symlink per file. Overriding
@@ -84,7 +84,7 @@ the repo declares; whatever the machine added stays.
   marker line; one without it is never touched. A tool name, `color` or `model` the
   translation does not know is a repo error: extend its map, never drop the entry.
   `modelos.json` is per machine and never enters the repo.
-- Skills policy (ADRs 0004, 0006, 0010, 0017, 0041): third-party skills are vendored
+- Skills policy (ADRs 0004, 0006, 0010, 0017 and 0041, all in `supersedidas/`): third-party skills are vendored
   copies with `metadata.upstream` / `upstream-commit` in the frontmatter — never `npx`,
   marketplace plugin or submodule. A skill is global only when it was really used in two
   repos and names no project noun; one whose object is the vault or the machine's config

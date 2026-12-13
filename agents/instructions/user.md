@@ -44,6 +44,6 @@
 ## Escrever contrato (`AGENTS.md`, `CLAUDE.md`, `.claude/rules/`, `docs/agents/`)
 
 - Só ponteiro e regra. Sem contagem, sem cópia de estado, sem afirmar o que uma ferramenta faz ou fará (aponte para `--help`).
-- Caminho citado começa em `~/` e precisa existir; o `vault-lint` vigia.
+- Caminho fora do repo começa em `~/` e precisa existir; o `vault-lint` vigia.
 - Cada regra é enunciada uma vez, onde mora o dado, no escopo mais estreito que a carrega quando precisa; nos outros lugares, ponteiro.
 - O porquê: ADRs 0009, 0014 e 0029 em `~/ObsidianVault/projects/workflow-ia/decisoes/supersedidas/`.
