@@ -813,11 +813,13 @@ class SitioNoGerador(BaseGerador):
         self.assertEqual(len(imagens(d)), 2, "a-b.localhost e https://a-b.localhost/x têm o mesmo sítio da ficha")
         self.assertEqual(d.logos_faltando, ["ab.localhost", "abdotlocalhost"], err)
 
-    def test_nome_na_ficha_nao_serve_a_site_de_mesma_chave(self):
+    def test_ficha_pedida_por_nome_serve_a_qualquer_pedido_da_chave(self):
+        # No gerador, ficha sem sítio (pedida por nome) serve a qualquer pedido daquela chave, como já servia;
+        # é o que test_diagrama_logo.SeloComArquivo.test_chave_do_pedido_como_no_comando fixa.
         guardar(self.logos, "abdotlocalhost", VERDE, pedido="abdotlocalhost")
-        d, _ = self.construir(["ab.localhost", "https://ab.localhost/"])
-        self.sem_selo(d)
-        self.assertEqual(d.logos_faltando, ["ab.localhost", "https://ab.localhost/"])
+        d, err = self.construir(["ab.localhost", "https://ab.localhost/"])
+        self.assertEqual(len(imagens(d)), 2)
+        self.assertEqual(d.logos_faltando, [], err)
 
     def test_porta_faz_parte_do_sitio(self):
         guardar(self.logos, "abdotlocalhost8080", VERDE, pedido="http://ab.localhost:8080/")
