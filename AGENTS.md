@@ -36,6 +36,7 @@ precommit.sh           # pre-commit gate over every shell/lua file git knows abo
 ./setup.sh                          # Apply configs via stow + run setup hooks (backups if needed)
 ./precommit.sh                      # REQUIRED before any commit; must exit 0
 ./precommit.sh --list               # what it covers (derived from git, not from a glob)
+./tests/instalacao-do-zero.sh --help  # manual, not a gate: setup on a clean container
 ```
 
 **No formal tests** - config repo. `setup.sh` creates timestamped backup of conflicts
