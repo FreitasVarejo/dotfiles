@@ -89,14 +89,6 @@ estão abaixo descem retas.
   DTO, value object), `modulo_caso_de_uso` (orquestra regra e adaptador) e
   `modulo_adaptador` (repositório, cliente HTTP, gateway). `componente` só quando
   nenhum dos cinco cabe.
-- **Papel de estado ou etapa:** declare só quando a pergunta separa os estados ou
-  as etapas em grupos (quem age, opcional, reaproveitado, terminal); sem isso,
-  ficam sem papel. Nome e sentido, e `papel=` na peça:
-  `espera = rf.papel(d, "espera uma pessoa", "o fluxo para até alguém agir")` e
-  `g.peca(rf.estado, 1, 2, rotulo="Aberta", papel=espera)` (também em
-  `rf.componente`). A legenda sai sozinha, e o gerador escolhe o fundo e o
-  contorno; troque com `cor=` ou `contorno=` quando o sentido pede (vermelho
-  para falha). Dois papéis que só se distinguem pela cor ele recusa (regra 4).
 - **Os quatro traços, com sentido fixo:** cheio preto `sincrono`; pontilhado preto
   `assincrono`; cinza tracejado `relacao` (o que não é chamada: montagem,
   dependência opcional); laranja `acesso_banco`. A seta fina `anotacao_seta` liga a

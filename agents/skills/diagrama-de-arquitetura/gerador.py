@@ -6,8 +6,8 @@ Rode com `python3 -I gerador.py`; os arquivos saem ao lado deste.
 
   richards-ford.excalidrawlib  a biblioteca (menu da biblioteca > Abrir)
   exemplo.excalidraw           microsserviços, só a topologia
-  exemplo-estados.excalidraw   papéis declarados, estado inicial, decisão, parada, host, volume e relação
-  exemplo-modulos.excalidraw   os cinco papéis de módulo, na grade, e um papel declarado em `componente`
+  exemplo-estados.excalidraw   estado, estado inicial, decisão, parada, host, volume e relação
+  exemplo-modulos.excalidraw   os cinco papéis de módulo, montados na grade
   catalogo.excalidraw          todas as formas, montado a partir das entradas da biblioteca
 
 Os PNGs não são feitos aqui: use o CLI (`excalidraw render <cena> --out x.png --scale 2`).
@@ -49,11 +49,7 @@ fixo, cada traço declarado e cada forma que tem amostra, os traços primeiro, c
 `itens` serve para trocar um texto ou a ordem, e tem de trazer todo tipo usado e nenhum que não foi.
 
 PAPÉIS: em diagrama de camadas e módulos, cada módulo usa a forma do seu papel (`modulo_entrada`, `modulo_regra`, `modulo_modelo`,
-`modulo_caso_de_uso`, `modulo_adaptador`); `componente` é o neutro. Estado e etapa não têm papéis fixos: o agente declara os que a
-pergunta pede, e o gerador dá a cada um um fundo e um contorno (o sinal que não é cor).
-
-  espera = rf.papel(d, "espera uma pessoa", "o fluxo para até alguém agir")
-  g.peca(rf.estado, 1, 2, rotulo="Aberta", papel=espera)  # também em rf.componente
+`modulo_caso_de_uso`, `modulo_adaptador`); `componente` é o neutro.
 
 TRAÇO NOVO: os quatro traços (síncrono, assíncrono, relação, acesso ao banco) têm sentido fixo; outro só existe
 declarado, com nome e sentido, e entra sozinho na legenda quando a cena o usa.
@@ -102,7 +98,7 @@ FONTE = 6                # Nunito, a fonte "Normal" do seletor do Excalidraw
 PROFUNDIDADE = 10        # extrusão da caixa 3D (fixa: não escala com a largura)
 TRACO = 2                # contorno das formas
 TRACO_LINHA = 3          # conectores
-TRACO_GROSSO = 4         # contorno grosso de `modulo_regra` e do contorno "grosso" de um papel
+TRACO_GROSSO = 4         # contorno grosso de `modulo_regra`
 ALTURA_LINHA = 1.25      # lineHeight do Excalidraw
 FOLGA = 4                # distância entre a ponta da seta e a forma
 
@@ -172,8 +168,6 @@ class Doc:
         self.grades = []    # Grade(d) se registra aqui; salvar_cena confere que foram montadas
         self.meta = {}      # id -> folga extra por lado (profundidade 3D, cópias empilhadas)
         self.tracos = {}    # nome (minúsculo) -> Traco declarado com `traco(d, ...)`
-        self.papeis = {}    # nome (minúsculo) -> Papel declarado com `papel(d, ...)`
-        self.raiz = self    # o Doc que o agente criou: o desenho a seco da Grade aponta para ele
         self.usados = set() # tipos de legenda (forma ou conector fixo) desenhados aqui; a legenda sem lista sai deles
         self._pilha = []
 
@@ -397,15 +391,9 @@ LARGURA_MODULO = 150
 TAM_MODULO = 18          # tamanho do texto nelas
 
 
-def componente(d, x, y, w=LARGURA_MODULO, h=ALTURA_MODULO, rotulo="Componente", cor=BRANCO, papel=None):
+def componente(d, x, y, w=LARGURA_MODULO, h=ALTURA_MODULO, rotulo="Componente", cor=BRANCO):
     """Componente ou módulo: caixa arredondada branca, a neutra, para quando nenhum dos cinco papéis de módulo
-    (`modulo_entrada`, `modulo_regra`, ...) cabe. `papel=` (de `papel(d, ...)`) troca o fundo e o contorno."""
-    if papel is not None:
-        if cor != BRANCO:
-            raise ValueError("componente: `cor` e `papel` não se combinam: o fundo vem do papel (ou passe só `cor`)")
-        _conferir_papel(d, papel)
-        papel.usos += 1
-        return _caixa_papel(d, x, y, w, h, rotulo, papel, TAM_MODULO)
+    (`modulo_entrada`, `modulo_regra`, ...) cabe."""
     _usa(d, "componente")
     r = d.retangulo(x, y, w, h, fundo=cor, raio=RAIO)
     d.rotular(r, rotulo, tam=TAM_MODULO)
@@ -707,12 +695,8 @@ def volume(d, x, y, w=64, h=50, rotulo="", pos_rotulo="baixo"):
     return corpo
 
 
-def estado(d, x, y, w=130, h=46, rotulo="Estado", papel=None):
-    """Estado: caixa arredondada branca; `papel=` (de `papel(d, ...)`) troca o fundo e o contorno."""
-    if papel is not None:
-        _conferir_papel(d, papel)
-        papel.usos += 1
-        return _caixa_papel(d, x, y, w, h, rotulo, papel)
+def estado(d, x, y, w=130, h=46, rotulo="Estado"):
+    """Estado: caixa arredondada branca."""
     _usa(d, "estado")
     r = d.retangulo(x, y, w, h, fundo=BRANCO, raio=RAIO)
     d.rotular(r, rotulo)
@@ -841,8 +825,6 @@ def _miniatura(d, tipo, x, y):
         v = dict(tipo.estilo if isinstance(tipo, Traco) else _visual(tipo))
         v["largura"] = min(v["largura"], LARGURA_MAX_AMOSTRA)
         _seta(d, [(x, cy), (x + 54, cy)], **v)
-    elif isinstance(tipo, Papel):
-        _caixa_papel(d, x, y + 3, 54, 24, "", tipo, traco_max=3)
     elif tipo == "servico":
         servico(d, x + 2, y + 1, 48, 34, "", prof=7, traco=1.5)
     elif tipo == "sistema_externo":
@@ -907,17 +889,17 @@ def _itens_da_legenda(d, itens):
     usa também. Cada item é (tipo, texto), o tipo sozinho (com o texto padrão) ou o `Traco` (com o próprio nome)."""
     usados = (
         [t for t in TIPOS_TRACO if t in d.usados] + [t for t in d.tracos.values() if t.usos]
-        + [p for p in d.papeis.values() if p.usos] + [t for t in TEXTO_LEGENDA if t not in TIPOS_TRACO and t in d.usados]
+        + [t for t in TEXTO_LEGENDA if t not in TIPOS_TRACO and t in d.usados]
     )
     if not itens:
-        lista = [(t, t.nome if isinstance(t, (Traco, Papel)) else TEXTO_LEGENDA[t]) for t in usados]
+        lista = [(t, t.nome if isinstance(t, Traco) else TEXTO_LEGENDA[t]) for t in usados]
     else:
         lista = []
         for i in itens:
-            tipo, texto = (i, None) if isinstance(i, (str, Traco, Papel)) else i
-            if isinstance(tipo, (Traco, Papel)):
-                if tipo.doc is not d.raiz:
-                    raise ValueError(f"{'o traço' if isinstance(tipo, Traco) else 'o papel'} {tipo.nome!r} foi declarado em outro Doc")
+            tipo, texto = (i, None) if isinstance(i, (str, Traco)) else i
+            if isinstance(tipo, Traco):
+                if tipo.doc is not d:
+                    raise ValueError(f"o traço {tipo.nome!r} foi declarado em outro Doc")
                 texto = texto or tipo.nome
             elif tipo not in TEXTO_LEGENDA:
                 raise ValueError(f"tipo de legenda desconhecido: {tipo!r} (use um de {', '.join(TIPOS_LEGENDA)})")
@@ -946,7 +928,7 @@ def _itens_da_legenda(d, itens):
 
 
 def _nomes(tipos):
-    return ", ".join(repr(t.nome if isinstance(t, (Traco, Papel)) else t) for t in tipos)
+    return ", ".join(repr(t.nome if isinstance(t, Traco) else t) for t in tipos)
 
 
 def _tam_legenda(itens, titulo="Legenda"):
@@ -1277,158 +1259,6 @@ def traco(d, nome, sentido, *, estilo, cor, ponta="fim", largura=TRACO_LINHA):
     return t
 
 
-# ---------------------------------------------------------------- papel declarado
-#
-# Estado e etapa não têm papéis fixos: o agente declara os que a pergunta pede (quem age, opcional, reaproveitado,
-# terminal...), com nome e sentido, e aplica com `papel=` em `estado` e `componente`. Cada papel leva um fundo e um
-# contorno; o contorno é o sinal que não é cor (regra 4 do SKILL.md), então dois papéis nunca o repetem.
-
-# Contorno -> como desenhar. "duplo" é um segundo retângulo por dentro, sem preenchimento: a seta se prende ao de fora.
-CONTORNOS = {
-    "normal": dict(traco=TRACO, estilo="solid", duplo=False),
-    "grosso": dict(traco=TRACO_GROSSO, estilo="solid", duplo=False),
-    "tracejado": dict(traco=TRACO, estilo="dashed", duplo=False),
-    "pontilhado": dict(traco=TRACO, estilo="dotted", duplo=False),
-    "duplo": dict(traco=TRACO, estilo="solid", duplo=True),
-}
-# A ordem em que o gerador dá o contorno a quem não pede um. O "tracejado" fica para quem o pede (o do "opcional"):
-# é o da fronteira de quantum, e uma amostra tracejada na legenda se leria como ela. O "normal" vai por último: é o
-# de um estado sem papel.
-ORDEM_CONTORNOS = ("duplo", "grosso", "pontilhado", "tracejado", "normal")
-# Contorno -> as formas fixas que são retângulo arredondado com esse contorno (os tipos de `d.usados`; `estado` e
-# `componente` ali são os sem papel). Um papel usado em `estado` ou `componente` (retângulo arredondado) com esse
-# contorno só se separaria delas pelo fundo: `salvar_cena` recusa a cena.
-ARREDONDADAS_COM_CONTORNO = {
-    "grosso": ("modulo_regra",),
-    "normal": ("modulo_caso_de_uso", "biblioteca", "servico_plano", "evento", "evento_iniciador", "componente", "estado"),
-}
-MAX_PAPEIS = len(CONTORNOS)
-# Os fundos que o gerador distribui, na ordem: pastéis, no tom dos módulos, a delta E (CIE76) de 16 ou mais de todo
-# fundo fixo abaixo e de 33 ou mais entre si. O salmão vai por último: é o que se confundiria com uma falha.
-PALETA_PAPEIS = ("#FFEC99", "#B2F2BB", "#D0BFFF", "#99E9F2", "#FFC9C9")
-# Fundos que uma forma fixa já usa: um papel não os repete (a cor do papel não pode ser lida como a de uma forma).
-FUNDOS_FIXOS = {
-    "o do serviço (AZUL)": AZUL, "o da biblioteca compartilhada (VERDE_CLARO)": VERDE_CLARO,
-    "o do sistema externo (CINZA_CLARO)": CINZA_CLARO, "o da parada (VERMELHO)": VERMELHO,
-    "o do evento iniciador (VERDE)": VERDE, "o do serviço interno (CINZA)": CINZA, "o do gateway (LARANJA)": LARANJA,
-    "o do banco (AZUL_BANCO)": AZUL_BANCO, "o da tampa do banco (AZUL_TAMPA)": AZUL_TAMPA,
-    "o do módulo de entrada (FUNDO_ENTRADA)": FUNDO_ENTRADA, "o do módulo de regra (FUNDO_REGRA)": FUNDO_REGRA,
-    "o do módulo de modelo (FUNDO_MODELO)": FUNDO_MODELO, "o do módulo de caso de uso (FUNDO_CASO_DE_USO)": FUNDO_CASO_DE_USO,
-    "o do módulo adaptador (FUNDO_ADAPTADOR)": FUNDO_ADAPTADOR, "o branco, o da forma sem papel (BRANCO)": BRANCO,
-}
-
-
-class Papel:
-    """Um papel declarado por `papel(d, ...)`: nome, sentido, fundo e contorno. Aplica-se com `papel=` em `estado` e
-    `componente`. Entra na legenda quando usado."""
-
-    def __init__(self, d, nome, sentido, fundo, contorno, fundo_padrao, contorno_padrao):
-        self.doc, self.nome, self.sentido, self.fundo, self.contorno = d, nome, sentido, fundo, contorno
-        self.fundo_padrao, self.contorno_padrao = fundo_padrao, contorno_padrao
-        self.usos = 0
-
-    def __repr__(self):
-        return f"Papel({self.nome!r}: {self.sentido}; {self.fundo}, {self.contorno})"
-
-
-def papel(d, nome, sentido, *, cor=None, contorno=None):
-    """Declara um papel no Doc `d` e devolve o `Papel`; aplique-o com `papel=` em `estado` e `componente`
-    (`estado(d, x, y, papel=p)`, `g.peca(rf.estado, 1, 2, papel=p)`):
-    `acao = papel(d, "espera uma pessoa", "o fluxo para até alguém agir")`.
-
-    `nome` aparece na legenda; `sentido` diz o que o papel quer dizer e fica no script. Sem `cor` e sem `contorno`,
-    o gerador distribui, na ordem da declaração, um fundo de `PALETA_PAPEIS` e um contorno de `CONTORNOS`; troque-os
-    quando o sentido pedir (`cor="#FFC9C9"` para uma falha, `contorno="duplo"` para um terminal). `cor` é o fundo,
-    "#RRGGBB"; `contorno` é "normal", "grosso", "tracejado", "pontilhado" ou "duplo". Dois papéis nunca repetem o
-    contorno (a cor não pode ser o único sinal: regra 4) nem o fundo, o fundo não é o de uma forma fixa nem o branco,
-    e um Doc leva no máximo cinco papéis, um por contorno. O declarado e usado entra na legenda (ver `legenda`)."""
-    for k, v in (("nome", nome), ("sentido", sentido)):
-        if not isinstance(v, str) or not v.strip():
-            raise ValueError(f"o papel precisa de {k}: texto não vazio (veio {v!r})")
-    chave = nome.strip().casefold()
-    if chave in d.papeis:
-        raise ValueError(f"o papel {nome!r} já foi declarado neste Doc: um nome, um sentido")
-    if len(d.papeis) >= MAX_PAPEIS:
-        raise ValueError(
-            f"o papel {nome!r} é o {len(d.papeis) + 1}º: um Doc leva no máximo {MAX_PAPEIS} papéis, um por contorno "
-            f"({', '.join(CONTORNOS)}), porque a cor não pode ser o único sinal (regra 4 do SKILL.md); "
-            "junte papéis que a pergunta não separa"
-        )
-    if contorno is not None and contorno not in CONTORNOS:
-        raise ValueError(f"contorno do papel {nome!r}: use um de {tuple(CONTORNOS)} (veio {contorno!r})")
-    if cor is not None and not (isinstance(cor, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", cor)):
-        raise ValueError(f"cor do papel {nome!r}: use '#RRGGBB' (veio {cor!r})")
-    outros = list(d.papeis.values())
-    contorno_padrao, fundo_padrao = contorno is None, cor is None
-    if contorno is not None:
-        for o in outros:
-            if o.contorno == contorno:
-                dele = " (o gerador o deu a ele por padrão; passe `contorno=` nele para trocar)" if o.contorno_padrao else ""
-                raise ValueError(
-                    f"o papel {nome!r} repete o contorno {contorno!r} do papel {o.nome!r}{dele}: a cor não pode ser "
-                    "o único sinal (regra 4 do SKILL.md); escolha outro contorno"
-                )
-    else:
-        contorno = next(c for c in ORDEM_CONTORNOS if all(o.contorno != c for o in outros))
-    if cor is not None:
-        for onde, fixo in FUNDOS_FIXOS.items():
-            if cor.lower() == fixo.lower():
-                raise ValueError(
-                    f"o fundo {cor} do papel {nome!r} é {onde}: escolha outro, para o papel não se confundir "
-                    "com a forma fixa (ou deixe o gerador escolher)"
-                )
-        for o in outros:
-            if cor.lower() == o.fundo.lower():
-                dele = " (o gerador o deu a ele por padrão; passe `cor=` nele para trocar)" if o.fundo_padrao else ""
-                raise ValueError(f"o papel {nome!r} repete o fundo {cor} do papel {o.nome!r}{dele}: um fundo, um papel")
-    else:
-        cor = next(c for c in PALETA_PAPEIS if all(o.fundo.lower() != c.lower() for o in outros))
-    p = Papel(d, nome.strip(), sentido.strip(), cor, contorno, fundo_padrao, contorno_padrao)
-    d.papeis[chave] = p
-    return p
-
-
-def _conferir_cena(d):
-    """A cena inteira: um papel usado não se distingue de uma forma fixa só pelo fundo (regra 4 do SKILL.md)."""
-    for p in d.papeis.values():
-        if not p.usos:
-            continue
-        for forma in ARREDONDADAS_COM_CONTORNO.get(p.contorno, ()):
-            if forma not in d.usados:
-                continue
-            dele = " (o gerador o deu a ele por padrão)" if p.contorno_padrao else ""
-            neutra = forma in ("estado", "componente")
-            alvo = f"`{forma}` sem papel" if neutra else f"`{forma}`"
-            saida = f"declare papel também para {alvo}, ou " if neutra else ""
-            raise ValueError(
-                f"o papel {p.nome!r} tem o contorno {p.contorno!r}{dele}, o mesmo de {alvo}, e as duas caixas são "
-                f"retângulos arredondados: só o fundo as separa, e a cor não pode ser o único sinal (regra 4 do "
-                f"SKILL.md); {saida}passe `contorno=` diferente em {p.nome!r} (um de "
-                f"{tuple(c for c in CONTORNOS if c != p.contorno)})"
-            )
-
-
-def _conferir_papel(d, p):
-    if not isinstance(p, Papel):
-        raise ValueError(f"`papel=` recebe o que `papel(d, ...)` devolve (veio {p!r})")
-    if p.doc is not d.raiz:
-        raise ValueError(f"o papel {p.nome!r} foi declarado em outro Doc")
-
-
-def _caixa_papel(d, x, y, w, h, rotulo, p, tam=16, traco_max=None):
-    """Retângulo arredondado com o fundo e o contorno do papel `p`. Devolve o retângulo de fora, em que a seta se
-    prende; o "duplo" é um segundo retângulo por dentro, sem preenchimento, no mesmo grupo."""
-    c = CONTORNOS[p.contorno]
-    traco = c["traco"] if traco_max is None else min(c["traco"], traco_max)
-    with d.grupo(c["duplo"]):
-        r = d.retangulo(x, y, w, h, fundo=p.fundo, raio=RAIO, traco=traco, estilo=c["estilo"])
-        if c["duplo"]:
-            k = 5 if h >= 40 else 3.5
-            d.retangulo(x + k, y + k, w - 2 * k, h - 2 * k, raio=RAIO - 4 if h >= 40 else 4, traco=min(traco, 1.5 if h < 40 else TRACO))
-        d.rotular(r, rotulo, tam=tam)
-    return r
-
-
 # ---------------------------------------------------------------- grade
 #
 # Camada por cima das formas: o agente declara a raia (linha) e a coluna de cada peça, e a Grade calcula as
@@ -1589,10 +1419,6 @@ class Grade:
             raise ValueError("a peça da grade não leva x nem y: o que decide a posição é a raia e a coluna")
         if (span > 1 or span_raia > 1) and "w" not in _padroes(forma) and forma is not anotacao:
             raise ValueError(f"{forma.__name__} não estica: não aceita span")
-        if "papel" in kw:
-            if "papel" not in _padroes(forma):
-                raise ValueError(f"{forma.__name__} não aceita `papel=`: só `estado` e `componente`")
-            _conferir_papel(self.d, kw["papel"])
         nome = nome or str(kw.get("rotulo") or kw.get("nome") or kw.get("texto") or forma.__name__).split("\n")[0]
         p = Peca(self, forma, raia, col, span, span_raia, kw, nome)
         self.pecas.append(p)
@@ -1644,7 +1470,6 @@ class Grade:
         for _ in range(MAX_RODADAS):
             self._layout()
             seco = Doc(self.d.prefixo)
-            seco.raiz = self.d
             self._desenhar(seco, completo=False)
             col, raia = self._vaos_necessarios(seco)
             if max((abs(a - b) for a, b in zip(col + raia, self.vaos_col + self.vaos_raia)), default=0) < 0.5:
@@ -2100,8 +1925,6 @@ def salvar_cena(d, caminho):
     for g in getattr(d, "grades", []):
         if not g.montada:
             raise ValueError("há uma Grade que não foi montada: chame grade.montar() antes de salvar a cena")
-    if isinstance(d, Doc):
-        _conferir_cena(d)
     els = d.els if isinstance(d, Doc) else d
     cena = {
         "type": "excalidraw", "version": 2, "source": "https://excalidraw.com", "elements": els,
@@ -2196,20 +2019,16 @@ def exemplo():
 
 
 def exemplo_estados():
-    """Estados de um pedido e o host que o processa: papéis declarados (quem faz o pedido andar, e o terminal) em
-    `estado`, estado inicial, decisão, parada, host, volume e relação."""
+    """Estados de um pedido e o host que o processa: estado, estado inicial, decisão, parada, host, volume e relação."""
     d = Doc("s")
     titulo(d, 40, 20, "Ciclo de vida do pedido", "Estados, decisão, host e volume")
-    cliente = papel(d, "aguarda o cliente", "o pedido só anda quando o cliente age", contorno="pontilhado")
-    sistema = papel(d, "avança sozinho", "o sistema leva o pedido ao próximo estado", contorno="grosso")
-    terminal = papel(d, "terminal", "o pedido não sai mais daqui", contorno="duplo")
     ini = estado_inicial(d, 40, 140)
-    criado = estado(d, 120, 130, 130, 46, "Criado", papel=cliente)
+    criado = estado(d, 120, 130, 130, 46, "Criado")
     dec = decisao(d, 320, 108, 170, 90, "Pagamento\naprovado?")
-    pago = estado(d, 590, 130, 130, 46, "Pago", papel=sistema)
-    enviado = estado(d, 790, 130, 130, 46, "Enviado", papel=sistema)
+    pago = estado(d, 590, 130, 130, 46, "Pago")
+    enviado = estado(d, 790, 130, 130, 46, "Enviado")
     fim = estado_final(d, 990, 136, 34)
-    cancel = estado(d, 340, 290, 130, 46, "Cancelado", papel=terminal)
+    cancel = estado(d, 340, 290, 130, 46, "Cancelado")
     sem_estoque = parada(d, 100, 290, 170, 50, "Sem estoque")
     fim2 = estado_final(d, 388, 400, 34)
     sincrono(d, ini, criado)
@@ -2229,7 +2048,7 @@ def exemplo_estados():
     del h
     legenda(d, 40, 480, [
         ("sincrono", "Transição"), ("assincrono", "Evento"), ("relacao", "Montagem (não é chamada)"),
-        cliente, sistema, terminal, ("estado_inicial", "Estado inicial"), ("estado_final", "Estado final"),
+        ("estado", "Estado"), ("estado_inicial", "Estado inicial"), ("estado_final", "Estado final"),
         ("parada", "Parada (falha)"), ("servico_plano", "Serviço"),
         ("decisao", "Decisão"), ("host", "Host"), ("volume", "Volume"),
     ])
@@ -2237,17 +2056,16 @@ def exemplo_estados():
 
 
 def exemplo_modulos():
-    """Camadas e módulos do serviço de pedidos, na grade: os cinco papéis de módulo (`modulo_*`) e um papel
-    declarado aplicado ao `componente`."""
+    """Camadas e módulos do serviço de pedidos, na grade: os cinco papéis de módulo (`modulo_*`) e o `componente`
+    neutro."""
     d = Doc("m")
     g = Grade(d)
     g.titulo("Serviço de pedidos: camadas e módulos",
              "Que módulo faz o quê, e quem depende de quem, do request ao banco?")
-    compartilhado = papel(d, "compartilhado", "usado por mais de um caso de uso", cor="#FFC9C9")
     rota = g.peca(modulo_entrada, 1, 1, rotulo="POST /pedidos\nMinimal API")
     fila = g.peca(modulo_entrada, 1, 3, rotulo="Consumidor\npedidos.pagos")
     criar = g.peca(modulo_caso_de_uso, 2, 1, rotulo="Criar pedido")
-    audit = g.peca(componente, 2, 2, rotulo="Auditoria", papel=compartilhado)
+    audit = g.peca(componente, 2, 2, rotulo="Auditoria")
     confirmar = g.peca(modulo_caso_de_uso, 2, 3, rotulo="Confirmar\npagamento")
     cobranca = g.peca(modulo_adaptador, 3, 1, rotulo="Cliente do\ngateway")
     desconto = g.peca(modulo_regra, 3, 2, rotulo="Política\nde desconto")
