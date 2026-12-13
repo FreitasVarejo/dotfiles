@@ -241,9 +241,9 @@ rf.salvar_cena(d, "meu.excalidraw")
   `FOLGA_CABECALHO` (24 px) acima do ponto mais alto da grade; a grade desce o que faltar, como no título. Com ao menos
   um cabeçalho, uma linha cinza fina (`#BFBFBF`, traço 1) corre no meio de cada vão entre colunas, do cabeçalho ao fim da
   grade, atrás das peças, e se interrompe (4 px de folga) onde um texto cruza o caminho dela, como o rótulo de uma seta
-  que passa pelo vão. Cabeçalho mais largo que a coluna passa para os vãos vizinhos, e o vão cresce até a linha ficar
-  `FOLGA_LINHA_CABECALHO` (10 px) longe dele. O preço: uma fronteira que cruza colunas é cortada pela linha, e uma seta
-  que desce pelo meio do vão corre por cima dela. Coluna sem peça dá erro em `montar()`.
+  que passa pelo vão, e onde um trecho vertical de seta (de qualquer traço) corre a menos de `PERTO_DA_LINHA` (8 px) dela
+  (a linha some nesse trecho, com `FOLGA_CORTE_SETA`, 6 px, a mais em cada ponta). Cabeçalho mais largo que a coluna passa para os vãos vizinhos, e o vão cresce até a linha ficar
+  `FOLGA_LINHA_CABECALHO` (10 px) longe dele. O preço: uma fronteira que cruza colunas é cortada pela linha. Coluna sem peça dá erro em `montar()`.
 - **Título:** `g.titulo` fica `VAO_TITULO` (50 px) acima da grade. O que sobe acima da primeira raia (a margem das
   fronteiras, com o passo das aninhadas e o rótulo no topo, e o texto solto de `pos_rotulo="cima"`) também conta:
   a grade desce o que faltar para esse ponto ficar `FOLGA_TITULO` (30 px) abaixo do fim do título, e sem nada

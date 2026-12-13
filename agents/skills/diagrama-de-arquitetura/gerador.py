@@ -1337,6 +1337,8 @@ TAM_CABECALHO = 20       # texto do cabeçalho de coluna: o tamanho do título d
 FOLGA_CABECALHO = 24     # distância entre o cabeçalho e o ponto mais alto da grade (peça, moldura, texto solto)
 FOLGA_LINHA_CABECALHO = 10   # distância mínima entre a linha entre colunas e o cabeçalho que passa da coluna
 COR_LINHA_COLUNA = CINZA     # a linha fina entre colunas (#BFBFBF, de traço 1)
+PERTO_DA_LINHA = 8           # trecho vertical de seta a menos disto da linha entre colunas: a linha some nesse trecho
+FOLGA_CORTE_SETA = 6         # px a mais, em cada ponta do trecho da seta, em que a linha também some
 POS_LEGENDA = ("baixo-esq", "baixo-dir", "dir")
 FORA = (volume, tabela, documento, pessoa, canal)   # formas cujo rótulo é texto solto fora delas
 # Formas com rótulo dentro: (fator e folga da largura, fator e folga da altura, tamanho da fonte). A peça
@@ -1890,7 +1892,9 @@ class Grade:
     def _linhas_de_coluna(self, d, atras):
         """A linha cinza fina no meio de cada vão entre colunas, do cabeçalho ao fim da grade, posta em `d.els[atras]`
         (atrás do resto). Onde um texto cruza o caminho dela (rótulo de seta, de fronteira, solto) a linha se
-        interrompe, com 4 px de folga, para não passar por cima das letras."""
+        interrompe, com 4 px de folga, para não passar por cima das letras. Onde um trecho vertical de seta (de
+        qualquer traço) corre paralelo a ela a menos de `PERTO_DA_LINHA` px, ela também some, com `FOLGA_CORTE_SETA`
+        px a mais em cada ponta do trecho: duas linhas quase juntas parecem um erro de alinhamento."""
         if not self._cab:
             return
         y0 = self._cab[0][3] + self._cab[0][5] + 6
@@ -1898,9 +1902,17 @@ class Grade:
         y1 = by + bh + 10
         textos = [(e["x"], e["y"], e["x"] + e["width"], e["y"] + e["height"]) for e in d.els if e["type"] == "text"]
         n0 = len(d.els)
+        verticais = []   # (x, y de cima, y de baixo) de cada trecho vertical de seta
+        for e in d.els:
+            if e["type"] != "arrow":
+                continue
+            pts = [(e["x"] + px, e["y"] + py) for px, py in e["points"]]
+            verticais += [(a[0], min(a[1], b[1]), max(a[1], b[1])) for a, b in zip(pts, pts[1:]) if abs(a[0] - b[0]) < 0.5]
         for k in range(1, self.nc):
             x = self.xs[k - 1] + self.larg[k - 1] + self.vaos_col[k - 1] / 2
-            cortes = sorted((t[1] - 4, t[3] + 4) for t in textos if t[0] - 2 <= x <= t[2] + 2 and t[3] + 4 > y0 and t[1] - 4 < y1)
+            cortes = [(t[1] - 4, t[3] + 4) for t in textos if t[0] - 2 <= x <= t[2] + 2]
+            cortes += [(ya - FOLGA_CORTE_SETA, yb + FOLGA_CORTE_SETA) for xa, ya, yb in verticais if abs(xa - x) < PERTO_DA_LINHA]
+            cortes = sorted(c for c in cortes if c[1] > y0 and c[0] < y1)
             ini = y0
             for c0, c1 in cortes + [(y1, y1)]:
                 if c0 > ini + 0.5:

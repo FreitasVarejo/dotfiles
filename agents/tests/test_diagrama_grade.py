@@ -1118,6 +1118,105 @@ class CabecalhoDeColuna(unittest.TestCase):
         g.montar()
         self.assertEqual(LegendaDoQueFoiUsado.textos(d), ["Passo seguinte", "Serviço", "Estado"])
 
+    # -- a linha some onde uma seta corre paralela e perto dela
+
+    def cena_do_ramo_nao(self, **forca):
+        """A cena de prova: o ramo "não", de `checks` (coluna 2) para `parada` (coluna 1), desce pelo vão."""
+        d, g = nova()
+        g.cabecalho(1, "O script")
+        g.cabecalho(2, "O GitHub")
+        script = g.peca(rf.servico, 1, 1, rotulo="integrar.sh")
+        api = g.peca(rf.sistema_externo, 1, 2, rotulo="API do GitHub")
+        checks = g.peca(rf.decisao, 2, 2, rotulo="checks\nverdes?")
+        parada = g.peca(rf.parada, 3, 1, rotulo="PR vermelha")
+        rf.sincrono(d, script, api, rotulo="consulta")
+        rf.passo_seguinte(d, api, checks, rotulo="devolve")
+        rf.passo_seguinte(d, checks, parada, rotulo="não", de="w", para="e", **forca)
+        g.montar()
+        return d, g
+
+    @staticmethod
+    def vertical_do_ramo(d, g):
+        """O trecho vertical mais longo da seta que chega à parada: (x, y de cima, y de baixo)."""
+        seta = [e for e in d.els if e["type"] == "arrow" and e["strokeColor"] == rf.AZUL_PASSO][-1]
+        p = pontos(seta)
+        return max(((a[0], min(a[1], b[1]), max(a[1], b[1])) for a, b in zip(p, p[1:]) if abs(a[0] - b[0]) < 0.5),
+                   key=lambda v: v[2] - v[1])
+
+    def test_o_ramo_que_desce_a_uns_5_px_da_linha_faz_a_linha_sumir_nesse_trecho(self):
+        d, g = self.cena_do_ramo_nao()
+        xs, ya, yb = self.vertical_do_ramo(d, g)
+        meio = g.xs[0] + g.larg[0] + g.vaos_col[0] / 2
+        self.assertTrue(0 < abs(xs - meio) < rf.PERTO_DA_LINHA, f"a seta devia estar perto da linha: {xs} contra {meio}")
+        daqui = [ln for ln in self.linhas(d) if abs(ln["x"] - meio) < 1]
+        self.assertGreaterEqual(len(daqui), 1)
+        for ln in daqui:
+            ini, fim = ln["y"], ln["y"] + ln["height"]
+            self.assertFalse(ini < yb + rf.FOLGA_CORTE_SETA - 0.5 and fim > ya - rf.FOLGA_CORTE_SETA + 0.5,
+                             "a linha corre ao lado do trecho da seta")
+
+    def test_a_linha_volta_depois_do_trecho_com_6_px_de_folga_em_cada_ponta(self):
+        d, g = self.cena_do_ramo_nao()
+        xs, ya, yb = self.vertical_do_ramo(d, g)
+        meio = g.xs[0] + g.larg[0] + g.vaos_col[0] / 2
+        daqui = sorted((ln["y"], ln["y"] + ln["height"]) for ln in self.linhas(d) if abs(ln["x"] - meio) < 1)
+        acima = [f for _, f in daqui if f <= ya]
+        abaixo = [i for i, _ in daqui if i >= yb]
+        # a linha acima termina a 6 px do começo do trecho, ou antes (um rótulo pode ter cortado mais cedo)
+        self.assertTrue(acima and max(acima) <= ya - rf.FOLGA_CORTE_SETA + 0.01)
+        if abaixo:
+            self.assertGreaterEqual(min(abaixo), yb + rf.FOLGA_CORTE_SETA - 0.01)
+
+    def test_seta_vertical_a_8_px_ou_mais_da_linha_nao_corta_nada(self):
+        d, g = nova()
+        g.cabecalho(1, "A")
+        a = g.peca(rf.estado, 1, 1, rotulo="a")
+        g.peca(rf.estado, 1, 2, rotulo="b")
+        c = g.peca(rf.estado, 2, 1, rotulo="c")
+        rf.passo_seguinte(d, a, c)    # desce pelo meio da coluna 1, longe do vão
+        g.montar()
+        ln = self.linhas(d)
+        self.assertEqual(len(ln), 1)
+        self.assertGreaterEqual(ln[0]["y"] + ln[0]["height"], g.ys[-1] + g.alt[-1])
+        seta = [e for e in d.els if e["type"] == "arrow"][0]
+        self.assertGreaterEqual(abs(seta["x"] - ln[0]["x"]), rf.PERTO_DA_LINHA)
+
+    def test_seta_horizontal_que_cruza_a_linha_nao_a_corta(self):
+        d, g = nova()
+        g.cabecalho(1, "A")
+        a = g.peca(rf.estado, 1, 1, rotulo="a")
+        b = g.peca(rf.estado, 1, 2, rotulo="b")
+        g.peca(rf.estado, 2, 1, rotulo="c")
+        rf.sincrono(d, a, b)    # sem rótulo: só cruza o vão na horizontal
+        g.montar()
+        self.assertEqual(len(self.linhas(d)), 1)
+
+    def test_vale_para_qualquer_traco_e_tambem_para_a_seta_exatamente_em_cima_da_linha(self):
+        for nome in ("sincrono", "assincrono", "relacao", "acesso_dado", "passo_seguinte"):
+            with self.subTest(nome):
+                d, g = nova()
+                g.cabecalho(1, "A")
+                a = g.peca(rf.estado, 1, 1, rotulo="a")
+                g.peca(rf.estado, 1, 2, rotulo="b")
+                c = g.peca(rf.estado, 3, 2, rotulo="c")
+                getattr(rf, nome)(d, a, c, pelo=[rf.vao_cols(1, 2)], de="e", para="w")   # desce pelo meio do vão
+                g.montar()
+                seta = [e for e in d.els if e["type"] == "arrow"][0]
+                p = pontos(seta)
+                ya, yb = min(q[1] for q in p), max(q[1] for q in p)
+                for ln in self.linhas(d):
+                    self.assertFalse(ln["y"] < yb - 0.5 and ln["y"] + ln["height"] > ya + 0.5 and abs(ln["x"] - p[1][0]) < 1.5,
+                                     "a linha ficou por baixo da seta")
+
+    def test_o_resultado_continua_igual_se_montar_de_novo(self):
+        d1, _ = self.cena_do_ramo_nao()
+        d2, _ = self.cena_do_ramo_nao()
+        self.assertEqual(d1.els, d2.els)
+
+    def test_a_legenda_e_o_resto_nao_mudam_com_o_corte(self):
+        d, g = self.cena_do_ramo_nao()
+        self.assertEqual(len([e for e in d.els if e["type"] == "text" and e["text"] == "O script"]), 1)
+
 
 class LegendaDoQueFoiUsado(unittest.TestCase):
     """A legenda sem lista mostra exatamente os tipos que a cena desenhou (traços primeiro, depois as formas);
