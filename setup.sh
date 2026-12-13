@@ -63,7 +63,7 @@ backup_path() {
     # do repo ao mover para o backup.
     local resolved
     resolved=$(readlink -f "$target" 2>/dev/null)
-    if [[ -n "$resolved" && "$resolved" == "$SCRIPT_DIR"* ]]; then
+    if [[ -n "$resolved" && "$resolved" == "$SCRIPT_DIR"/* ]]; then
       return
     fi
 
@@ -110,7 +110,7 @@ ensure_state_dirs() {
   for rel in ${STATE_DIRS[$pkg_name]:-}; do
     dir="$local_target/$rel"
     if [[ -e "$dir" || -L "$dir" ]]; then
-      [[ "$(readlink -f "$dir" 2>/dev/null)" == "$SCRIPT_DIR"* ]] || continue
+      [[ "$(readlink -f "$dir" 2>/dev/null)" == "$SCRIPT_DIR"/* ]] || continue
       # O link dobrado pode estar na própria pasta ou num pai dela.
       folded="$dir"
       while [[ ! -L "$folded" && "$folded" != "$local_target" ]]; do

@@ -15,7 +15,7 @@ log_info "--- Vault do Obsidian ---"
 # ~/.config/systemd (ou a pasta user) dobrado pelo stow: os links que o
 # `systemctl --user enable` grava cairiam dentro do repo, que é PÚBLICO.
 for systemd_dir in "$HOME/.config/systemd" "$HOME/.config/systemd/user"; do
-  if [[ -L "$systemd_dir" && "$(readlink -f "$systemd_dir" 2>/dev/null)" == "$DOTFILES_DIR"* ]]; then
+  if [[ -L "$systemd_dir" && "$(readlink -f "$systemd_dir" 2>/dev/null)" == "$DOTFILES_DIR"/* ]]; then
     log_error "$systemd_dir é link para dentro do repo (o stow dobrou a pasta)."
     echo "    -> Mova o conteúdo para fora, rode 'rm $systemd_dir' e 'mkdir -p $systemd_dir',"
     echo "       devolva o conteúdo e rode ./setup.sh de novo."

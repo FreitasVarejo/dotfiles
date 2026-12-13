@@ -15,7 +15,7 @@ LOCAL_CONF="$HOME/.ssh/config.local"
 
 # ~/.ssh dobrado pelo stow (link para o pacote) põe chave e known_hosts dentro
 # do repo, que é PÚBLICO. O .gitignore é só a segunda camada.
-if [[ -L "$HOME/.ssh" && "$(readlink -f "$HOME/.ssh" 2>/dev/null)" == "$DOTFILES_DIR"* ]]; then
+if [[ -L "$HOME/.ssh" && "$(readlink -f "$HOME/.ssh" 2>/dev/null)" == "$DOTFILES_DIR"/* ]]; then
   log_error "$HOME/.ssh é link para dentro do repo (o stow dobrou a pasta): chaves e known_hosts caem nele."
   echo "    -> Mova o conteúdo para fora, rode 'rm ~/.ssh' e 'mkdir -m 700 ~/.ssh',"
   echo "       devolva o conteúdo e rode ./setup.sh de novo."
