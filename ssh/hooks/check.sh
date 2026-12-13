@@ -13,6 +13,17 @@ check_cmd ssh "$PM_INSTALL openssh-clients"
 CM_DIR="$HOME/.ssh/cm"
 LOCAL_CONF="$HOME/.ssh/config.local"
 
+# ~/.ssh dobrado pelo stow (link para o pacote) põe chave e known_hosts dentro
+# do repo, que é PÚBLICO. O .gitignore é só a segunda camada.
+if [[ -L "$HOME/.ssh" && "$(readlink -f "$HOME/.ssh" 2>/dev/null)" == "$DOTFILES_DIR"/* ]]; then
+  log_error "$HOME/.ssh é link para dentro do repo (o stow dobrou a pasta): chaves e known_hosts caem nele."
+  echo "    -> Mova o conteúdo para fora, rode 'rm ~/.ssh' e 'mkdir -m 700 ~/.ssh',"
+  echo "       devolva o conteúdo e rode ./setup.sh de novo."
+  fail_check
+else
+  log_success "$HOME/.ssh não é link para o repo"
+fi
+
 # Sem o diretório o ControlPath não resolve e a multiplexação some sem erro
 # visível: tudo continua funcionando, só que lento de novo.
 if [[ -d "$CM_DIR" ]]; then

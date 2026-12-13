@@ -12,6 +12,17 @@ VAULT_WORK_TREE="$HOME/ObsidianVault"
 
 log_info "--- Vault do Obsidian ---"
 
+# ~/.config/systemd (ou a pasta user) dobrado pelo stow: os links que o
+# `systemctl --user enable` grava cairiam dentro do repo, que é PÚBLICO.
+for systemd_dir in "$HOME/.config/systemd" "$HOME/.config/systemd/user"; do
+  if [[ -L "$systemd_dir" && "$(readlink -f "$systemd_dir" 2>/dev/null)" == "$DOTFILES_DIR"/* ]]; then
+    log_error "$systemd_dir é link para dentro do repo (o stow dobrou a pasta)."
+    echo "    -> Mova o conteúdo para fora, rode 'rm $systemd_dir' e 'mkdir -p $systemd_dir',"
+    echo "       devolva o conteúdo e rode ./setup.sh de novo."
+    fail_check
+  fi
+done
+
 # O vault principal é obrigatório: sem ele o check falha. 1-3 e 5-6 seguem
 # puladas, porque não há o que checar e o `freitask doctor` CRIARIA o vault (um
 # esqueleto que o Syncthing trataria como conflito ao chegar). Os binários no
