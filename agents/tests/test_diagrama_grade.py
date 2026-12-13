@@ -1449,6 +1449,18 @@ class LegendaDoQueFoiUsado(unittest.TestCase):
         self.assertIn("Transição", self.textos(d))
         self.assertIn("Serviço", self.textos(d))
 
+    def test_o_exemplo_de_estados_usa_passo_seguinte_nas_transicoes(self):
+        d = rf.exemplo_estados()
+        reais = [e for e in d.els if e["type"] == "arrow" and e["strokeWidth"] >= 3]   # com as amostras da legenda
+        cores = [(e["strokeColor"], e["strokeStyle"]) for e in reais]
+        self.assertEqual(cores.count((rf.AZUL_PASSO, "solid")), 9)    # as 8 transições e a amostra
+        self.assertEqual(cores.count((rf.PRETO, "solid")), 0)    # nenhum síncrono sobrou
+        self.assertEqual(cores.count((rf.PRETO, "dotted")), 2)   # o evento assíncrono e a amostra
+        self.assertEqual([e["strokeStyle"] for e in d.els if e["type"] == "arrow" and e["strokeColor"] == rf.CINZA_SETA
+                          and e["strokeWidth"] == 1].count("dashed"), 2)   # a montagem e a amostra dela
+        self.assertEqual(self.textos(d)[0], "Transição")
+        self.assertNotIn("Chamada síncrona", self.textos(d))
+
 
 class TituloEMolduras(unittest.TestCase):
     """O vão entre o título e a grade conta o que sobe acima da primeira raia (molduras, inclusive aninhadas)."""

@@ -2169,7 +2169,8 @@ def exemplo():
 
 
 def exemplo_estados():
-    """Estados de um pedido e o host que o processa: estado, estado inicial, decisão, parada, host, volume e relação."""
+    """Estados de um pedido e o host que o processa: estado, estado inicial, decisão, parada, host, volume e relação.
+    As transições são `passo_seguinte`; o evento que o host recebe é assíncrono e a montagem do volume é relação."""
     d = Doc("s")
     titulo(d, 40, 20, "Ciclo de vida do pedido", "Estados, decisão, host e volume")
     ini = estado_inicial(d, 40, 140)
@@ -2181,14 +2182,14 @@ def exemplo_estados():
     cancel = estado(d, 340, 290, 130, 46, "Cancelado")
     sem_estoque = parada(d, 100, 290, 170, 50, "Sem estoque")
     fim2 = estado_final(d, 388, 400, 34)
-    sincrono(d, ini, criado)
-    sincrono(d, criado, dec)
-    sincrono(d, dec, pago, rotulo="sim")
-    sincrono(d, pago, enviado)
-    sincrono(d, enviado, fim)
-    sincrono(d, dec, cancel, rotulo="não")
-    sincrono(d, cancel, fim2)
-    sincrono(d, criado, sem_estoque, rotulo="reserva falhou")
+    passo_seguinte(d, ini, criado)
+    passo_seguinte(d, criado, dec)
+    passo_seguinte(d, dec, pago, rotulo="sim")
+    passo_seguinte(d, pago, enviado)
+    passo_seguinte(d, enviado, fim)
+    passo_seguinte(d, dec, cancel, rotulo="não")
+    passo_seguinte(d, cancel, fim2)
+    passo_seguinte(d, criado, sem_estoque, rotulo="reserva falhou")
     # host com o serviço e o volume montado
     h = host(d, 540, 290, 500, 190, "Host app-01")
     proc = servico_plano(d, 570, 350, 170, 76, "Processador\nde pedidos")
@@ -2197,7 +2198,7 @@ def exemplo_estados():
     assincrono(d, pago, proc, de="s", para="n", rotulo="evento")
     del h
     legenda(d, 40, 480, [
-        ("sincrono", "Transição"), ("assincrono", "Evento"), ("relacao", "Montagem (não é chamada)"),
+        ("passo_seguinte", "Transição"), ("assincrono", "Evento"), ("relacao", "Montagem (não é chamada)"),
         ("estado", "Estado"), ("estado_inicial", "Estado inicial"), ("estado_final", "Estado final"),
         ("parada", "Parada (falha)"), ("servico_plano", "Serviço"),
         ("decisao", "Decisão"), ("host", "Host"), ("volume", "Volume"),
