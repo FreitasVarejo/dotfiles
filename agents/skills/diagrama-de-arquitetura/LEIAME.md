@@ -54,8 +54,8 @@ banco) e com instâncias; componente (o módulo neutro) e os cinco módulos de p
 (cinza com 2 módulos); serviço plano; evento; evento iniciador ou derivado (verde-escuro); banco
 de dados (duas cores); schema (tracejado, texto vermelho); canal de eventos e canal em caixa;
 documento ou payload; tabela; fronteira de quantum (tracejada); pessoa ou ator; triângulo
-vermelho; marcadores ✗, ✓, ! e ?; estrela; conectores síncrono, assíncrono, bidirecional, de
-anotação, de acesso ao banco (laranja) e relação; anotação; título; legenda.
+vermelho; marcadores ✗, ✓, ! e ?; estrela; conectores síncrono, assíncrono, bidirecional, passo
+seguinte (azul escuro), de anotação, de acesso ao banco (laranja) e relação; anotação; título; legenda.
 
 Acrescentadas ao vocabulário do draw.io, para diagramas de estado e de implantação:
 
@@ -133,7 +133,7 @@ rf.salvar_cena(d, "meu.excalidraw")
   `canal_em_caixa`, `documento`, `tabela`, `pessoa`, `triangulo`, `estrela`, `marcador_falha`,
   `marcador_ok`, `marcador_exclamacao`, `marcador_interrogacao`, `quantum`, `estado`,
   `parada`, `estado_inicial`, `estado_final`, `decisao`, `host`, `volume`, `anotacao`, `titulo`, `legenda`.
-- Conectores: `sincrono`, `assincrono`, `bidirecional`, `anotacao_seta`, `acesso_banco`,
+- Conectores: `sincrono`, `assincrono`, `bidirecional`, `passo_seguinte`, `anotacao_seta`, `acesso_banco`,
   `relacao`, todos `(d, a, b, rotulo="", de=None, para=None, via=(), curva=False)`. O lado de saída e de
   chegada se escolhe sozinho; force com `de="s"`, `para="w"` (ou `("s", 0.3)`, o lado e a fração
   dele). `via=[(x, y), ...]` dá pontos intermediários, e os cotovelos saem retos (`curva=True` os
@@ -142,8 +142,12 @@ rf.salvar_cena(d, "meu.excalidraw")
   preciso; com um deles segue a rota dos outros conectores (reta, cotovelo ou Z) e sai e chega pelo lado pedido.
   Passar um elemento que o Excalidraw não deixa a seta
   prender (linha, polígono) dá erro.
-- **Traço novo:** os quatro traços (cheio preto síncrono, pontilhado preto assíncrono, cinza tracejado
-  relação, laranja acesso ao banco) têm sentido fixo. Outro traço se declara uma vez, com nome e sentido, e se
+- **Passo seguinte:** `passo_seguinte` é o quinto traço fixo: linha cheia azul escura (`#1F5FAF`, `AZUL_PASSO`),
+  largura 3 (a do síncrono) e ponta. Serve ao passo de um fluxo (o que vem depois) e à transição de um diagrama de
+  estados; não é chamada. O azul é escuro de propósito, para ler-se como linha e não se confundir com o `AZUL` claro
+  de preenchimento do serviço.
+- **Traço novo:** os cinco traços (cheio preto síncrono, pontilhado preto assíncrono, cheio azul passo seguinte,
+  cinza tracejado relação, laranja acesso ao banco) têm sentido fixo. Outro traço se declara uma vez, com nome e sentido, e se
   usa como um conector:
 
   ```python
@@ -158,7 +162,7 @@ rf.salvar_cena(d, "meu.excalidraw")
   nome; o declarado e não usado fica de fora. Com a lista explícita de `legenda`, o traço entra como item (`t`, ou
   `(t, "texto")`).
 - **Legenda:** o gerador registra cada forma e cada conector fixo que desenha no `Doc`, e a legenda sem lista mostra
-  exatamente esses tipos: os traços primeiro (síncrono, assíncrono, bidirecional, acesso ao banco, relação, depois
+  exatamente esses tipos: os traços primeiro (síncrono, assíncrono, bidirecional, passo seguinte, acesso ao banco, relação, depois
   os declarados), depois as formas, na ordem de `TEXTO_LEGENDA` (o texto padrão de cada tipo, em `gerador.py`).
   Fronteiras (`quantum`, `host`) entram quando usadas; título, anotação, `anotacao_seta`, marcadores, estrela,
   schema e camadas não têm amostra e ficam de fora. A `tabela` entra como "Tabela", logo depois do banco. Na `Grade`, `g.legenda()` é montada no `montar()` e já
@@ -166,7 +170,7 @@ rf.salvar_cena(d, "meu.excalidraw")
   `itens` serve para trocar o texto de um tipo ou a ordem: `[("servico", "Container"), "banco", t]`, em que o tipo
   sozinho (ou o traço `t`) vale com o texto padrão. Com lista, ela traz todo tipo usado e nenhum que a cena não usa;
   senão o gerador dá erro dizendo qual falta ou sobra. Legenda sem nada a mostrar também é erro.
-- **Os quatro traços fixos** têm o visual (estilo, cor, largura, ponta) numa tabela só, `TRACOS_FIXOS`; os conectores,
+- **Os cinco traços fixos** têm o visual (estilo, cor, largura, ponta) numa tabela só, `TRACOS_FIXOS`; os conectores,
   a amostra da legenda (a miniatura limita a largura a 6) e a colisão do traço declarado leem dela.
 - `volume`, `tabela` e `canal` aceitam `pos_rotulo="baixo"` (padrão), `"cima"`, `"esq"` ou `"dir"`:
   escolha o lado por onde nenhuma seta passa. O rótulo é texto solto ao lado da forma.
@@ -225,7 +229,7 @@ rf.salvar_cena(d, "meu.excalidraw")
   fronteiras, com o passo das aninhadas e o rótulo no topo, e o texto solto de `pos_rotulo="cima"`) também conta:
   a grade desce o que faltar para esse ponto ficar `FOLGA_TITULO` (30 px) abaixo do fim do título, e sem nada
   acima o vão é o de 50 px.
-- **Setas:** os conectores (`sincrono`, `assincrono`, `bidirecional`, `acesso_banco`, `relacao`,
+- **Setas:** os conectores (`sincrono`, `assincrono`, `bidirecional`, `passo_seguinte`, `acesso_banco`, `relacao`,
   `anotacao_seta`) aceitam peças no lugar das formas; a rota padrão é a de sempre (reta, um cotovelo ou um
   degrau em Z, sempre com cotovelo reto), e `de=`/`para=` com a fração do lado também. Com uma fração só
   (`para=("s", 0.25)`), a outra ponta acompanha a mesma linha se ela cair dentro da forma. Com peças, o

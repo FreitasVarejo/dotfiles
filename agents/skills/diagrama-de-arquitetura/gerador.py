@@ -51,8 +51,8 @@ fixo, cada traço declarado e cada forma que tem amostra, os traços primeiro, c
 PAPÉIS: em diagrama de camadas e módulos, cada módulo usa a forma do seu papel (`modulo_entrada`, `modulo_regra`, `modulo_modelo`,
 `modulo_caso_de_uso`, `modulo_adaptador`); `componente` é o neutro.
 
-TRAÇO NOVO: os quatro traços (síncrono, assíncrono, relação, acesso ao banco) têm sentido fixo; outro só existe
-declarado, com nome e sentido, e entra sozinho na legenda quando a cena o usa.
+TRAÇO NOVO: os cinco traços (síncrono, assíncrono, passo seguinte, relação, acesso a dado) têm sentido fixo; outro só
+existe declarado, com nome e sentido, e entra sozinho na legenda quando a cena o usa.
 
   opcional = rf.traco(d, "opcional", "etapa que pode não rodar", estilo="dotted", cor=rf.CINZA_SETA)
   opcional(d, a, b, rotulo="notifica")                    # conector como os outros
@@ -78,12 +78,13 @@ AZUL_TAMPA = "#4D9CD0"   # tampa do banco
 VERDE = "#009245"        # evento iniciador / derivado
 VERDE_CLARO = "#B2DEC7"  # lib compartilhada
 CINZA = "#BFBFBF"        # serviço dentro do container
-LARANJA = "#F7931E"      # API gateway, setas de acesso
+LARANJA = "#F7931E"      # API gateway, setas de acesso a dado
 VERMELHO = "#C1272D"     # alerta
 AMARELO = "#FFDE00"      # estrela
 CINZA_SETA = "#7F7F7F"   # seta do canal, relação, host, contorno do sistema externo (contínuo)
 CINZA_CLARO = "#EDEDED"  # corpo do sistema externo
 VERMELHO_ESCURO = "#8B1A1F"  # contorno da parada
+AZUL_PASSO = "#1F5FAF"   # seta do passo seguinte: azul escuro, longe do AZUL (#B2D4EB, fundo do serviço) e do AZUL_BANCO
 BRANCO = "#FFFFFF"
 PONTA_CANAL = "#EAF4FB"
 TEXTO_NOTA = "#4D4D4D"   # anotação: o Excalidraw não tem itálico, então vai em cinza-escuro
@@ -738,15 +739,18 @@ def decisao(d, x, y, w=150, h=90, rotulo="Decisão?"):
 
 # ---------------------------------------------------------------- traços fixos
 
-# Os quatro traços fixos: uma tabela só para o visual. Os conectores, a amostra da legenda, a entrada da biblioteca
+# Os cinco traços fixos: uma tabela só para o visual. Os conectores, a amostra da legenda, a entrada da biblioteca
 # e a colisão do traço declarado leem daqui. `sentido` é o que o traço quer dizer; o resto é o que `_seta` recebe.
+LARGURA_PASSO = 3        # o passo seguinte tem a mesma largura do cheio preto síncrono (TRACO_LINHA)
 TRACOS_FIXOS = {
     "sincrono": dict(sentido="chamada síncrona", estilo="solid", cor=PRETO, largura=TRACO_LINHA, ini=None, fim="triangle"),
     "assincrono": dict(sentido="chamada assíncrona", estilo="dotted", cor=PRETO, largura=TRACO_LINHA, ini=None, fim="triangle"),
+    "passo_seguinte": dict(sentido="passo seguinte de um fluxo ou transição de estado (não é chamada)", estilo="solid",
+                           cor=AZUL_PASSO, largura=LARGURA_PASSO, ini=None, fim="triangle"),
     "relacao": dict(sentido="relação que não é chamada", estilo="dashed", cor=CINZA_SETA, largura=1, ini=None, fim=None),
     "acesso_banco": dict(sentido="acesso ao banco", estilo="solid", cor=LARANJA, largura=8, ini=None, fim="triangle"),
 }
-LARGURA_ANOTACAO = 1.5   # a seta de anotação não é um dos quatro traços: é só o ponteiro de uma nota
+LARGURA_ANOTACAO = 1.5   # a seta de anotação não é um dos traços fixos: é só o ponteiro de uma nota
 
 
 def _visual(nome):
@@ -773,6 +777,7 @@ TEXTO_LEGENDA = {
     "sincrono": "Chamada síncrona",
     "assincrono": "Chamada assíncrona",
     "bidirecional": "Chamada síncrona nos dois sentidos",
+    "passo_seguinte": "Passo seguinte",
     "acesso_banco": "Acesso ao banco",
     "relacao": "Relação (não é chamada)",
     "servico": "Serviço",
@@ -803,7 +808,7 @@ TEXTO_LEGENDA = {
     "triangulo": "Mudança ou risco",
 }
 TIPOS_LEGENDA = tuple(TEXTO_LEGENDA)
-TIPOS_TRACO = ("sincrono", "assincrono", "bidirecional", "acesso_banco", "relacao")
+TIPOS_TRACO = ("sincrono", "assincrono", "bidirecional", "passo_seguinte", "acesso_banco", "relacao")
 
 
 LARGURA_MAX_AMOSTRA = 6   # a miniatura de um traço grosso (o laranja tem 8) não passa disto: cabe na caixa 56x30
@@ -1183,6 +1188,13 @@ def acesso_banco(d, a, b, rotulo="", de=None, para=None, via=(), curva=False, pe
     return _conector(d, a, b, rotulo, de, para, via, curva=curva, pelo=pelo, **_visual("acesso_banco"))
 
 
+def passo_seguinte(d, a, b, rotulo="", de=None, para=None, via=(), curva=False, pelo=()):
+    """Passo seguinte: linha cheia azul escura (#1F5FAF) com ponta, da mesma largura do síncrono. Serve ao passo de um
+    fluxo (o que vem depois) e à transição de um diagrama de estados; não é chamada. Mesmos parâmetros de `sincrono`."""
+    _usa(d, "passo_seguinte")
+    return _conector(d, a, b, rotulo, de, para, via, curva=curva, pelo=pelo, **_visual("passo_seguinte"))
+
+
 def relacao(d, a, b, rotulo="", de=None, para=None, via=(), curva=False, pelo=()):
     """Relação que não é chamada (montagem, dependência opcional): linha cinza fina tracejada, sem ponta.
     O pontilhado preto continua sendo assíncrono."""
@@ -1192,7 +1204,7 @@ def relacao(d, a, b, rotulo="", de=None, para=None, via=(), curva=False, pelo=()
 
 # ---------------------------------------------------------------- traço declarado
 #
-# Os quatro traços da biblioteca (TRACOS_FIXOS) têm sentido fixo. Um traço novo só existe declarado, com nome e
+# Os cinco traços da biblioteca (TRACOS_FIXOS) têm sentido fixo. Um traço novo só existe declarado, com nome e
 # sentido; ele não pode repetir o visual (estilo de linha e cor) de um fixo nem de outro declarado, e entra
 # sozinho na legenda quando a cena o usa.
 
@@ -1227,8 +1239,8 @@ def traco(d, nome, sentido, *, estilo, cor, ponta="fim", largura=TRACO_LINHA):
 
     `nome` aparece na legenda; `sentido` diz o que o traço significa e fica no script. `estilo` é "solid",
     "dashed" ou "dotted"; `cor` é "#RRGGBB"; `ponta` é "fim" (padrão), "ambas" ou "nenhuma". Um traço, um
-    sentido: o par (estilo, cor) não pode ser o de um traço fixo (cheio preto, pontilhado preto, tracejado cinza,
-    cheio laranja) nem o de outro declarado, e o nome não se repete. O declarado e usado entra na legenda (ver
+    sentido: o par (estilo, cor) não pode ser o de um traço fixo (cheio preto, pontilhado preto, cheio azul,
+    tracejado cinza, cheio laranja) nem o de outro declarado, e o nome não se repete. O declarado e usado entra na legenda (ver
     `legenda`)."""
     for k, v in (("nome", nome), ("sentido", sentido)):
         if not isinstance(v, str) or not v.strip():
@@ -1891,6 +1903,7 @@ def _entradas():
         ("Conector síncrono", seta_livre(**_visual("sincrono"))),
         ("Conector assíncrono", seta_livre(**_visual("assincrono"))),
         ("Conector bidirecional", seta_livre(**_visual("bidirecional"))),
+        ("Passo seguinte (seta azul)", seta_livre(**_visual("passo_seguinte"))),
         ("Conector de anotação", lambda d: _seta(d, [(0, 0), (80, 0)], largura=LARGURA_ANOTACAO)),
         ("Acesso ao banco (seta laranja)", seta_livre(**_visual("acesso_banco"))),
         ("Relação (tracejada cinza, sem ponta)", seta_livre(**_visual("relacao"))),

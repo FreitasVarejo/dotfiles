@@ -527,7 +527,7 @@ class TracoDeclarado(unittest.TestCase):
     def textos(d):
         return [e["text"] for e in d.els if e["type"] == "text"]
 
-    def test_os_quatro_fixos_desenham_o_que_a_tabela_declara(self):
+    def test_os_fixos_desenham_o_que_a_tabela_declara(self):
         for nome, t in rf.TRACOS_FIXOS.items():
             with self.subTest(nome):
                 d = rf.Doc()
@@ -539,8 +539,8 @@ class TracoDeclarado(unittest.TestCase):
                      seta["endArrowhead"]),
                     (t["estilo"], t["cor"], t["largura"], t["ini"], t["fim"]))
 
-    def test_a_tabela_tem_so_os_quatro_e_o_bidirecional_e_o_sincrono_com_ponta_dupla(self):
-        self.assertEqual(set(rf.TRACOS_FIXOS), {"sincrono", "assincrono", "relacao", "acesso_banco"})
+    def test_a_tabela_tem_so_os_cinco_e_o_bidirecional_e_o_sincrono_com_ponta_dupla(self):
+        self.assertEqual(set(rf.TRACOS_FIXOS), {"sincrono", "assincrono", "passo_seguinte", "relacao", "acesso_banco"})
         d = rf.Doc()
         rf.bidirecional(d, rf.servico(d, 0, 0), rf.servico(d, 300, 0))
         seta = self.setas(d)[0]
@@ -591,6 +591,7 @@ class TracoDeclarado(unittest.TestCase):
 
     def test_traco_que_repete_um_fixo_falha_dizendo_com_qual_colidiu(self):
         casos = {"sincrono": ("solid", rf.PRETO), "assincrono": ("dotted", rf.PRETO),
+                 "passo_seguinte": ("solid", rf.AZUL_PASSO),
                  "relacao": ("dashed", rf.CINZA_SETA), "acesso_banco": ("solid", rf.LARANJA)}
         for fixo, (estilo, cor) in casos.items():
             with self.subTest(fixo):
@@ -693,6 +694,68 @@ class TracoDeclarado(unittest.TestCase):
             g.montar()
             return [e for e in d.els if e["type"] == "rectangle" and e["roundness"] and e["width"] > 100][-1]["height"]
         self.assertEqual(altura_da_legenda(True) - altura_da_legenda(False), 38)
+
+
+class PassoSeguinte(unittest.TestCase):
+    """O quinto traço fixo: cheio, azul escuro, largura 3, com ponta. Serve ao passo de um fluxo e à transição de
+    estado; entra na legenda quando usado."""
+
+    def test_o_conector_desenha_cheio_azul_largura_3_com_ponta(self):
+        d = rf.Doc()
+        rf.passo_seguinte(d, rf.estado(d, 0, 0), rf.estado(d, 300, 0), rotulo="segue")
+        seta = [e for e in d.els if e["type"] == "arrow"][0]
+        self.assertEqual(
+            (seta["strokeStyle"], seta["strokeColor"], seta["strokeWidth"], seta["startArrowhead"], seta["endArrowhead"]),
+            ("solid", "#1F5FAF", 3, None, "triangle"))
+
+    def test_o_azul_e_escuro_e_nao_e_o_do_preenchimento_do_servico_nem_o_do_banco(self):
+        self.assertNotIn(rf.AZUL_PASSO.lower(), (rf.AZUL.lower(), rf.AZUL_BANCO.lower(), rf.AZUL_TAMPA.lower()))
+        r, g, b = (int(rf.AZUL_PASSO[i:i + 2], 16) for i in (1, 3, 5))
+        self.assertLess(0.299 * r + 0.587 * g + 0.114 * b, 110)   # luminância baixa: lê-se como linha sobre o branco
+
+    def test_entre_pecas_da_grade_a_seta_nasce_no_montar(self):
+        d, g = nova()
+        a = g.peca(rf.estado, 1, 1, rotulo="Criado")
+        b = g.peca(rf.estado, 1, 2, rotulo="Pago")
+        self.assertIsNone(rf.passo_seguinte(d, a, b, rotulo="paga"))
+        g.montar()
+        seta = [e for e in d.els if e["type"] == "arrow"][0]
+        self.assertEqual(seta["strokeColor"], rf.AZUL_PASSO)
+
+    def test_a_amostra_e_o_texto_entram_na_legenda_so_quando_usado(self):
+        d, g = nova()
+        a = g.peca(rf.estado, 1, 1, rotulo="A")
+        b = g.peca(rf.estado, 1, 2, rotulo="B")
+        rf.passo_seguinte(d, a, b)
+        g.legenda()
+        g.montar()
+        textos = LegendaDoQueFoiUsado.textos(d)
+        self.assertEqual(textos, ["Passo seguinte", "Estado"])
+        amostra = [e for e in d.els if e["type"] == "arrow" and e["strokeColor"] == rf.AZUL_PASSO][-1]
+        self.assertEqual((amostra["strokeStyle"], amostra["endArrowhead"]), ("solid", "triangle"))
+        sem = rf.Doc()
+        rf.sincrono(sem, rf.estado(sem, 0, 0), rf.estado(sem, 300, 0))
+        rf.legenda(sem, 0, 200)
+        self.assertNotIn("Passo seguinte", LegendaDoQueFoiUsado.textos(sem))
+
+    def test_vem_depois_do_bidirecional_e_antes_do_acesso_e_da_relacao(self):
+        d = rf.Doc()
+        a, b = rf.estado(d, 0, 0), rf.estado(d, 300, 0)
+        rf.relacao(d, a, b)
+        rf.passo_seguinte(d, a, b)
+        rf.sincrono(d, a, b)
+        self.assertEqual(LegendaDoQueFoiUsado.tipos(d), ["sincrono", "passo_seguinte", "relacao", "estado"])
+
+    def test_a_largura_do_traco_cabe_na_amostra_da_legenda(self):
+        self.assertLessEqual(rf.TRACOS_FIXOS["passo_seguinte"]["largura"], rf.LARGURA_MAX_AMOSTRA)
+
+    def test_um_traco_declarado_com_o_visual_do_passo_colide_dizendo_qual(self):
+        with self.assertRaisesRegex(ValueError, "traço fixo `passo_seguinte`"):
+            rf.traco(rf.Doc(), "novo", "s", estilo="solid", cor=rf.AZUL_PASSO.lower())
+
+    def test_a_biblioteca_traz_a_entrada_do_passo(self):
+        nomes = [i["name"] for i in rf.entradas()]
+        self.assertIn("Passo seguinte (seta azul)", nomes)
 
 
 class LegendaDoQueFoiUsado(unittest.TestCase):

@@ -89,14 +89,16 @@ estão abaixo descem retas.
   DTO, value object), `modulo_caso_de_uso` (orquestra regra e adaptador) e
   `modulo_adaptador` (repositório, cliente HTTP, gateway). `componente` só quando
   nenhum dos cinco cabe.
-- **Os quatro traços, com sentido fixo:** cheio preto `sincrono`; pontilhado preto
-  `assincrono`; cinza tracejado `relacao` (o que não é chamada: montagem,
+- **Os cinco traços, com sentido fixo:** cheio preto `sincrono`; pontilhado preto
+  `assincrono`; cheio azul escuro `passo_seguinte` (o que vem depois num fluxo, ou a
+  transição de um diagrama de estados; não é chamada: para chamada entre duas
+  peças, `sincrono`); cinza tracejado `relacao` (o que não é chamada: montagem,
   dependência opcional); laranja `acesso_banco`. A seta fina `anotacao_seta` liga a
   nota ao que ela comenta.
 - **Traço novo:** declare-o com nome e sentido, e use-o como um conector:
   `opcional = rf.traco(d, "opcional", "etapa que pode não rodar", estilo="dotted", cor=rf.CINZA_SETA)`
   e `opcional(d, a, b, rotulo="notifica")`. Ele entra sozinho na legenda, com o
-  nome. Estilo ou cor o separam dos quatro; se repetir um, o gerador diz com qual
+  nome. Estilo ou cor o separam dos cinco; se repetir um, o gerador diz com qual
   colidiu.
 - **Legenda:** `g.legenda()`, sem lista. Ela sai do que o diagrama desenhou, traços
   primeiro e depois as formas, com o texto padrão de cada tipo. Passe lista só
