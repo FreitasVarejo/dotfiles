@@ -199,6 +199,7 @@ montada.
 d = rf.Doc()
 g = rf.Grade(d)                                # sem número de vão: ele cresce sozinho até caber o que passa por ele
 g.titulo("Pedidos", "topologia")               # título em cima, fora da grade
+g.cabecalho(1, "Cliente")                      # nome do ator no topo da coluna 1; opcional, e a linha entre colunas vem junto
 ui = g.peca(rf.camada_larga, 1, 1, span=2, rotulo="Interface")   # span estica por 2 colunas
 a = g.peca(rf.servico, 2, 1, rotulo="Pedidos")
 b = g.peca(rf.banco, 2, 2, rotulo="Banco")
@@ -235,6 +236,14 @@ rf.salvar_cena(d, "meu.excalidraw")
   menor cede ao que for preciso. Depois de `montar()`, `g.vaos_col` e `g.vaos_raia` trazem o tamanho final de
   cada vão. O vão se acerta em rodadas (mede, desenha a seco, cresce o que não coube); `montar()` chama o
   desenho várias vezes, então o custo cresce com o tamanho da grade.
+- **Cabeçalho de coluna:** `g.cabecalho(coluna, "O dono")` (coluna a partir de 1, um por coluna) escreve o nome do ator no
+  topo da coluna, centrado nela, em 20 px (o Excalidraw não tem negrito: é o tamanho do título da legenda), a
+  `FOLGA_CABECALHO` (24 px) acima do ponto mais alto da grade; a grade desce o que faltar, como no título. Com ao menos
+  um cabeçalho, uma linha cinza fina (`#BFBFBF`, traço 1) corre no meio de cada vão entre colunas, do cabeçalho ao fim da
+  grade, atrás das peças, e se interrompe (4 px de folga) onde um texto cruza o caminho dela, como o rótulo de uma seta
+  que passa pelo vão. Cabeçalho mais largo que a coluna passa para os vãos vizinhos, e o vão cresce até a linha ficar
+  `FOLGA_LINHA_CABECALHO` (10 px) longe dele. O preço: uma fronteira que cruza colunas é cortada pela linha, e uma seta
+  que desce pelo meio do vão corre por cima dela. Coluna sem peça dá erro em `montar()`.
 - **Título:** `g.titulo` fica `VAO_TITULO` (50 px) acima da grade. O que sobe acima da primeira raia (a margem das
   fronteiras, com o passo das aninhadas e o rótulo no topo, e o texto solto de `pos_rotulo="cima"`) também conta:
   a grade desce o que faltar para esse ponto ficar `FOLGA_TITULO` (30 px) abaixo do fim do título, e sem nada

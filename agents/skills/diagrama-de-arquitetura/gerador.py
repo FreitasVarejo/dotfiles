@@ -36,6 +36,7 @@ SEM PIXEL: A GRADE (camada por cima das formas; o LEIAME.md tem o resto)
 
   d = rf.Doc(); g = rf.Grade(d)
   g.titulo("Meu sistema")
+  g.cabecalho(1, "O dono")                                 # opcional: nome do ator no topo da coluna 1, e uma linha entre colunas
   a = g.peca(rf.servico, 1, 1, rotulo="Pedidos")          # raia 1, coluna 1
   b = g.peca(rf.banco, 1, 2, rotulo="Banco")
   g.fronteira(rf.quantum, [a, b], "contexto")             # o gerador calcula a moldura pelos membros
@@ -1332,6 +1333,10 @@ FOLGA_BORDA_ROTULO = 2   # px de cada lado do rótulo de seta que a borda de uma
 PASSO_ANINHADO = 16      # margem a mais da fronteira que contém outra, onde as duas se encostariam
 LARG_NOTA = 280          # largura em que uma anotação sem span quebra
 DESLOC_VAO = 14          # distância entre duas setas que passam pelo mesmo vão
+TAM_CABECALHO = 20       # texto do cabeçalho de coluna: o tamanho do título da legenda (o Excalidraw não tem negrito)
+FOLGA_CABECALHO = 24     # distância entre o cabeçalho e o ponto mais alto da grade (peça, moldura, texto solto)
+FOLGA_LINHA_CABECALHO = 10   # distância mínima entre a linha entre colunas e o cabeçalho que passa da coluna
+COR_LINHA_COLUNA = CINZA     # a linha fina entre colunas (#BFBFBF, de traço 1)
 POS_LEGENDA = ("baixo-esq", "baixo-dir", "dir")
 FORA = (volume, tabela, documento, pessoa, canal)   # formas cujo rótulo é texto solto fora delas
 # Formas com rótulo dentro: (fator e folga da largura, fator e folga da altura, tamanho da fonte). A peça
@@ -1446,7 +1451,8 @@ class Grade:
     rótulo solto de `volume`, `tabela` e das outras formas e as margens das fronteiras cuja borda cai nele.
     `vao_col` e `vao_raia` (px) são o MÍNIMO desses vãos, para setas sem rótulo e para respiro; passar um número
     maior força todos os vãos para cima. Depois de `montar()`, `vaos_col` e `vaos_raia` trazem o tamanho final
-    de cada vão. O título fica `VAO_TITULO` px acima da grade, e a grade desce o que faltar para as molduras (as
+    de cada vão. `cabecalho(coluna, texto)` põe o nome do ator no topo da coluna e uma linha cinza fina no meio dos vãos.
+    O título fica `VAO_TITULO` px acima da grade, e a grade desce o que faltar para as molduras (as
     aninhadas também) e o texto solto que sobem acima da primeira raia ficarem `FOLGA_TITULO` px abaixo dele.
     `x` e `y` são o canto da cena. Fluxo: declare com `peca`, `fronteira`, `titulo`, `legenda` e os
     conectores (`sincrono(d, a, b, ...)` com as peças), chame `montar()` e salve a cena."""
@@ -1455,6 +1461,8 @@ class Grade:
         self.d, self.x, self.y, self.vao_col, self.vao_raia, self.margem = d, x, y, vao_col, vao_raia, margem
         self.pecas, self.fronteiras, self._setas = [], [], []
         self._rotulos = []
+        self._cabecalhos = {}   # coluna -> texto
+        self._cab = []          # (coluna, texto, x, y, w, h) depois do layout
         self._titulo = self._legenda = None
         self.vaos_col, self.vaos_raia = [], []
         self._est = {}
@@ -1502,6 +1510,20 @@ class Grade:
         """Título (e subtítulo) em cima da grade, fora dela."""
         self._titulo = (texto, subtitulo)
 
+    def cabecalho(self, coluna, texto):
+        """Cabeçalho de coluna: o nome do ator, no topo da `coluna` (a partir de 1), centrado nela e acima de tudo o
+        que a grade tem. Com ao menos um cabeçalho, uma linha cinza fina corre no meio de cada vão entre colunas, do
+        cabeçalho ao fim da grade (ela se interrompe onde um texto cruza o seu caminho). O vão cresce sozinho se o
+        cabeçalho for mais largo que a coluna e passaria da linha. O preço: uma fronteira que cruza colunas é cortada
+        pela linha. Um cabeçalho por coluna; a coluna tem de existir (ter peça) em `montar()`."""
+        if not isinstance(coluna, int) or coluna < 1:
+            raise ValueError(f"coluna é um inteiro a partir de 1 (veio {coluna!r})")
+        if not isinstance(texto, str) or not texto.strip():
+            raise ValueError(f"o cabeçalho da coluna {coluna} precisa de texto não vazio (veio {texto!r})")
+        if coluna in self._cabecalhos:
+            raise ValueError(f"a coluna {coluna} já tem o cabeçalho {self._cabecalhos[coluna]!r}: um por coluna")
+        self._cabecalhos[coluna] = texto.strip()
+
     def legenda(self, itens=None, pos="baixo-esq", titulo="Legenda"):
         """Legenda fora da grade. `pos`: "baixo-esq", "baixo-dir" (embaixo, alinhada à esquerda ou à direita)
         ou "dir" (ao lado, no topo). `itens` como em `legenda()`."""
@@ -1547,16 +1569,32 @@ class Grade:
             self._extra_topo = extra
             self._posicionar()
             self._calcular_fronteiras()
+        self._posicionar_cabecalhos()
         self._est = self._itens_estaticos()
+
+    def _posicionar_cabecalhos(self):
+        """Onde cada cabeçalho fica: centrado na coluna, com o fundo do texto FOLGA_CABECALHO acima do ponto mais
+        alto da grade (a primeira raia, ou a moldura ou o texto solto que sobe além dela)."""
+        self._cab = []
+        if not self._cabecalhos:
+            return
+        alto = min([self.ys[0]] + [f.rect[1] for f in self.fronteiras] + [p.total[1] for p in self.pecas])
+        for c, t in sorted(self._cabecalhos.items()):
+            tw, th = largura(t, TAM_CABECALHO), altura(t, TAM_CABECALHO)
+            self._cab.append((c, t, self.xs[c - 1] + self.larg[c - 1] / 2 - tw / 2, alto - FOLGA_CABECALHO - th, tw, th))
 
     def _extra_do_titulo(self):
         """Quanto a grade desce, além do `VAO_TITULO`, para o que sobe acima da primeira raia (a margem das
         fronteiras, inclusive a das aninhadas e a do rótulo no topo, e o texto solto de `pos_rotulo="cima"`)
         não encostar no título: sobram `FOLGA_TITULO` px entre o fim do título e o ponto mais alto."""
-        if not self._titulo:
+        if not self._titulo and not self._cabecalhos:
             return 0.0
         alto = min([f.rect[1] for f in self.fronteiras] + [p.total[1] for p in self.pecas])
-        return max(0.0, FOLGA_TITULO + (self.ys[0] - alto) - VAO_TITULO)
+        if not self._cabecalhos:
+            return max(0.0, FOLGA_TITULO + (self.ys[0] - alto) - VAO_TITULO)
+        # com cabeçalho, ele fica FOLGA_CABECALHO acima do ponto mais alto, e é ele que tem de caber sob o título
+        sobe = max(0.0, self.ys[0] - alto) + FOLGA_CABECALHO + altura("A", TAM_CABECALHO)
+        return max(0.0, FOLGA_TITULO + sobe - VAO_TITULO) if self._titulo else sobe
 
     def _conferir_celulas(self):
         ocupadas = {}
@@ -1569,6 +1607,9 @@ class Grade:
                     ocupadas[(r, c)] = p
         self.nc = max(p.col + p.span - 1 for p in self.pecas)
         self.nr = max(p.raia + p.span_raia - 1 for p in self.pecas)
+        for c, t in self._cabecalhos.items():
+            if c > self.nc:
+                raise ValueError(f"o cabeçalho {t!r} é da coluna {c}, mas a grade tem {self.nc} colunas")
 
     def _medir(self):
         self.larg, self.alt = [0.0] * self.nc, [0.0] * self.nr
@@ -1597,7 +1638,8 @@ class Grade:
         topo = self.y
         if self._titulo:
             t, sub = self._titulo
-            topo += altura(t, 28) + (4 + altura(sub, 16) if sub else 0) + VAO_TITULO + self._extra_topo
+            topo += altura(t, 28) + (4 + altura(sub, 16) if sub else 0) + VAO_TITULO
+        topo += self._extra_topo
         self.xs, self.ys = [], []
         x, y = self.x, topo
         for i, w in enumerate(self.larg):
@@ -1710,6 +1752,16 @@ class Grade:
                 add("raias", r1, "A", y + h - self._borda_vao("raias", r1)[0], (x, x + w))
             if r0 > 1:
                 add("raias", r0 - 1, "B", self._borda_vao("raias", r0 - 1)[1] - y, (x, x + w))
+        # Cabeçalho mais largo que a coluna passa para os vãos dos dois lados. A linha corre no meio do vão, então o vão
+        # tem de ter 2 * (o que passa + FOLGA_LINHA_CABECALHO); como o vão soma as duas bordas e o RESPIRO_BORDAS, cada
+        # lado entra com o que passa mais a folga, menos metade do respiro.
+        passa = {c: max(0.0, (w - self.larg[c - 1]) / 2) for c, _, _, _, w, _ in self._cab}
+        for k in range(1, self.nc):
+            m = max(passa.get(k, 0.0), passa.get(k + 1, 0.0))
+            if m > 0:
+                cy, ch = self._cab[0][3], self._cab[0][5]   # todos os cabeçalhos têm a mesma altura e o mesmo fundo
+                add("cols", k, "A", m + FOLGA_LINHA_CABECALHO - RESPIRO_BORDAS / 2, (cy, cy + ch))
+                add("cols", k, "B", m + FOLGA_LINHA_CABECALHO - RESPIRO_BORDAS / 2, (cy, cy + ch))
         for p in self.pecas:
             fora = _rotulo_fora(p.forma, p.kw, p.caixa)
             if not fora:
@@ -1835,11 +1887,38 @@ class Grade:
             texto["y"] = round(novo - texto["height"] / 2, 2)
             seta["points"].insert(1, [round(px - seta["x"], 2), round(novo - seta["y"], 2)])
 
+    def _linhas_de_coluna(self, d, atras):
+        """A linha cinza fina no meio de cada vão entre colunas, do cabeçalho ao fim da grade, posta em `d.els[atras]`
+        (atrás do resto). Onde um texto cruza o caminho dela (rótulo de seta, de fronteira, solto) a linha se
+        interrompe, com 4 px de folga, para não passar por cima das letras."""
+        if not self._cab:
+            return
+        y0 = self._cab[0][3] + self._cab[0][5] + 6
+        bx, by, bw, bh = _uniao([p.total for p in self.pecas] + [f.rect for f in self.fronteiras])
+        y1 = by + bh + 10
+        textos = [(e["x"], e["y"], e["x"] + e["width"], e["y"] + e["height"]) for e in d.els if e["type"] == "text"]
+        n0 = len(d.els)
+        for k in range(1, self.nc):
+            x = self.xs[k - 1] + self.larg[k - 1] + self.vaos_col[k - 1] / 2
+            cortes = sorted((t[1] - 4, t[3] + 4) for t in textos if t[0] - 2 <= x <= t[2] + 2 and t[3] + 4 > y0 and t[1] - 4 < y1)
+            ini = y0
+            for c0, c1 in cortes + [(y1, y1)]:
+                if c0 > ini + 0.5:
+                    d.linha([(x, ini), (x, c0)], cor=COR_LINHA_COLUNA, traco=1)
+                ini = max(ini, c1)
+        novas = d.els[n0:]
+        del d.els[n0:]
+        d.els[atras:atras] = novas
+
     def _desenhar(self, d, completo=True):
         """Desenha tudo em `d`. `completo=False` é o desenho a seco (um Doc descartável) que mede o que
         passa pelos vãos: sem título nem legenda."""
         if completo and self._titulo:
             titulo(d, self.x, self.y, *self._titulo)
+        atras = len(d.els)   # a linha entre colunas entra aqui, atrás de tudo o que a grade desenha
+        if completo:
+            for _, t, x, y, w, h in self._cab:
+                d.texto(x, y, t, TAM_CABECALHO, align="center")
         for f in sorted(self.fronteiras, key=lambda f: -len(f.membros)):
             x, y, w, h = f.rect
             kw = {"rotulo": f.rotulo}
@@ -1875,6 +1954,7 @@ class Grade:
                     self._centrar_rotulo(seta, d.els[-1])
         if completo:
             self._rotulos = rotulos
+            self._linhas_de_coluna(d, atras)
         if completo and self._legenda:
             itens, pos, tit = self._legenda
             bx, by, bw, bh = _uniao([p.total for p in self.pecas] + [f.rect for f in self.fronteiras])

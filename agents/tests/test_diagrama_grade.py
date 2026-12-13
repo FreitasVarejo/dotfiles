@@ -933,6 +933,184 @@ class FormaFim(unittest.TestCase):
         self.assertIn("Fim (pílula, termina o fluxo sem falha)", [i["name"] for i in rf.entradas()])
 
 
+class CabecalhoDeColuna(unittest.TestCase):
+    """`Grade.cabecalho(coluna, texto)`: o nome do ator no topo da coluna e uma linha cinza fina no meio de cada vão entre
+    colunas. O vão cresce sozinho para o cabeçalho caber sem a linha passar por ele."""
+
+    @staticmethod
+    def linhas(d):
+        return [e for e in d.els if e["type"] == "line" and e["strokeColor"] == rf.COR_LINHA_COLUNA]
+
+    @staticmethod
+    def texto(d, s):
+        return [e for e in d.els if e["type"] == "text" and e["text"] == s][0]
+
+    def cena(self, titulo=True, **kw):
+        d, g = nova(**kw)
+        if titulo:
+            g.titulo("Quem faz o quê", "Quem faz cada passo?")
+        a = g.peca(rf.estado, 1, 1, rotulo="abre a PR")
+        b = g.peca(rf.servico, 2, 2, rotulo="testes.yml")
+        c = g.peca(rf.estado, 3, 3, rotulo="dá o ok")
+        for col, nome in enumerate(("O dono", "Script do repo", "CI no GitHub"), 1):
+            g.cabecalho(col, nome)
+        return d, g, (a, b, c)
+
+    def test_escreve_o_nome_no_topo_da_coluna_centrado_nela_e_acima_da_grade(self):
+        d, g, (a, b, c) = self.cena()
+        g.montar()
+        for col, nome in enumerate(("O dono", "Script do repo", "CI no GitHub")):
+            t = self.texto(d, nome)
+            self.assertAlmostEqual(t["x"] + t["width"] / 2, g.xs[col] + g.larg[col] / 2, places=1)
+            self.assertLess(t["y"] + t["height"], g.ys[0])
+            self.assertEqual(t["fontSize"], rf.TAM_CABECALHO)
+        self.assertAlmostEqual(g.ys[0] - (t["y"] + t["height"]), rf.FOLGA_CABECALHO, places=1)
+
+    def test_uma_linha_fina_cinza_no_meio_de_cada_vao_entre_colunas(self):
+        d, g, _ = self.cena()
+        g.montar()
+        ls = self.linhas(d)
+        self.assertEqual(len(ls), g.nc - 1)
+        for k, ln in enumerate(ls):
+            meio = g.xs[k] + g.larg[k] + g.vaos_col[k] / 2
+            self.assertAlmostEqual(ln["x"], meio, places=1)
+            self.assertEqual(ln["points"][0][0], ln["points"][-1][0])   # vertical
+            self.assertEqual((ln["strokeWidth"], ln["strokeColor"]), (1, rf.CINZA))
+            self.assertGreater(ln["y"], self.texto(d, "O dono")["y"] + self.texto(d, "O dono")["height"])   # abaixo do cabeçalho
+
+    def test_a_linha_vai_do_cabecalho_ate_o_fim_da_grade_e_fica_atras_das_pecas(self):
+        d, g, (a, b, c) = self.cena()
+        g.montar()
+        ln = self.linhas(d)[0]
+        self.assertGreaterEqual(ln["y"] + ln["height"], g.ys[-1] + g.alt[-1])
+        self.assertLess(d.els.index(ln), d.els.index(a.el))
+        self.assertLess(d.els.index(ln), d.els.index(b.el))
+
+    def test_a_linha_se_interrompe_onde_um_rotulo_de_seta_cai_no_meio_do_vao(self):
+        d, g = nova()
+        a = g.peca(rf.estado, 1, 1, rotulo="abre a PR")
+        b = g.peca(rf.servico, 1, 2, rotulo="testes.yml")
+        g.peca(rf.estado, 2, 1, rotulo="dá o ok")
+        g.cabecalho(1, "O dono")
+        rf.sincrono(d, a, b, rotulo="dispara\nCI")
+        g.montar()
+        rot = self.texto(d, "dispara\nCI")
+        x = rot["x"] + rot["width"] / 2
+        daqui = [ln for ln in self.linhas(d) if abs(ln["x"] - x) < 1]
+        self.assertGreater(len(daqui), 1)   # a linha dessa fronteira virou trechos
+        for ln in daqui:
+            ini, fim = ln["y"], ln["y"] + ln["height"]
+            self.assertFalse(ini < rot["y"] + rot["height"] and fim > rot["y"], "a linha atravessa o rótulo")
+
+    def test_uma_fronteira_que_cruza_colunas_e_cortada_pela_linha(self):
+        d, g, (a, b, c) = self.cena()
+        f = g.fronteira(rf.quantum, [a, b], "juntos")
+        g.montar()
+        x, y, w, h = f.rect
+        meio = g.xs[0] + g.larg[0] + g.vaos_col[0] / 2
+        self.assertTrue(x < meio < x + w)
+        self.assertTrue(any(abs(ln["x"] - meio) < 1 and y < ln["y"] + ln["height"] and ln["y"] < y + h for ln in self.linhas(d)))
+
+    def test_o_vao_cresce_quando_o_cabecalho_e_mais_largo_que_a_coluna_e_a_linha_nao_o_corta(self):
+        def monta(com_cabecalho):
+            d, g = nova()
+            g.peca(rf.estado_inicial, 1, 1)
+            g.peca(rf.estado_inicial, 1, 2)
+            g.peca(rf.estado_inicial, 1, 3)
+            if com_cabecalho:
+                g.cabecalho(1, "Script do repositório")
+                g.cabecalho(2, "CI no GitHub Actions")
+            g.montar()
+            return d, g
+        _, sem = monta(False)
+        d, com = monta(True)
+        self.assertEqual(sem.vaos_col, [rf.VAO_COL, rf.VAO_COL])
+        self.assertGreater(com.vaos_col[0], rf.VAO_COL)
+        self.assertGreater(com.vaos_col[1], rf.VAO_COL)
+        for k, nome in enumerate(("Script do repositório", "CI no GitHub Actions")):
+            t = self.texto(d, nome)
+            meio = com.xs[k] + com.larg[k] + com.vaos_col[k] / 2
+            self.assertLess(t["x"] + t["width"] + rf.FOLGA_LINHA_CABECALHO - 0.5, meio)
+            if k:
+                anterior = com.xs[k - 1] + com.larg[k - 1] + com.vaos_col[k - 1] / 2
+                self.assertGreater(t["x"] - rf.FOLGA_LINHA_CABECALHO + 0.5, anterior)
+
+    def test_dois_cabecalhos_largos_vizinhos_afastam_a_linha_dos_dois(self):
+        d, g = nova()
+        for c in (1, 2):
+            g.peca(rf.estado_inicial, 1, c)
+        g.cabecalho(1, "Equipe de plataforma")
+        g.cabecalho(2, "Equipe de produto")
+        g.montar()
+        linha = self.linhas(d)[0]
+        a, b = self.texto(d, "Equipe de plataforma"), self.texto(d, "Equipe de produto")
+        self.assertLess(a["x"] + a["width"] + rf.FOLGA_LINHA_CABECALHO - 0.5, linha["x"])
+        self.assertGreater(b["x"] - rf.FOLGA_LINHA_CABECALHO + 0.5, linha["x"])
+
+    def test_sem_cabecalho_nada_muda_nem_a_linha_nasce(self):
+        d, g = nova()
+        g.titulo("t")
+        g.peca(rf.estado, 1, 1, rotulo="a")
+        g.peca(rf.estado, 1, 2, rotulo="b")
+        g.montar()
+        self.assertEqual(self.linhas(d), [])
+        self.assertEqual(g.ys[0], g.y + rf.altura("t", 28) + rf.VAO_TITULO)
+        self.assertEqual(g.vaos_col, [rf.VAO_COL])
+
+    def test_com_titulo_o_cabecalho_fica_abaixo_dele_e_a_grade_desce(self):
+        d, g, _ = self.cena()
+        g.montar()
+        fim_titulo = g.y + rf.altura("Quem faz o quê", 28) + 4 + rf.altura("Quem faz cada passo?", 16)
+        t = self.texto(d, "O dono")
+        self.assertGreaterEqual(t["y"] - fim_titulo, rf.FOLGA_TITULO - 0.5)
+
+    def test_sem_titulo_o_cabecalho_comeca_na_borda_da_cena(self):
+        d, g, _ = self.cena(titulo=False)
+        g.montar()
+        self.assertAlmostEqual(self.texto(d, "O dono")["y"], g.y, places=1)
+
+    def test_moldura_que_sobe_acima_da_primeira_raia_fica_abaixo_do_cabecalho(self):
+        d, g, (a, b, c) = self.cena()
+        f = g.fronteira(rf.quantum, [a], "do dono")
+        g.montar()
+        t = self.texto(d, "O dono")
+        self.assertGreaterEqual(f.rect[1] - (t["y"] + t["height"]), rf.FOLGA_CABECALHO - 0.5)
+
+    def test_coluna_que_nao_existe_repetida_ou_sem_texto_e_erro(self):
+        d, g = nova()
+        g.peca(rf.estado, 1, 1, rotulo="a")
+        g.cabecalho(2, "Ninguém")
+        with self.assertRaisesRegex(ValueError, "coluna 2"):
+            g.montar()
+        d, g = nova()
+        g.cabecalho(1, "A")
+        with self.assertRaisesRegex(ValueError, "já tem o cabeçalho"):
+            g.cabecalho(1, "B")
+        for coluna, texto in ((0, "x"), ("1", "x"), (1, ""), (1, "  ")):
+            with self.subTest((coluna, texto)):
+                with self.assertRaises(ValueError):
+                    nova()[1].cabecalho(coluna, texto)
+
+    def test_o_resultado_e_o_mesmo_se_montar_de_novo_e_com_peca_de_span(self):
+        def monta():
+            d, g, _ = self.cena()
+            g.peca(rf.camada_larga, 4, 1, span=3, rotulo="Camada larga")
+            g.montar()
+            return g, d
+        g1, d1 = monta()
+        g2, d2 = monta()
+        self.assertEqual(g1.vaos_col, g2.vaos_col)
+        self.assertEqual(d1.els, d2.els)
+        self.assertEqual(len(self.linhas(d1)), g1.nc - 1)
+
+    def test_a_legenda_nao_ganha_item_e_a_posicao_dela_nao_depende_do_cabecalho(self):
+        d, g, (a, b, c) = self.cena()
+        rf.passo_seguinte(d, a, b)
+        g.legenda()
+        g.montar()
+        self.assertEqual(LegendaDoQueFoiUsado.textos(d), ["Passo seguinte", "Serviço", "Estado"])
+
+
 class LegendaDoQueFoiUsado(unittest.TestCase):
     """A legenda sem lista mostra exatamente os tipos que a cena desenhou (traços primeiro, depois as formas);
     com lista, ela tem de trazer exatamente esses."""

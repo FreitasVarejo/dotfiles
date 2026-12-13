@@ -77,6 +77,10 @@ raias o que a pergunta ordena (tempo, ou camadas de cima para baixo) e em
 colunas quem faz. Peça com `span` cobre várias colunas, e as setas dos que
 estão abaixo descem retas.
 
+- **Ator por coluna:** quando a pergunta é "quem faz cada passo", uma coluna por ator
+  e `g.cabecalho(coluna, "O dono")` escreve o nome no topo dela; uma linha cinza fina
+  corre no meio de cada vão entre colunas. Uma fronteira que cruza colunas é cortada
+  pela linha: só use os dois juntos se o corte não atrapalhar.
 - **Forma por tipo:** serviço ou container `servico`; banco `banco` (cilindro);
   sistema externo `sistema_externo` (caixa cinza); fila ou canal `canal`; módulo
   pelo papel (abaixo); camada `camada_larga`; pessoa `pessoa`; volume `volume`; estado
