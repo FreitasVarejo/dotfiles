@@ -60,9 +60,13 @@ seguinte (azul escuro), de anotação, de acesso a dado (laranja) e relação; a
 Acrescentadas ao vocabulário do draw.io, para diagramas de estado e de implantação:
 
 - **estado**: caixa arredondada branca;
-- **parada**: estado terminal de falha, onde o fluxo morre. Um retângulo só (a seta se prende a
-  ele), de cantos retos, vermelho, contorno grosso e texto branco. Não confundir com o estado
-  final (círculo com anel), que é o término normal;
+- **fim**: onde um fluxo termina sem falha, com o desfecho escrito dentro. Pílula branca de contorno
+  preto (um polígono, porque o Excalidraw limita o raio do retângulo) com um retângulo invisível por
+  cima, onde a seta se prende; entra na legenda como "Fim". Terminal é só o estado que não tem saída:
+  quem sai por uma transição é um `estado` comum;
+- **parada**: estado terminal de FALHA, onde o fluxo morre. Um retângulo só (a seta se prende a
+  ele), de cantos retos, vermelho, contorno grosso e texto branco. Não confundir com o `fim` nem
+  com o estado final (círculo com anel), que são o término sem falha;
 - **estado inicial**: círculo preto cheio; **estado final**: círculo com anel ("alvo");
 - **decisão ou portão**: losango;
 - **host**: moldura cinza de traço contínuo e grosso, rótulo no topo. Não se confunde com a
@@ -132,7 +136,7 @@ rf.salvar_cena(d, "meu.excalidraw")
   `servico_interno`, `servico_plano`, `sistema_externo`, `evento`, `evento_iniciador`, `banco`, `schema`, `canal`,
   `canal_em_caixa`, `documento`, `tabela`, `pessoa`, `triangulo`, `estrela`, `marcador_falha`,
   `marcador_ok`, `marcador_exclamacao`, `marcador_interrogacao`, `quantum`, `estado`,
-  `parada`, `estado_inicial`, `estado_final`, `decisao`, `host`, `volume`, `anotacao`, `titulo`, `legenda`.
+  `fim`, `parada`, `estado_inicial`, `estado_final`, `decisao`, `host`, `volume`, `anotacao`, `titulo`, `legenda`.
 - Conectores: `sincrono`, `assincrono`, `bidirecional`, `passo_seguinte`, `anotacao_seta`, `acesso_dado`,
   `relacao`, todos `(d, a, b, rotulo="", de=None, para=None, via=(), curva=False)`. O lado de saída e de
   chegada se escolhe sozinho; force com `de="s"`, `para="w"` (ou `("s", 0.3)`, o lado e a fração

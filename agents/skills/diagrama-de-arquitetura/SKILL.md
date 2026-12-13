@@ -80,9 +80,14 @@ estão abaixo descem retas.
 - **Forma por tipo:** serviço ou container `servico`; banco `banco` (cilindro);
   sistema externo `sistema_externo` (caixa cinza); fila ou canal `canal`; módulo
   pelo papel (abaixo); camada `camada_larga`; pessoa `pessoa`; volume `volume`; estado
-  `estado`, `estado_inicial`, `estado_final`, `decisao`, `parada`. As demais
+  `estado`, `estado_inicial`, `estado_final`, `decisao`, `fim`, `parada`. As demais
   estão no `catalogo.png`. O vocabulário é só o da biblioteca: para o que ela
   não tem, escolha a forma mais próxima.
+- **Fim e parada** (fluxo e estados): `fim` é a pílula branca com o desfecho
+  escrito dentro ("na master"), para onde o fluxo termina sem falha, e aceita seta;
+  `parada` (vermelha) é só falha. Terminal é só o estado que não tem saída: um
+  estado que sai por uma transição só (Fechada → Anular) é um `estado` comum com
+  essa transição desenhada, sem nota.
 - **Papel do módulo** (camadas e módulos): todo módulo usa a forma do seu papel,
   `modulo_entrada` (controller, endpoint, handler de fila, CLI), `modulo_regra`
   (serviço de domínio, política, validação), `modulo_modelo` (entidade, agregado,

@@ -857,6 +857,82 @@ class AcessoADado(unittest.TestCase):
         self.assertEqual((laranja[0]["startArrowhead"], laranja[0]["endArrowhead"]), ("triangle", "triangle"))
 
 
+class FormaFim(unittest.TestCase):
+    """O "fim": pílula branca de contorno preto com o texto dentro, que aceita seta. A parada vermelha fica só para
+    falha."""
+
+    def test_e_uma_pilula_branca_de_contorno_preto_com_o_texto_dentro(self):
+        d = rf.Doc()
+        rf.fim(d, 0, 0, rotulo="na master")
+        pil = [e for e in d.els if e["type"] == "line"][0]
+        self.assertTrue(pil["polygon"])
+        self.assertEqual((pil["backgroundColor"], pil["strokeColor"]), (rf.BRANCO, rf.PRETO))
+        # as pontas são semicírculos: o polígono tem os pontos do arco, não os quatro cantos
+        self.assertGreater(len(pil["points"]), 20)
+        texto = [e for e in d.els if e["type"] == "text"][0]
+        self.assertEqual(texto["text"], "na master")
+        anc = [e for e in d.els if e["type"] == "rectangle"][0]
+        self.assertEqual(texto["containerId"], anc["id"])
+        self.assertGreaterEqual(texto["x"], anc["x"])
+        self.assertLessEqual(texto["x"] + texto["width"], anc["x"] + anc["width"])
+
+    def test_aceita_seta_que_se_prende_a_ele_nos_dois_papeis(self):
+        d = rf.Doc()
+        a = rf.estado(d, 0, 0, rotulo="Pago")
+        f = rf.fim(d, 300, 0, rotulo="Enviado")
+        rf.sincrono(d, a, f, rotulo="envia")
+        rf.passo_seguinte(d, f, a)
+        setas = [e for e in d.els if e["type"] == "arrow"]
+        self.assertEqual(setas[0]["endBinding"]["elementId"], f["id"])
+        self.assertEqual(setas[1]["startBinding"]["elementId"], f["id"])
+        self.assertIn({"type": "arrow", "id": setas[0]["id"]}, f["boundElements"])
+
+    def test_peca_da_grade_cresce_ate_o_rotulo_caber_e_recebe_seta(self):
+        d, g = nova()
+        a = g.peca(rf.decisao, 1, 1, rotulo="ok?")
+        f = g.peca(rf.fim, 2, 1, rotulo="espera o dono da vaga na master")
+        rf.sincrono(d, a, f, rotulo="sim")
+        g.montar()
+        self.assertGreaterEqual(f.caixa[2], rf.largura("espera o dono da vaga na master", 16) + 40)
+        self.assertEqual([e for e in d.els if e["type"] == "arrow"][0]["endBinding"]["elementId"], f.el["id"])
+
+    def test_entra_na_legenda_com_amostra_e_texto_quando_usado(self):
+        d, g = nova()
+        a = g.peca(rf.estado, 1, 1, rotulo="Pago")
+        f = g.peca(rf.fim, 1, 2, rotulo="Enviado")
+        rf.sincrono(d, a, f)
+        g.legenda()
+        g.montar()
+        textos = LegendaDoQueFoiUsado.textos(d)
+        self.assertEqual(textos, ["Chamada síncrona", "Estado", "Fim"])
+        amostras = [e for e in d.els if e["type"] == "line" and e.get("polygon") and len(e["points"]) > 20]
+        self.assertEqual(len(amostras), 2)   # a forma e a amostra da legenda
+        self.assertLess(amostras[1]["width"], amostras[0]["width"])
+
+    def test_nao_entra_na_legenda_sem_uso_e_a_amostra_nao_conta_como_usada(self):
+        d = rf.Doc()
+        rf.parada(d, 0, 0)
+        rf.legenda(d, 0, 200)
+        self.assertEqual(LegendaDoQueFoiUsado.textos(d), ["Parada (falha)"])
+        self.assertNotIn("fim", d.usados)
+
+    def test_a_parada_fica_so_para_falha(self):
+        self.assertEqual(rf.TEXTO_LEGENDA["parada"], "Parada (falha)")
+        self.assertEqual(rf.TEXTO_LEGENDA["fim"], "Fim")
+        self.assertIn("FALHA", rf.parada.__doc__)
+        self.assertIn("sem falha", rf.fim.__doc__)
+
+    def test_a_legenda_lista_o_fim_logo_antes_da_parada(self):
+        d = rf.Doc()
+        rf.parada(d, 0, 0)
+        rf.fim(d, 200, 0)
+        rf.estado_final(d, 400, 0)
+        self.assertEqual(LegendaDoQueFoiUsado.tipos(d), ["estado_final", "fim", "parada"])
+
+    def test_a_biblioteca_traz_a_entrada_do_fim(self):
+        self.assertIn("Fim (pílula, termina o fluxo sem falha)", [i["name"] for i in rf.entradas()])
+
+
 class LegendaDoQueFoiUsado(unittest.TestCase):
     """A legenda sem lista mostra exatamente os tipos que a cena desenhou (traços primeiro, depois as formas);
     com lista, ela tem de trazer exatamente esses."""

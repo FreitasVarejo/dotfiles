@@ -704,9 +704,33 @@ def estado(d, x, y, w=130, h=46, rotulo="Estado"):
     return r
 
 
+def _pilula(d, x, y, w, h, traco):
+    """Pílula branca de contorno preto: o Excalidraw limita o raio do retângulo, então é um polígono com as pontas
+    em semicírculo."""
+    r = h / 2
+    pts = [(x + w - r + r * math.cos(-math.pi / 2 + math.pi * i / 12), y + r + r * math.sin(-math.pi / 2 + math.pi * i / 12))
+           for i in range(13)]
+    pts += [(x + r + r * math.cos(math.pi / 2 + math.pi * i / 12), y + r + r * math.sin(math.pi / 2 + math.pi * i / 12))
+            for i in range(13)]
+    return d.poligono(pts, BRANCO, traco=traco)
+
+
+def fim(d, x, y, w=150, h=44, rotulo="Fim"):
+    """Fim: onde um fluxo termina sem falha, com o desfecho escrito dentro ("na master", "espera o dono"). Pílula
+    branca de contorno preto; aceita seta (ela se prende ao retângulo invisível por cima). Falha é `parada`. Terminal
+    é só o estado que não tem saída: um estado que sai por uma transição é um `estado` comum."""
+    _usa(d, "fim")
+    with d.grupo():
+        _pilula(d, x, y, w, h, 2.5)
+        a = d.ancora(x, y, w, h)
+        d.rotular(a, rotulo)
+    return a
+
+
 def parada(d, x, y, w=150, h=50, rotulo="Parada"):
-    """Parada: estado terminal de falha, onde o fluxo morre sem completar. Um retângulo só, de cantos retos
-    (todo o resto é arredondado), vermelho, contorno grosso e texto branco; a seta se prende a ele."""
+    """Parada: estado terminal de FALHA (a pílula `fim` é o término sem falha), onde o fluxo morre sem completar.
+    Um retângulo só, de cantos retos (todo o resto é arredondado), vermelho, contorno grosso e texto branco; a seta
+    se prende a ele."""
     _usa(d, "parada")
     r = d.retangulo(x, y, w, h, fundo=VERMELHO, cor=VERMELHO_ESCURO, traco=4)
     d.rotular(r, rotulo, cor=BRANCO)
@@ -801,6 +825,7 @@ TEXTO_LEGENDA = {
     "estado": "Estado",
     "estado_inicial": "Estado inicial",
     "estado_final": "Estado final",
+    "fim": "Fim",
     "parada": "Parada (falha)",
     "decisao": "Decisão",
     "quantum": "Fronteira de quantum",
@@ -837,6 +862,8 @@ def _miniatura(d, tipo, x, y):
         servico(d, x + 2, y + 1, 48, 34, "", prof=7, traco=1.5)
     elif tipo == "sistema_externo":
         _caixa3d(d, x + 2, y + 1, 48, 34, CINZA_CLARO, "", prof=7, traco=1.5, cor=CINZA_SETA)
+    elif tipo == "fim":
+        _pilula(d, x, y + 3, 54, 24, 1.5)
     elif tipo == "parada":
         d.retangulo(x, y + 3, 54, 24, fundo=VERMELHO, cor=VERMELHO_ESCURO, traco=3)
     elif tipo == "banco":
@@ -1316,7 +1343,7 @@ AJUSTE = {
     modulo_regra: (1, 28, 1, 20, TAM_MODULO), modulo_modelo: (1, 28, 1, 20, TAM_MODULO),
     modulo_caso_de_uso: (1, 28, 1, 20, TAM_MODULO), biblioteca_compartilhada: (1, 28, 1, 20, 16),
     servico_plano: (1, 28, 1, 20, 16), evento: (1, 28, 1, 20, 16), evento_iniciador: (1, 28, 1, 20, 16),
-    estado: (1, 28, 1, 20, 16), parada: (1, 28, 1, 20, 16), banco: (1, 24, 1, 30, 16), schema: (1, 24, 1, 30, 16),
+    estado: (1, 28, 1, 20, 16), fim: (1, 40, 1, 20, 16), parada: (1, 28, 1, 20, 16), banco: (1, 24, 1, 30, 16), schema: (1, 24, 1, 30, 16),
     decisao: (1.9, 20, 1.9, 10, 16),
 }
 
@@ -1910,6 +1937,7 @@ def _entradas():
         ("Marcador ?", lambda d: marcador_interrogacao(d, 0, 0)),
         ("Estrela", lambda d: estrela(d, 0, 0)),
         ("Estado", lambda d: estado(d, 0, 0)),
+        ("Fim (pílula, termina o fluxo sem falha)", lambda d: fim(d, 0, 0)),
         ("Parada (falha, termina o fluxo)", lambda d: parada(d, 0, 0)),
         ("Estado inicial", lambda d: estado_inicial(d, 0, 0)),
         ("Estado final (alvo)", lambda d: estado_final(d, 0, 0)),
