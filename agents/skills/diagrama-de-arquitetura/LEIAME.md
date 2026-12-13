@@ -18,8 +18,10 @@ Tudo mora em `agents/skills/diagrama-de-arquitetura/` do repo de dotfiles.
 - `gerador.py`: fonte única. Só stdlib; `python3 -I gerador.py` regenera tudo.
 - `richards-ford.excalidrawlib`: a biblioteca (todas as formas, nomes em português).
 - `exemplo.excalidraw`, `exemplo.png`: microsserviços, só a topologia, com título e legenda.
-- `exemplo-estados.excalidraw`, `exemplo-estados.png`: estado, estado inicial, decisão, parada,
-  host, volume e relação.
+- `exemplo-estados.excalidraw`, `exemplo-estados.png`: papéis declarados em `estado`, estado
+  inicial, decisão, parada, host, volume e relação.
+- `exemplo-modulos.excalidraw`, `exemplo-modulos.png`: os cinco papéis de módulo, montados na
+  grade, e um papel declarado em `componente`.
 - `catalogo.excalidraw`, `catalogo.png`: todas as formas, montado a partir das entradas da
   biblioteca, com o nome sob cada uma.
 
@@ -48,7 +50,7 @@ com uma peça nas duas).
 Serviço (caixa 3D), com instâncias empilhadas; camada larga 3D (interface do usuário) e a
 laranja (API gateway ou proxy); camada de API (paralelogramos); sistema externo (caixa 3D cinza, contorno
 contínuo); serviço completo (3D, módulos e
-banco) e com instâncias; componente; biblioteca compartilhada (verde-clara); serviço em contêiner
+banco) e com instâncias; componente (o módulo neutro) e os cinco módulos de papel fixo (abaixo); biblioteca compartilhada (verde-clara); serviço em contêiner
 (cinza com 2 módulos); serviço plano; evento; evento iniciador ou derivado (verde-escuro); banco
 de dados (duas cores); schema (tracejado, texto vermelho); canal de eventos e canal em caixa;
 documento ou payload; tabela; fronteira de quantum (tracejada); pessoa ou ator; triângulo
@@ -57,7 +59,7 @@ anotação, de acesso ao banco (laranja) e relação; anotação; título; legen
 
 Acrescentadas ao vocabulário do draw.io, para diagramas de estado e de implantação:
 
-- **estado**: caixa arredondada branca;
+- **estado**: caixa arredondada branca, ou com o fundo e o contorno de um papel declarado (abaixo);
 - **parada**: estado terminal de falha, onde o fluxo morre. Um retângulo só (a seta se prende a
   ele), de cantos retos, vermelho, contorno grosso e texto branco. Não confundir com o estado
   final (círculo com anel), que é o término normal;
@@ -68,6 +70,20 @@ Acrescentadas ao vocabulário do draw.io, para diagramas de estado e de implanta
 - **volume ou pasta**: ícone de pasta;
 - **relação que não é chamada** (montagem, dependência opcional): linha cinza fina tracejada,
   sem ponta. O pontilhado preto continua sendo assíncrono.
+
+Módulos de camadas e módulos, uma forma por papel. A forma (ou o contorno) separa um papel do outro sem
+a cor, e todos têm altura 84 e texto 18, crescendo até o rótulo caber:
+
+- **`modulo_entrada`**: ponto de entrada (controller, endpoint, handler de fila, CLI). Paralelogramo azul-claro,
+  o mesmo desenho do endpoint da camada de API;
+- **`modulo_regra`**: regra de negócio (serviço de domínio, política, validação). Retângulo arredondado
+  laranja-claro, de contorno grosso;
+- **`modulo_modelo`**: modelo ou dado (entidade, agregado, DTO, value object). Retângulo de canto vivo
+  amarelo-claro;
+- **`modulo_caso_de_uso`**: caso de uso (orquestra regra e adaptador). Retângulo arredondado verde-claro;
+- **`modulo_adaptador`**: adaptador ou porta de saída (repositório, cliente HTTP, gateway). Hexágono lavanda.
+
+`componente` fica como o módulo neutro, para quando nenhum dos cinco cabe.
 
 ## Convenções do livro (cap. 23)
 
@@ -112,6 +128,7 @@ rf.salvar_cena(d, "meu.excalidraw")
 
 - Formas: `servico`, `servico_empilhado`, `camada_larga`, `camada_api`, `servico_completo`
   (devolve `Completo(frente, cinza, banco, seta)`), `componente`, `biblioteca_compartilhada`,
+  `modulo_entrada`, `modulo_regra`, `modulo_modelo`, `modulo_caso_de_uso`, `modulo_adaptador`,
   `servico_interno`, `servico_plano`, `sistema_externo`, `evento`, `evento_iniciador`, `banco`, `schema`, `canal`,
   `canal_em_caixa`, `documento`, `tabela`, `pessoa`, `triangulo`, `estrela`, `marcador_falha`,
   `marcador_ok`, `marcador_exclamacao`, `marcador_interrogacao`, `quantum`, `estado`,
@@ -140,9 +157,32 @@ rf.salvar_cena(d, "meu.excalidraw")
   qual), e se o nome se repetir no mesmo `Doc`. O traço declarado e usado entra sozinho na legenda, com o próprio
   nome; o declarado e não usado fica de fora. Com a lista explícita de `legenda`, o traço entra como item (`t`, ou
   `(t, "texto")`).
+- **Papel declarado (estado e etapa):** estado e etapa não têm papéis fixos como os módulos: o agente declara os que a
+  pergunta pede (quem age, opcional, reaproveitado, terminal...), com nome e sentido, e aplica com `papel=` em `estado`
+  e `componente` (na grade também: `g.peca(rf.estado, 1, 2, papel=p)`). Sem `papel=`, a forma fica branca, de contorno
+  normal.
+
+  ```python
+  espera = rf.papel(d, "espera uma pessoa", "o fluxo para até alguém agir")
+  falha = rf.papel(d, "falha", "o worker não conseguiu", cor="#FFC9C9", contorno="duplo")
+  g.peca(rf.estado, 1, 2, rotulo="Aberta", papel=espera)
+  ```
+
+  Sem `cor` e sem `contorno`, o gerador distribui, na ordem da declaração, um fundo de `PALETA_PAPEIS` e um contorno de
+  `CONTORNOS`; o agente troca um ou outro quando o sentido pede. `cor` é o fundo (`"#RRGGBB"`); `contorno` é `"normal"`,
+  `"grosso"`, `"tracejado"`, `"pontilhado"` ou `"duplo"` (um segundo retângulo por dentro, e a seta se prende ao de
+  fora). O contorno é o sinal que não é cor: o gerador falha se dois papéis repetirem o contorno ou o fundo, se o fundo
+  for o de uma forma fixa (`FUNDOS_FIXOS`) ou o branco, se o nome ou o sentido vier vazio ou o nome se repetir, se o papel
+  for de outro `Doc`, e no sexto papel (são cinco contornos). A mensagem diz com quem colidiu. Em `salvar_cena`, o gerador também recusa o papel usado cujo contorno é o de uma forma fixa
+  arredondada da mesma cena (`modulo_regra` com "grosso"; os outros retângulos arredondados, `estado` e `componente` sem papel
+  entre eles, com "normal"), porque só o fundo os separaria; a mensagem sugere outro `contorno=` ou, para a forma neutra,
+  declarar papel para ela também. O declarado e usado entra
+  sozinho na legenda, com o próprio nome e uma amostra do fundo e do contorno, depois dos traços e antes das formas; o
+  declarado e não usado fica de fora. Com a lista explícita de `legenda`, o papel entra como item (`p`, ou `(p, "texto")`),
+  e a lista tem de bater com o usado. Um `estado` ou `componente` só com papel não registra a forma branca na legenda.
 - **Legenda:** o gerador registra cada forma e cada conector fixo que desenha no `Doc`, e a legenda sem lista mostra
   exatamente esses tipos: os traços primeiro (síncrono, assíncrono, bidirecional, acesso ao banco, relação, depois
-  os declarados), depois as formas, na ordem de `TEXTO_LEGENDA` (o texto padrão de cada tipo, em `gerador.py`).
+  os declarados), depois os papéis declarados, depois as formas, na ordem de `TEXTO_LEGENDA` (o texto padrão de cada tipo, em `gerador.py`).
   Fronteiras (`quantum`, `host`) entram quando usadas; título, anotação, `anotacao_seta`, marcadores, estrela,
   schema e camadas não têm amostra e ficam de fora. A `tabela` entra como "Tabela", logo depois do banco. Na `Grade`, `g.legenda()` é montada no `montar()` e já
   vê tudo; a legenda livre (`rf.legenda(d, x, y)`) só conta o que foi desenhado até a chamada, então chame-a depois.
@@ -183,10 +223,11 @@ rf.salvar_cena(d, "meu.excalidraw")
   funções acima e `kw` vai para ela (`rotulo`, `cor`, `pos_rotulo`, `w`, `h`...; nunca `x`, `y`). Devolve a
   `Peca`; depois de `montar()`, `.el` é o elemento em que a seta se prende, `.res` o que a forma devolveu
   (uma tupla, em `camada_api` e `servico_completo`) e `.caixa` o `(x, y, w, h)`. Duas peças na mesma
-  célula dão erro. A anotação declara o texto em `texto=` e quebra em `LARG_NOTA` (ou na largura do `span`).
+  célula dão erro. `papel=` (de `rf.papel`) vale só em `estado` e `componente`, e tem de ser do mesmo `Doc`. A anotação declara o texto em `texto=` e quebra em `LARG_NOTA` (ou na largura do `span`).
 - **Tamanho:** a largura de cada coluna é a da maior peça dela, a altura de cada raia a da maior peça dela.
   A peça sem `span` fica centrada na célula, com o tamanho padrão da forma, que cresce só até o rótulo caber
-  (`w`/`h` dados valem sempre). Peça com `span` não entra nessa conta: ela estica até cobrir as colunas
+  (`w`/`h` dados valem sempre; o paralelogramo e o hexágono de módulo pedem folga horizontal maior que o
+  retângulo, por causa das pontas). Peça com `span` não entra nessa conta: ela estica até cobrir as colunas
   (ou raias) e os vãos entre elas. Se não couber, a última coluna que ela cobre cresce, para não invadir a
   vizinha. O rótulo solto de `volume`, `tabela`, `documento`, `pessoa` e `canal` fica no vão, junto da forma;
   só conta para a coluna se for mais largo que ela. Coluna ou raia vazia vale só os vãos.

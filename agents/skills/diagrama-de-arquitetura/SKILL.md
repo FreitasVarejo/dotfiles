@@ -15,7 +15,7 @@ coordenadas e prende as setas.
 
 Tudo mora em `~/.claude/skills/diagrama-de-arquitetura/`: o `gerador.py` (a API
 inteira está no `LEIAME.md` dali), o `catalogo.png` (todas as formas, com o nome
-sob cada uma), o `exemplo.png` e o `exemplo-estados.png`, e o script-modelo
+sob cada uma), o `exemplo.png`, o `exemplo-estados.png` e o `exemplo-modulos.png`, e o script-modelo
 `references/modelo.py`.
 
 **Quem chama** (o dono ou outro agente): mande a pergunta que o diagrama
@@ -79,10 +79,24 @@ estão abaixo descem retas.
 
 - **Forma por tipo:** serviço ou container `servico`; banco `banco` (cilindro);
   sistema externo `sistema_externo` (caixa cinza); fila ou canal `canal`; módulo
-  `componente`; camada `camada_larga`; pessoa `pessoa`; volume `volume`; estado
+  pelo papel (abaixo); camada `camada_larga`; pessoa `pessoa`; volume `volume`; estado
   `estado`, `estado_inicial`, `estado_final`, `decisao`, `parada`. As demais
   estão no `catalogo.png`. O vocabulário é só o da biblioteca: para o que ela
   não tem, escolha a forma mais próxima.
+- **Papel do módulo** (camadas e módulos): todo módulo usa a forma do seu papel,
+  `modulo_entrada` (controller, endpoint, handler de fila, CLI), `modulo_regra`
+  (serviço de domínio, política, validação), `modulo_modelo` (entidade, agregado,
+  DTO, value object), `modulo_caso_de_uso` (orquestra regra e adaptador) e
+  `modulo_adaptador` (repositório, cliente HTTP, gateway). `componente` só quando
+  nenhum dos cinco cabe.
+- **Papel de estado ou etapa:** declare só quando a pergunta separa os estados ou
+  as etapas em grupos (quem age, opcional, reaproveitado, terminal); sem isso,
+  ficam sem papel. Nome e sentido, e `papel=` na peça:
+  `espera = rf.papel(d, "espera uma pessoa", "o fluxo para até alguém agir")` e
+  `g.peca(rf.estado, 1, 2, rotulo="Aberta", papel=espera)` (também em
+  `rf.componente`). A legenda sai sozinha, e o gerador escolhe o fundo e o
+  contorno; troque com `cor=` ou `contorno=` quando o sentido pede (vermelho
+  para falha). Dois papéis que só se distinguem pela cor ele recusa (regra 4).
 - **Os quatro traços, com sentido fixo:** cheio preto `sincrono`; pontilhado preto
   `assincrono`; cinza tracejado `relacao` (o que não é chamada: montagem,
   dependência opcional); laranja `acesso_banco`. A seta fina `anotacao_seta` liga a
