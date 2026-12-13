@@ -19,3 +19,15 @@ __pycache__/
 # Chave de API do BookOrbit: com ~/.config/bookorbit dobrado pelo stow ela cairia
 # dentro do pacote vault.
 vault/.config/bookorbit/api-key
+
+# Com ~/.ssh dobrado pelo stow (máquina sem a pasta antes do primeiro setup), a
+# chave, o known_hosts e o config.local cairiam dentro do pacote ssh. Só o que é
+# versionado entra: o resto é estado da máquina.
+ssh/.ssh/*
+!ssh/.ssh/config
+!ssh/.ssh/lan-probe.sh
+
+# `systemctl --user enable` grava links em *.wants/ e *.requires/ ao lado das
+# unidades; com ~/.config/systemd dobrado eles cairiam dentro do pacote vault.
+vault/.config/systemd/user/*.wants/
+vault/.config/systemd/user/*.requires/
