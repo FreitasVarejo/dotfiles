@@ -1,17 +1,27 @@
 #!/usr/bin/env python3
 """Roda os portões do repo para o que mudou e, se nenhum falhar, grava o carimbo.
 
+Uso: portoes [RAIZ] [--desde REF]
+  RAIZ         caminho dentro do repo a verificar (a raiz, uma subpasta ou uma
+               worktree); o repo é o `git rev-parse --show-toplevel` a partir dele.
+               Sem RAIZ, vale o diretório atual.
+  --desde REF  além do que está sujo, conta como mudado o que os commits de
+               REF...HEAD mudaram (a diferença desde a base comum com REF).
+  --help       imprime o uso e sai 0, sem rodar portão nem gravar carimbo.
+
 Lê o bloco ```portoes de docs/agents/verificacao.md: uma linha por portão, com
 globs separados por `|` (o `*` atravessa `/`), dois espaços ou mais, e o
 comando, que roda na raiz do repo. Roda os portões cujo glob casa algum caminho
-mudado (git diff HEAD mais os não rastreados). Comando ausente (saída 127) conta
+mudado (git diff HEAD mais os não rastreados, e com --desde também git diff
+REF...HEAD). Comando ausente (saída 127) conta
 como pulado, e aparece no relatório.
 
 O log inteiro de cada portão fica em <git-dir>/verificar/; aqui sai só o fim.
 Saída 0 = nenhum portão falhou (carimbo gravado); 1 = algum falhou; 2 = sem
-repo ou sem adaptador.
+repo, sem adaptador ou com REF que não existe.
 """
 
+import argparse
 import fnmatch
 import os
 import re
@@ -46,8 +56,10 @@ def gates(adapter):
     return out
 
 
-def changed(root):
+def changed(root, since=None):
     names = sh("git", "diff", "--name-only", "HEAD", cwd=root).stdout.split("\n")
+    if since:
+        names += sh("git", "diff", "--name-only", "%s...HEAD" % since, cwd=root).stdout.split("\n")
     names += sh("git", "ls-files", "--others", "--exclude-standard", cwd=root).stdout.split("\n")
     return sorted({n for n in names if n})
 
@@ -57,8 +69,32 @@ def tail(text, n):
     return "\n".join(lines[-n:])
 
 
-def main():
-    top = sh("git", "rev-parse", "--show-toplevel")
+def parse(argv):
+    parser = argparse.ArgumentParser(
+        prog="portoes",
+        description="Roda os portões do repo para o que mudou e, se nenhum falhar, grava o carimbo.",
+    )
+    parser.add_argument(
+        "raiz",
+        metavar="RAIZ",
+        nargs="?",
+        default=".",
+        help="caminho dentro do repo a verificar (raiz, subpasta ou worktree); sem RAIZ, o diretório atual",
+    )
+    parser.add_argument(
+        "--desde",
+        metavar="REF",
+        help="além do que está sujo, conta o que REF...HEAD mudou (o que já foi commitado desde a base)",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse(sys.argv[1:] if argv is None else argv)
+    if not os.path.isdir(args.raiz):
+        print("Fora de um repo git: %s não é um diretório." % args.raiz)
+        return 2
+    top = sh("git", "rev-parse", "--show-toplevel", cwd=args.raiz)
     if top.returncode != 0:
         print("Fora de um repo git: nada a verificar por portão.")
         return 2
@@ -67,11 +103,16 @@ def main():
     if not os.path.isfile(adapter):
         print("Sem %s: este repo não optou pela verificação." % ADAPTER)
         return 2
-    paths = changed(root)
+    if args.desde and sh("git", "rev-parse", "--verify", "--quiet", "%s^{commit}" % args.desde, cwd=root).returncode != 0:
+        print("Ref desconhecido em --desde: %r não é um commit deste repo." % args.desde)
+        return 2
+    paths = changed(root, args.desde)
     print("Repo: %s" % root)
     print(sh("git", "status", "-sb", cwd=root).stdout.split("\n")[0])
     if not paths:
         print("Nada mudou em relação ao HEAD.")
+        if not args.desde:
+            print("Para verificar o que já foi commitado, passe --desde <ref> (a base da branch).")
     else:
         print("Mudou (%d): %s" % (len(paths), ", ".join(paths[:40]) + (" …" if len(paths) > 40 else "")))
     logdir = os.path.join(sh("git", "rev-parse", "--absolute-git-dir", cwd=root).stdout.strip(), "verificar")
