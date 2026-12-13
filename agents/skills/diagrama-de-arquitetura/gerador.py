@@ -1349,10 +1349,10 @@ def traco(d, nome, sentido, *, estilo, cor, ponta="fim", largura=TRACO_LINHA):
 # ao lado, é a imagem. Nunca abre conexão e nunca usa outro arquivo que não o do pedido.
 
 VARIANTES_LOGO = ("cor", "mono")
-# A placa tem 31,99 px de lado, e não 32: o `excalidraw check` (dist/layout.js do @excalidraw/cli 1.3.0: `S0=32` e
+# A placa tem 31,995 px de lado, e não 32: o `excalidraw check` (dist/layout.js do @excalidraw/cli 1.3.0: `S0=32` e
 # `Z=re=>re.width<S0&&re.height<S0`) isenta do `shape_overlap` a forma menor que 32 px nos dois lados. O centro da placa
 # fica 8 px para dentro do canto, então metade dela sai da forma; com 32 exatos o `check` acusa a sobreposição parcial, e
-# com 31,99 trata a placa como o enfeite que é. No desenho é a mesma placa. Valor entre 31,99 e 32 para o ponto flutuante
+# abaixo de 32 trata a placa como o enfeite que é. No desenho é a mesma placa. Valor entre 31,99 e 32 para o ponto flutuante
 # do teste de 32 por 32 (que tolera menos de 0,01) também a aceitar: 31,995.
 LADO_PLACA = 31.995
 FOLGA_SELO = 4          # entre a borda da placa e a imagem, de cada lado

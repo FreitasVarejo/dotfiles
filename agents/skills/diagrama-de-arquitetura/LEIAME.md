@@ -289,7 +289,7 @@ api = g.peca(rf.servico, 1, 1, rotulo="API", logo="Docker")
 g.fronteira(rf.host, [api], "pi01", logo="Raspberry Pi")
 ```
 
-- **O selo:** uma placa branca de 31,99 px de lado (`LADO_PLACA`; abaixo dos 32 o `excalidraw check` a trata como
+- **O selo:** uma placa branca de 31,995 px de lado (`LADO_PLACA`; abaixo dos 32 o `excalidraw check` a trata como
   enfeite e não acusa `shape_overlap`), contorno `#1e1e1e` de traço 1, cantos arredondados, com a imagem dentro (4 px de
   folga, proporção mantida e centrada). O centro da placa fica 8 px para dentro do canto de cima à direita da caixa da
   peça ou da fronteira; a forma e o rótulo não mudam de lugar nem de tamanho.
