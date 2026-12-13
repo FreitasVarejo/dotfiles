@@ -697,16 +697,16 @@ class TracoDeclarado(unittest.TestCase):
 
 
 class PassoSeguinte(unittest.TestCase):
-    """O quinto traço fixo: cheio, azul escuro, largura 3, com ponta. Serve ao passo de um fluxo e à transição de
+    """O quinto traço fixo: cheio, azul escuro, largura 5, com ponta. Serve ao passo de um fluxo e à transição de
     estado; entra na legenda quando usado."""
 
-    def test_o_conector_desenha_cheio_azul_largura_3_com_ponta(self):
+    def test_o_conector_desenha_cheio_azul_largura_5_com_ponta(self):
         d = rf.Doc()
         rf.passo_seguinte(d, rf.estado(d, 0, 0), rf.estado(d, 300, 0), rotulo="segue")
         seta = [e for e in d.els if e["type"] == "arrow"][0]
         self.assertEqual(
             (seta["strokeStyle"], seta["strokeColor"], seta["strokeWidth"], seta["startArrowhead"], seta["endArrowhead"]),
-            ("solid", "#1F5FAF", 3, None, "triangle"))
+            ("solid", "#1F5FAF", 5, None, "triangle"))
 
     def test_o_azul_e_escuro_e_nao_e_o_do_preenchimento_do_servico_nem_o_do_banco(self):
         self.assertNotIn(rf.AZUL_PASSO.lower(), (rf.AZUL.lower(), rf.AZUL_BANCO.lower(), rf.AZUL_TAMPA.lower()))
@@ -745,6 +745,14 @@ class PassoSeguinte(unittest.TestCase):
         rf.passo_seguinte(d, a, b)
         rf.sincrono(d, a, b)
         self.assertEqual(LegendaDoQueFoiUsado.tipos(d), ["sincrono", "passo_seguinte", "relacao", "estado"])
+
+    def test_a_largura_difere_da_do_sincrono_e_da_de_todos_os_outros_tracos_fixos(self):
+        passo = rf.TRACOS_FIXOS["passo_seguinte"]["largura"]
+        for nome, t in rf.TRACOS_FIXOS.items():
+            if nome != "passo_seguinte":
+                with self.subTest(nome):
+                    self.assertNotEqual(passo, t["largura"])
+        self.assertNotEqual(passo, rf.LARGURA_ANOTACAO)
 
     def test_a_largura_do_traco_cabe_na_amostra_da_legenda(self):
         self.assertLessEqual(rf.TRACOS_FIXOS["passo_seguinte"]["largura"], rf.LARGURA_MAX_AMOSTRA)

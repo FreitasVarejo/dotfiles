@@ -101,7 +101,8 @@ estão abaixo descem retas.
 - **Os cinco traços, com sentido fixo:** cheio preto `sincrono`; pontilhado preto
   `assincrono`; cheio azul escuro `passo_seguinte` (o que vem depois num fluxo, ou a
   transição de um diagrama de estados; não é chamada: para chamada entre duas
-  peças, `sincrono`); cinza tracejado `relacao` (o que não é chamada: montagem,
+  peças, `sincrono`; a largura (5, contra 3) e a cor o separam do síncrono, e é
+  isso que cumpre a regra 4 de notação); cinza tracejado `relacao` (o que não é chamada: montagem,
   dependência opcional); laranja `acesso_dado`. A seta fina `anotacao_seta` liga a
   nota ao que ela comenta.
 - **Acesso a dado** (o laranja): vale para banco, pasta, arquivo e volume, e a forma

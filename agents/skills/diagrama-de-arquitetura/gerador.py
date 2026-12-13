@@ -766,7 +766,7 @@ def decisao(d, x, y, w=150, h=90, rotulo="Decisão?"):
 
 # Os cinco traços fixos: uma tabela só para o visual. Os conectores, a amostra da legenda, a entrada da biblioteca
 # e a colisão do traço declarado leem daqui. `sentido` é o que o traço quer dizer; o resto é o que `_seta` recebe.
-LARGURA_PASSO = 3        # o passo seguinte tem a mesma largura do cheio preto síncrono (TRACO_LINHA)
+LARGURA_PASSO = 5        # mais grosso que o cheio preto síncrono (3): a largura e a cor separam os dois
 TRACOS_FIXOS = {
     "sincrono": dict(sentido="chamada síncrona", estilo="solid", cor=PRETO, largura=TRACO_LINHA, ini=None, fim="triangle"),
     "assincrono": dict(sentido="chamada assíncrona", estilo="dotted", cor=PRETO, largura=TRACO_LINHA, ini=None, fim="triangle"),
@@ -1233,7 +1233,7 @@ def acesso_banco(d, a, b, rotulo="", de=None, para=None, via=(), curva=False, pe
 
 
 def passo_seguinte(d, a, b, rotulo="", de=None, para=None, via=(), curva=False, pelo=()):
-    """Passo seguinte: linha cheia azul escura (#1F5FAF) com ponta, da mesma largura do síncrono. Serve ao passo de um
+    """Passo seguinte: linha cheia azul escura (#1F5FAF) com ponta, mais grossa (5) que o síncrono (3). Serve ao passo de um
     fluxo (o que vem depois) e à transição de um diagrama de estados; não é chamada. Mesmos parâmetros de `sincrono`."""
     _usa(d, "passo_seguinte")
     return _conector(d, a, b, rotulo, de, para, via, curva=curva, pelo=pelo, **_visual("passo_seguinte"))

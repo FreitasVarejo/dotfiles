@@ -147,7 +147,7 @@ rf.salvar_cena(d, "meu.excalidraw")
   Passar um elemento que o Excalidraw não deixa a seta
   prender (linha, polígono) dá erro.
 - **Passo seguinte:** `passo_seguinte` é o quinto traço fixo: linha cheia azul escura (`#1F5FAF`, `AZUL_PASSO`),
-  largura 3 (a do síncrono) e ponta. Serve ao passo de um fluxo (o que vem depois) e à transição de um diagrama de
+  largura 5 (o síncrono tem 3: a largura e a cor os separam) e ponta. Serve ao passo de um fluxo (o que vem depois) e à transição de um diagrama de
   estados; não é chamada. O azul é escuro de propósito, para ler-se como linha e não se confundir com o `AZUL` claro
   de preenchimento do serviço.
 - **Acesso a dado:** `acesso_dado` é o laranja grosso, para banco, pasta, arquivo e volume; a forma na outra ponta
