@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""Trava UserPromptSubmit: o padrão salvo do `model` nunca fica em Fable.
+
+Entrada: o JSON do evento no stdin (não lê campo nenhum). O settings vivo é `$CLAUDE_SETTINGS`
+ou `~/.claude/settings.json`; o padrão do repo é o `model` do fragmento `$CLAUDE_SETTINGS_FRAGMENT`
+ou `../settings/claude.json` (ao lado do script, resolvido o symlink). Saída: nada, ou um JSON só
+com `systemMessage` quando devolveu a chave. Nunca bloqueia: sai sempre 0.
+
+O `/model` com Enter grava o modelo escolhido como padrão no settings, e a regra do dono é Fable só
+por sessão. Trocar `model` no settings só vale no reinício, então a sessão que escolheu Fable segue
+em Fable; só o padrão das próximas deixa de ser Fable. Sem valor do repo para devolver, não faz nada.
+"""
+
+import json
+import os
+import sys
+import tempfile
+
+
+def is_fable(value):
+    return isinstance(value, str) and "fable" in value.lower()
+
+
+def load_object(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def save(path, data):
+    # Settings que é symlink é escrito no alvo; escrita atômica, no modo do arquivo.
+    path = os.path.realpath(path)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".padrao-sem-fable.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, indent=2, ensure_ascii=False)
+            fh.write("\n")
+        os.chmod(tmp, os.stat(path).st_mode & 0o777)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+def main():
+    settings = os.environ.get("CLAUDE_SETTINGS") or os.path.join(os.path.expanduser("~"), ".claude", "settings.json")
+    fragment = os.environ.get("CLAUDE_SETTINGS_FRAGMENT") or os.path.join(
+        os.path.dirname(os.path.realpath(__file__)), "..", "settings", "claude.json")
+    live = load_object(settings)
+    if live is None or not is_fable(live.get("model")):
+        return
+    repo = load_object(fragment)
+    default = repo.get("model") if repo else None
+    if not isinstance(default, str) or not default or is_fable(default):
+        return
+    live["model"] = default
+    save(settings, live)
+    json.dump({"systemMessage": (
+        "O padrão salvo estava em Fable e voltou para `%s` (o do repo). Esta sessão segue no modelo "
+        "em que está. Fable só para a sessão: tecla `s` no seletor do `/model`, ou `claude --model fable`."
+    ) % default}, sys.stdout, ensure_ascii=False)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:
+        pass
