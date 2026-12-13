@@ -157,6 +157,12 @@ def main(argv):
     if falhas:
         print("FAILED (unidades=%d)" % len(falhas))
         return 1
+    # O `-k` é casamento por trecho: se ele pegar teste a mais ou a menos, a soma
+    # do que rodou deixa de bater com a descoberta, e isso não pode sair verde.
+    esperado = sum(n for _, _, _, n in unidades)
+    if total != esperado:
+        print("FAILED (rodaram %d testes, a descoberta contou %d)" % (total, esperado))
+        return 1
     print("OK (skipped=%d)" % pulados if pulados else "OK")
     return 0
 
