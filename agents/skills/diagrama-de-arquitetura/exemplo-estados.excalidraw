@@ -119,7 +119,7 @@
    "backgroundColor": "#FFEC99",
    "fillStyle": "solid",
    "strokeWidth": 2,
-   "strokeStyle": "dashed",
+   "strokeStyle": "dotted",
    "roughness": 0,
    "opacity": 100,
    "groupIds": [],
@@ -2180,7 +2180,7 @@
    "backgroundColor": "#FFEC99",
    "fillStyle": "solid",
    "strokeWidth": 2,
-   "strokeStyle": "dashed",
+   "strokeStyle": "dotted",
    "roughness": 0,
    "opacity": 100,
    "groupIds": [

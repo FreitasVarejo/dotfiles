@@ -2200,7 +2200,7 @@ def exemplo_estados():
     `estado`, estado inicial, decisão, parada, host, volume e relação."""
     d = Doc("s")
     titulo(d, 40, 20, "Ciclo de vida do pedido", "Estados, decisão, host e volume")
-    cliente = papel(d, "aguarda o cliente", "o pedido só anda quando o cliente age", contorno="tracejado")
+    cliente = papel(d, "aguarda o cliente", "o pedido só anda quando o cliente age", contorno="pontilhado")
     sistema = papel(d, "avança sozinho", "o sistema leva o pedido ao próximo estado", contorno="grosso")
     terminal = papel(d, "terminal", "o pedido não sai mais daqui", contorno="duplo")
     ini = estado_inicial(d, 40, 140)
@@ -2243,7 +2243,7 @@ def exemplo_modulos():
     g = Grade(d)
     g.titulo("Serviço de pedidos: camadas e módulos",
              "Que módulo faz o quê, e quem depende de quem, do request ao banco?")
-    compartilhado = papel(d, "compartilhado", "usado por mais de um caso de uso")
+    compartilhado = papel(d, "compartilhado", "usado por mais de um caso de uso", cor="#FFC9C9")
     rota = g.peca(modulo_entrada, 1, 1, rotulo="POST /pedidos\nMinimal API")
     fila = g.peca(modulo_entrada, 1, 3, rotulo="Consumidor\npedidos.pagos")
     criar = g.peca(modulo_caso_de_uso, 2, 1, rotulo="Criar pedido")
