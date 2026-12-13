@@ -36,6 +36,13 @@
       ]
     }
   ],
+  "UserPromptSubmit": [
+    {
+      "hooks": [
+        { "type": "command", "command": "'${TRAVAS_DIR}/padrao-sem-fable'", "timeout": 10 }
+      ]
+    }
+  ],
   "Stop": [
     {
       "hooks": [
