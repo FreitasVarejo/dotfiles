@@ -52,6 +52,10 @@ fixo, cada traço declarado e cada forma que tem amostra, os traços primeiro, c
 PAPÉIS: em diagrama de camadas e módulos, cada módulo usa a forma do seu papel (`modulo_entrada`, `modulo_regra`, `modulo_modelo`,
 `modulo_caso_de_uso`, `modulo_adaptador`); `componente` é o neutro.
 
+LOGO: `logo="Docker"` numa peça (`g.peca(...)`) ou fronteira (`g.fronteira(...)`) põe um selo (placa branca com o logo)
+no canto de cima à direita da forma. O gerador só LÊ o cache do comando `logo` (nunca abre conexão): rode `logo "Docker"`
+antes; o que faltar sai sem selo, com o aviso na saída de erro e em `d.logos_faltando`. `d.logos = "mono"` lê a variante mono.
+
 TRAÇO NOVO: os cinco traços (síncrono, assíncrono, passo seguinte, relação, acesso a dado) têm sentido fixo; outro só
 existe declarado, com nome e sentido, e entra sozinho na legenda quando a cena o usa.
 
@@ -59,12 +63,18 @@ existe declarado, com nome e sentido, e entra sozinho na legenda quando a cena o
   opcional(d, a, b, rotulo="notifica")                    # conector como os outros
 """
 
+import base64
 import copy
+import hashlib
 import inspect
 import json
 import math
+import os
 import re
+import struct
 import sys
+import unicodedata
+import urllib.parse
 from collections import namedtuple
 from contextlib import contextmanager
 from pathlib import Path
@@ -171,6 +181,10 @@ class Doc:
         self.meta = {}      # id -> folga extra por lado (profundidade 3D, cópias empilhadas)
         self.tracos = {}    # nome (minúsculo) -> Traco declarado com `traco(d, ...)`
         self.usados = set() # tipos de legenda (forma ou conector fixo) desenhados aqui; a legenda sem lista sai deles
+        self.logos = "cor"          # variante do cache de logos que o `logo=` lê: "cor" ou "mono"
+        self.logos_dir = None       # pasta do cache de logos; None é ${XDG_DATA_HOME:-~/.local/share}/logos
+        self.logos_faltando = []    # pedidos de `logo=` que não estavam no cache, cada um uma vez, na ordem
+        self.files = {}             # fileId -> arquivo embutido na cena (o `files` do Excalidraw)
         self._pilha = []
 
     def _id(self):
@@ -185,6 +199,20 @@ class Doc:
             return
         self.ng += 1
         gid = f"{self.prefixo}g{self.ng}"
+        self._pilha.append(gid)
+        try:
+            yield gid
+        finally:
+            self._pilha.pop()
+
+    def novo_grupo(self):
+        """Um id de grupo novo, para quem agrupa elementos já desenhados."""
+        self.ng += 1
+        return f"{self.prefixo}g{self.ng}"
+
+    @contextmanager
+    def em_grupo(self, gid):
+        """O que for desenhado dentro entra no grupo `gid`, que já existe (o grupo de uma peça)."""
         self._pilha.append(gid)
         try:
             yield gid
@@ -1315,6 +1343,176 @@ def traco(d, nome, sentido, *, estilo, cor, ponta="fim", largura=TRACO_LINHA):
     return t
 
 
+# ---------------------------------------------------------------- logos (o selo de `logo=`)
+#
+# O gerador só LÊ o cache que o comando `logo` enche: `<pasta>/<variante>/<chave>.json` é a ficha e o `arquivo` dela,
+# ao lado, é a imagem. Nunca abre conexão e nunca usa outro arquivo que não o do pedido.
+
+VARIANTES_LOGO = ("cor", "mono")
+# A placa tem 31,99 px de lado, e não 32: o `excalidraw check` (dist/layout.js do @excalidraw/cli 1.3.0: `S0=32` e
+# `Z=re=>re.width<S0&&re.height<S0`) isenta do `shape_overlap` a forma menor que 32 px nos dois lados. O centro da placa
+# fica 8 px para dentro do canto, então metade dela sai da forma; com 32 exatos o `check` acusa a sobreposição parcial, e
+# com 31,99 trata a placa como o enfeite que é. No desenho é a mesma placa. Valor entre 31,99 e 32 para o ponto flutuante
+# do teste de 32 por 32 (que tolera menos de 0,01) também a aceitar: 31,995.
+LADO_PLACA = 31.995
+FOLGA_SELO = 4          # entre a borda da placa e a imagem, de cada lado
+DENTRO_SELO = 8         # o centro da placa fica este tanto para dentro do canto de cima à direita
+RAIO_SELO = 6
+TINTA_SELO = "#1e1e1e"
+MIME_LOGO = {"svg": "image/svg+xml", "png": "image/png", "ico": "image/x-icon", "jpg": "image/jpeg",
+             "gif": "image/gif", "webp": "image/webp"}
+
+
+def _chave_logo(texto):
+    t = unicodedata.normalize("NFD", texto).lower()
+    t = t.replace("+", "plus").replace(".", "dot").replace("&", "and").replace("#", "sharp")
+    return re.sub(r"[^a-z0-9]", "", t)
+
+
+def chave_logo(pedido):
+    """A chave do pedido de `logo=`, a mesma do comando `logo` (o nome do arquivo no cache): NFD, minúsculas, `+` `.`
+    `&` `#` por plus dot and sharp, só a-z e 0-9. De uma URL (http:// ou https://), a chave do host com a porta."""
+    t = str(pedido).strip()
+    if t.lower().startswith(("http://", "https://")):
+        try:
+            partes = urllib.parse.urlsplit(t)
+            host, porta = partes.hostname, partes.port
+        except ValueError:
+            return ""
+        if not host:
+            return ""
+        h = f"[{host}]" if ":" in host else host
+        return _chave_logo(f"{h}:{porta}" if porta else h)
+    return _chave_logo(t)
+
+
+def _pasta_dos_logos(d):
+    if d.logos_dir:
+        return Path(d.logos_dir)
+    xdg = os.environ.get("XDG_DATA_HOME")
+    return (Path(xdg) if xdg and os.path.isabs(xdg) else Path.home() / ".local" / "share") / "logos"
+
+
+def _variante_dos_logos(d):
+    if d.logos not in VARIANTES_LOGO:
+        raise ValueError(f"d.logos é 'cor' ou 'mono' (veio {d.logos!r})")
+    return d.logos
+
+
+def _conferir_logo(d, logo, onde):
+    if not isinstance(logo, str) or not logo.strip():
+        raise ValueError(f"logo= de {onde} é o texto que se passa ao comando `logo` (veio {logo!r})")
+    _variante_dos_logos(d)
+
+
+def _logo_do_cache(d, pedido):
+    """(bytes, extensão, mtime em ms) do arquivo que a ficha do pedido aponta, ou None se não está no cache. O `arquivo` da ficha
+    tem de ser um nome sem pasta e existir ao lado dela."""
+    pasta = _pasta_dos_logos(d) / _variante_dos_logos(d)
+    chave = chave_logo(pedido)
+    if not chave:
+        return None
+    try:
+        ficha = json.loads((pasta / f"{chave}.json").read_text(encoding="utf-8"))
+        nome = ficha["arquivo"]
+        ext = nome.rsplit(".", 1)[-1].lower()
+        if (not isinstance(nome, str) or nome in ("", ".", "..") or any(c in nome for c in "/\\\0")
+                or ext not in MIME_LOGO or not (pasta / nome).is_file()):
+            return None
+        return (pasta / nome).read_bytes(), ext, int((pasta / nome).stat().st_mtime * 1000)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def _dimensoes_logo(dados, ext):
+    """(largura, altura) da imagem, só para guardar a proporção. (1, 1) se não der para ler."""
+    try:
+        if ext == "svg":
+            tag = re.search(rb"<svg\b[^>]*>", dados).group(0)
+            vb = re.search(rb"viewBox\s*=\s*[\"']([^\"']+)[\"']", tag)
+            if vb:
+                v = [float(x) for x in re.split(rb"[\s,]+", vb.group(1).strip())]
+                if len(v) == 4 and v[2] > 0 and v[3] > 0:
+                    return v[2], v[3]
+            w = re.search(rb"(?<![\w-])width\s*=\s*[\"']\s*([0-9.]+)", tag)
+            h = re.search(rb"(?<![\w-])height\s*=\s*[\"']\s*([0-9.]+)", tag)
+            return float(w.group(1)), float(h.group(1))
+        if ext == "png":
+            return struct.unpack(">II", dados[16:24])
+        if ext == "gif":
+            return struct.unpack("<HH", dados[6:10])
+        if ext == "ico":
+            return dados[6] or 256, dados[7] or 256
+        if ext == "jpg":
+            i = 2
+            while i + 9 < len(dados):
+                if dados[i] != 0xFF:
+                    i += 1
+                    continue
+                m = dados[i + 1]
+                if m == 0xD8 or m == 0x01 or 0xD0 <= m <= 0xD7:
+                    i += 2
+                elif 0xC0 <= m <= 0xCF and m not in (0xC4, 0xC8, 0xCC):
+                    alt, larg = struct.unpack(">HH", dados[i + 5:i + 9])
+                    return larg, alt
+                else:
+                    i += 2 + struct.unpack(">H", dados[i + 2:i + 4])[0]
+        if ext == "webp":
+            tipo = dados[12:16]
+            if tipo == b"VP8 ":
+                larg, alt = struct.unpack("<HH", dados[26:30])
+                return larg & 0x3FFF, alt & 0x3FFF
+            if tipo == b"VP8L":
+                b = int.from_bytes(dados[21:25], "little")
+                return (b & 0x3FFF) + 1, ((b >> 14) & 0x3FFF) + 1
+            if tipo == b"VP8X":
+                return 1 + int.from_bytes(dados[24:27], "little"), 1 + int.from_bytes(dados[27:30], "little")
+    except (AttributeError, ValueError, IndexError, struct.error, ZeroDivisionError):
+        pass
+    return 1.0, 1.0
+
+
+def _selo(d, caixa, pedido, grupo=None):
+    """O selo do logo `pedido` no canto de cima à direita de `caixa` (x, y, w, h): uma placa branca e a imagem dentro
+    dela, em `grupo` (o da peça) quando há. Sem o arquivo no cache, nada se desenha: o pedido vai para
+    `d.logos_faltando` e o aviso para a saída de erro. Devolve se desenhou."""
+    achado = _logo_do_cache(d, pedido)
+    if achado is None:
+        if pedido not in d.logos_faltando:
+            d.logos_faltando.append(pedido)
+            print(f'logo: "{pedido}" não está no cache ({d.logos}); rode: logo "{pedido}" --variante {d.logos}',
+                  file=sys.stderr)
+        return False
+    dados, ext, criado = achado
+    fid = hashlib.sha1(dados).hexdigest()
+    mime = MIME_LOGO[ext]
+    if fid not in d.files:
+        d.files[fid] = {"mimeType": mime, "id": fid,
+                        "dataURL": f"data:{mime};base64,{base64.b64encode(dados).decode('ascii')}",
+                        "created": criado, "lastRetrieved": criado}
+    x, y, w, h = caixa
+    cx, cy = x + w - DENTRO_SELO, y + DENTRO_SELO
+    lado = LADO_PLACA
+    lm = lado - 2 * FOLGA_SELO
+    iw, ih = _dimensoes_logo(dados, ext)
+    esc = min(lm / iw, lm / ih)
+    iw, ih = iw * esc, ih * esc
+
+    def desenhar():
+        placa = d.retangulo(cx - lado / 2, cy - lado / 2, lado, lado, fundo=BRANCO, cor=TINTA_SELO, traco=1,
+                            raio=RAIO_SELO)
+        placa["width"] = placa["height"] = lado   # `novo` arredonda a 2 casas, e 31,995 viraria 32
+        d.novo("image", cx - iw / 2, cy - ih / 2, iw, ih, fileId=fid, status="saved", scale=[1, 1], crop=None,
+               strokeColor="transparent")
+
+    if grupo:
+        with d.em_grupo(grupo):
+            desenhar()
+    else:
+        desenhar()
+    return True
+
+
 # ---------------------------------------------------------------- grade
 #
 # Camada por cima das formas: o agente declara a raia (linha) e a coluna de cada peça, e a Grade calcula as
@@ -1424,6 +1622,7 @@ class Peca:
         self.kw, self.nome = kw, nome
         self.nat = _tamanho(forma, kw)
         self.res = self.el = self.caixa = self.area = self.total = None
+        self.logo = None
 
     def _ocupacao(self):
         """(w, h) que a peça pede à coluna e à raia: a forma, ou o texto solto ao lado dela se for maior
@@ -1444,6 +1643,7 @@ class Fronteira:
     def __init__(self, forma, membros, rotulo, rotulo_em, nome):
         self.forma, self.membros, self.rotulo, self.rotulo_em, self.nome = forma, membros, rotulo, rotulo_em, nome
         self.rect = self.el = self.rect0 = self.margens = self.lado = self.zona = None
+        self.logo = None
 
 
 class Grade:
@@ -1472,11 +1672,12 @@ class Grade:
         self.montada = False
         d.grades.append(self)
 
-    def peca(self, forma, raia, col, span=1, span_raia=1, nome=None, **kw):
+    def peca(self, forma, raia, col, span=1, span_raia=1, nome=None, logo=None, **kw):
         """Declara `forma` (uma função do gerador: `servico`, `banco`, `anotacao`, ...) na `raia` e `col`. `kw` vai
         para a forma (`rotulo`, `cor`, `w`, `h`...; nunca `x`, `y`). `span` e `span_raia` esticam a peça por
         mais colunas e raias: ela cobre as células e não conta para o tamanho delas. A anotação se declara
-        com `texto=`. Devolve a Peca, que os conectores e `fronteira` recebem."""
+        com `texto=`. `logo="Docker"` (o texto que se passa ao comando `logo`) põe o selo do logo no canto de cima à
+        direita da peça, se o arquivo está no cache. Devolve a Peca, que os conectores e `fronteira` recebem."""
         for k, v in (("raia", raia), ("col", col), ("span", span), ("span_raia", span_raia)):
             if not isinstance(v, int) or v < 1:
                 raise ValueError(f"{k} é um inteiro a partir de 1 (veio {v!r})")
@@ -1485,11 +1686,14 @@ class Grade:
         if (span > 1 or span_raia > 1) and "w" not in _padroes(forma) and forma is not anotacao:
             raise ValueError(f"{forma.__name__} não estica: não aceita span")
         nome = nome or str(kw.get("rotulo") or kw.get("nome") or kw.get("texto") or forma.__name__).split("\n")[0]
+        if logo is not None:
+            _conferir_logo(self.d, logo, f"a peça {nome!r}")
         p = Peca(self, forma, raia, col, span, span_raia, kw, nome)
+        p.logo = logo
         self.pecas.append(p)
         return p
 
-    def fronteira(self, forma, membros, rotulo="", rotulo_em="cima", nome=None):
+    def fronteira(self, forma, membros, rotulo="", rotulo_em="cima", nome=None, logo=None):
         """Declara uma fronteira (`quantum`, `host` ou outra moldura com `(d, x, y, w, h, rotulo)`) em volta
         das células de `membros`, uma lista de peças. Uma peça pode estar em mais de uma fronteira (fica na
         interseção); uma peça fora da lista que caia dentro da moldura dá erro em `montar()`. A que contém
@@ -1504,7 +1708,10 @@ class Grade:
             raise ValueError(f"rotulo_em é 'cima' ou 'baixo' (veio {rotulo_em!r})")
         if rotulo_em == "baixo" and "va" not in _padroes(forma):
             raise ValueError(f"{forma.__name__} não aceita o rótulo embaixo")
+        if logo is not None:
+            _conferir_logo(self.d, logo, f"a fronteira {rotulo!r}")
         f = Fronteira(forma, membros, rotulo, rotulo_em, nome or rotulo.split("\n")[0] or forma.__name__)
+        f.logo = logo
         self.fronteiras.append(f)
         return f
 
@@ -1942,6 +2149,10 @@ class Grade:
             if "va" in _padroes(f.forma):
                 kw["va"] = "bottom" if f.rotulo_em == "baixo" else "top"
             f.el = f.forma(d, x, y, w, h, **kw)
+        if completo:
+            for f in self.fronteiras:   # depois de todas as molduras, para uma moldura de dentro não cobrir o selo
+                if f.logo:
+                    _selo(d, f.rect, f.logo)
         for p in self.pecas:
             x, y, w, h = p.caixa
             kw = dict(p.kw)
@@ -1950,8 +2161,15 @@ class Grade:
                 kw["w"] = p.nat[0] + 0.5   # quebra nas mesmas linhas que a medida
             elif "w" in pad:
                 kw["w"], kw["h"] = w, h
+            n0 = len(d.els)
             p.res = p.forma(d, x, y, **kw)
             p.el = p.res if isinstance(p.res, dict) else p.res[0]
+            if completo and p.logo:
+                if not p.el["groupIds"]:   # forma sem grupo: a peça e o selo passam a formar um, para moverem juntos
+                    gid = d.novo_grupo()
+                    for e in d.els[n0:]:
+                        e["groupIds"].append(gid)
+                _selo(d, p.caixa, p.logo, p.el["groupIds"][-1] if p.el["groupIds"] else None)
         rotulos = []
         usos = {}
         for s in self._setas:
@@ -2083,7 +2301,8 @@ def salvar_cena(d, caminho):
     els = d.els if isinstance(d, Doc) else d
     cena = {
         "type": "excalidraw", "version": 2, "source": "https://excalidraw.com", "elements": els,
-        "appState": {"viewBackgroundColor": "#ffffff", "gridSize": None}, "files": {},
+        "appState": {"viewBackgroundColor": "#ffffff", "gridSize": None},
+        "files": dict(d.files) if isinstance(d, Doc) else {},
     }
     Path(caminho).write_text(json.dumps(cena, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
 

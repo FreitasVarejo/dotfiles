@@ -125,6 +125,9 @@ estão abaixo descem retas.
 - **Fronteira** (rede, host, processo, síncrono contra assíncrono) é contêiner,
   declarada por membros: `g.fronteira(rf.quantum, [membros], "rótulo")`, ou
   `rf.host`.
+- **Logo:** `logo="Docker"` em `g.peca(...)` ou `g.fronteira(...)` põe o selo de uma
+  tecnologia ou marca no canto da forma. O gerador só lê o cache: peça o arquivo antes
+  com a skill `logos` (`logo "Docker"`); `LEIAME.md` tem a referência.
 - **Texto curto na caixa:** nome e tecnologia. A explicação vai em `rf.anotacao`
   numa célula, ou fica fora do diagrama.
 
