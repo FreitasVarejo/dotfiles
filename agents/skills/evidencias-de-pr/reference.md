@@ -72,7 +72,7 @@ no roteiro o que ele não tem é erro de uso.
 | --- | --- |
 | `base` | base da API (obrigatório) |
 | `preparo` | linhas de shell rodadas no tmux privado antes do `clear`, fora do print (login que grava a sessão do `xh`, `export` de token lido de um guardador de segredo). Não vão para o log. O `xh` do preparo é o de verdade |
-| `tokenOrigem` | texto de uma linha: de onde vem o token (`btgid`, `login de desenvolvimento`...), **nunca o valor**. Com ele, toda chamada que não é `anonima` usa a sessão `$EVID_SESSAO` (`xh --session-read-only`), e o print leva a linha `Authorization: <omitido> · token: <origem>`. O `preparo` tem de gravar a sessão (`xh --session "$EVID_SESSAO" POST .../login` guarda o cookie; `xh --session "$EVID_SESSAO" --offline GET <url> "Authorization:Bearer $TOKEN"` guarda um cabeçalho sem mandar nada). Sem o arquivo no fim do preparo, a captura falha |
+| `tokenOrigem` | texto de uma linha: de onde vem o token (`SSO da empresa`, `login de desenvolvimento`...), **nunca o valor**. Com ele, toda chamada que não é `anonima` usa a sessão `$EVID_SESSAO` (`xh --session-read-only`), e o print leva a linha `Authorization: <omitido> · token: <origem>`. O `preparo` tem de gravar a sessão (`xh --session "$EVID_SESSAO" POST .../login` guarda o cookie; `xh --session "$EVID_SESSAO" --offline GET <url> "Authorization:Bearer $TOKEN"` guarda um cabeçalho sem mandar nada). Sem o arquivo no fim do preparo, a captura falha |
 | `correlacao` | nome do cabeçalho da resposta que traz o id de correlação (`"x-correlation-id"`). O script lê esse cabeçalho de cada chamada do arquivo da resposta (não do print), mostra-o no print mesmo que `cabecalhosResposta` não o liste, e o devolve em `chamadas[].correlacao` do manifest. Habilita `{correlation_id}` na query do Loki |
 | `cabecalhosResposta` | lista dos cabeçalhos da **resposta** que o print mostra; padrão `["x-correlation-id", "x-request-id", "date"]`. O print nunca mostra os cabeçalhos do request |
 | `metodosPermitidos` | guarda: ex. `["GET"]` |
@@ -222,7 +222,7 @@ escreve o texto da legenda; o script não escreve nenhum. Cada campo é **uma li
 
 | Campo | O que é | Regra |
 | --- | --- | --- |
-| `legenda` | a **Afirmação**: o que o revisor pode verificar ("o faturamento bate com o Data Analytics"), não o que foi chamado. Vira o título `### N. <afirmação>` | obrigatório |
+| `legenda` | a **Afirmação**: o que o revisor pode verificar ("o total do relatório bate com o do painel"), não o que foi chamado. Vira o título `### N. <afirmação>` | obrigatório |
 | `onde` | o **Onde conferir**: o campo ou a saída do print, o valor esperado e o valor que provaria o contrário. Vira o único checkbox, `- [ ] **Onde conferir:** <onde>`, logo abaixo do título (o revisor lê o topo) | obrigatório |
 | `naoProva` | o **Não prova**: o que o print não cobre. Vira `**Não prova:** <naoProva>`, só quando existe | opcional |
 
