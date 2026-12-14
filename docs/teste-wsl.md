@@ -1,14 +1,15 @@
 # Teste da branch `teste-wsl`
 
-Branch só para teste: não vai para a `main` como está. Ela junta três coisas, todas a partir da `main` local de 14/12:
+Branch só para teste: não vai para a `main` como está. É a `main` de 14/12 mais o que só existe aqui:
 
-1. **Skill `diagrama-de-arquitetura`**: commits da `main` que ainda não estavam no GitHub. Eles trazem o quinto traço
-   fixo (passo seguinte), a forma `fim`, o laranja de acesso a dado com a ponta seguindo o dado, e o cabeçalho de
-   colunas da `Grade`.
-2. **Logos nos documentos** (branch `logos-nos-documentos`): o comando `logo`, a skill `logos` e o selo de logo no
+1. **Logos nos documentos** (branch `logos-nos-documentos`): o comando `logo`, a skill `logos` e o selo de logo no
    diagrama.
-3. **Skill `evidencias-de-pr`**: a seção montada como Afirmação, Onde conferir e Não prova (commits da `main`), quatro
-   correções de texto no `reference.md` e dois exemplos do `reference.md` trocados por exemplos genéricos.
+2. **Skill `evidencias-de-pr`**: quatro correções de texto no `reference.md`, e o exemplo de origem do token trocado
+   por um genérico.
+
+O roteiro também cobre o que a `main` de 14/12 trouxe e ainda não foi testado no WSL. Na skill `diagrama-de-arquitetura`:
+o quinto traço fixo (passo seguinte), a forma `fim`, o laranja de acesso a dado com a ponta seguindo o dado e o
+cabeçalho de colunas da `Grade`. Na `evidencias-de-pr`: a seção montada como Afirmação, Onde conferir e Não prova.
 
 A rotina de CI/CD do diagrama **não** está aqui. A branch dela versiona a cópia de um arquivo de um repositório
 privado, e este repositório é público.

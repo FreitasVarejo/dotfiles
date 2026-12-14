@@ -222,7 +222,7 @@ escreve o texto da legenda; o script não escreve nenhum. Cada campo é **uma li
 
 | Campo | O que é | Regra |
 | --- | --- | --- |
-| `legenda` | a **Afirmação**: o que o revisor pode verificar ("o total do relatório bate com o do painel"), não o que foi chamado. Vira o título `### N. <afirmação>` | obrigatório |
+| `legenda` | a **Afirmação**: o que o revisor pode verificar ("o total do pedido bate com a soma dos itens"), não o que foi chamado. Vira o título `### N. <afirmação>` | obrigatório |
 | `onde` | o **Onde conferir**: o campo ou a saída do print, o valor esperado e o valor que provaria o contrário. Vira o único checkbox, `- [ ] **Onde conferir:** <onde>`, logo abaixo do título (o revisor lê o topo) | obrigatório |
 | `naoProva` | o **Não prova**: o que o print não cobre. Vira `**Não prova:** <naoProva>`, só quando existe | opcional |
 
