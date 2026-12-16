@@ -1,0 +1,6 @@
+{
+  "name": "rotacao-de-modelo",
+  "version": "0.1.0",
+  "description": "alt+m gira o modelo da sessão principal numa rotação fixa (a sessão, sonnet, haiku) e mostra o modelo real no status.",
+  "types": "./types/index.d.ts"
+}

@@ -71,6 +71,6 @@
     ]
   },
   "env": {
-    "CLAUDE_CODE_PLUGIN_DIRS": "${HOME}/dotfiles/agents/mods/travas-pendentes:${HOME}/dotfiles/agents/mods/agent-flow"
+    "CLAUDE_CODE_PLUGIN_DIRS": "${HOME}/dotfiles/agents/mods/travas-pendentes:${HOME}/dotfiles/agents/mods/agent-flow:${HOME}/dotfiles/agents/mods/rotacao-de-modelo"
   }
 }
