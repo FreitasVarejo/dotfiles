@@ -19,3 +19,6 @@ __pycache__/
 # Chave de API do BookOrbit: com ~/.config/bookorbit dobrado pelo stow ela cairia
 # dentro do pacote vault.
 vault/.config/bookorbit/api-key
+
+# Sobras de sessões do Playwright MCP (logs de console, snapshots de página).
+.playwright-mcp/
