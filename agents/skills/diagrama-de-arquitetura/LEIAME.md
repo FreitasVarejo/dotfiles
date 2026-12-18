@@ -276,6 +276,33 @@ rf.salvar_cena(d, "meu.excalidraw")
   por lado) perdoa o que só roça. O `excalidraw check` não acusa esse caso. Conserto: mude o lado ou a fração de
   saída e de chegada (`de=`, `para=`), desvie a seta (`via`, `pelo`) ou mude uma peça de célula.
 
+## Logo no selo: `logo=`
+
+`g.peca(...)` e `g.fronteira(...)` aceitam `logo="..."`, o mesmo texto que se passa ao comando `logo` (nome, host ou
+URL; a skill `logos` diz como pedir). O arquivo vem do cache do comando; o gerador **só lê o cache e nunca abre conexão**.
+
+```python
+d = rf.Doc()
+d.logos = "cor"                      # ou "mono"; "cor" é o padrão
+g = rf.Grade(d)
+api = g.peca(rf.servico, 1, 1, rotulo="API", logo="Docker")
+g.fronteira(rf.host, [api], "pi01", logo="Raspberry Pi")
+```
+
+- **O selo:** uma placa branca de 31,995 px de lado (`LADO_PLACA`; abaixo dos 32 o `excalidraw check` a trata como
+  enfeite e não acusa `shape_overlap`), contorno `#1e1e1e` de traço 1, cantos arredondados, com a imagem dentro (4 px de
+  folga, proporção mantida e centrada). O centro da placa fica 8 px para dentro do canto de cima à direita da caixa da
+  peça ou da fronteira; a forma e o rótulo não mudam de lugar nem de tamanho.
+- **Grupo e ordem:** na peça, a placa e a imagem entram no grupo dela (movem junto no editor) e ficam acima da forma;
+  na fronteira vêm depois do elemento dela, sem grupo.
+- **Cena:** a imagem é um elemento `image` cujo `fileId` é o SHA-1 do arquivo, e `salvar_cena` grava `files`; o mesmo logo
+  em várias peças usa uma entrada só. A legenda não ganha item por logo, e o selo não conta como tipo usado.
+- **Variante:** `d.logos` é `"cor"` ou `"mono"` (a pasta do cache que se lê); outro valor dá `ValueError` na peça ou
+  fronteira que tem `logo=`. `d.logos_dir` troca a pasta do cache (o padrão é `${XDG_DATA_HOME:-~/.local/share}/logos`).
+- **Sem o arquivo no cache:** a peça sai sem selo, igual à que não passou `logo=`, o gerador escreve na saída de erro
+  `logo: "<pedido>" não está no cache (<variante>); rode: logo "<pedido>" --variante <variante>` e acrescenta o pedido a
+  `d.logos_faltando` (cada um uma vez, na ordem). Nunca usa outro arquivo.
+
 ## Limites
 
 - A profundidade da caixa 3D é fixa (10 px) ao gerar, mas **escala ao redimensionar o grupo**:

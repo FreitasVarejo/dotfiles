@@ -1,0 +1,138 @@
+[
+ {
+  "title": "Docker",
+  "slug": "docker",
+  "hex": "2496ED",
+  "source": "https://docker.localhost/marca",
+  "guidelines": "https://docker.localhost/diretrizes"
+ },
+ {
+  "title": ".ENV",
+  "slug": "dotenv",
+  "hex": "ECD53F",
+  "source": "https://dotenv.localhost/marca",
+  "aliases": {
+   "aka": [
+    "Dotenv"
+   ]
+  }
+ },
+ {
+  "title": "Visual Studio Code",
+  "slug": "visualstudiocode",
+  "hex": "007ACC",
+  "source": "https://visualstudiocode.localhost/marca",
+  "aliases": {
+   "aka": [
+    "VS Code"
+   ]
+  }
+ },
+ {
+  "title": "Elastic Stack",
+  "slug": "elasticstack",
+  "hex": "005571",
+  "source": "https://elasticstack.localhost/marca",
+  "aliases": {
+   "dup": [
+    {
+     "title": "Elastic Cloud",
+     "hex": "005571"
+    }
+   ]
+  }
+ },
+ {
+  "title": "Exemplo Local",
+  "slug": "exemplolocal",
+  "hex": "123456",
+  "source": "https://exemplolocal.localhost/marca",
+  "aliases": {
+   "loc": {
+    "pt-BR": "Exemplo Localizado"
+   }
+  }
+ },
+ {
+  "title": "Traefik Proxy",
+  "slug": "traefikproxy",
+  "hex": "24A1C1",
+  "source": "https://traefikproxy.localhost/marca"
+ },
+ {
+  "title": "Licenciado",
+  "slug": "licenciado",
+  "hex": "AA00AA",
+  "source": "https://licenciado.localhost/marca",
+  "license": {
+   "type": "CC-BY-4.0",
+   "url": "https://creativecommons.org/licenses/by/4.0/"
+  }
+ },
+ {
+  "title": "Grafo Um",
+  "slug": "grafoum",
+  "hex": "345678",
+  "source": "https://grafoum.localhost/marca"
+ },
+ {
+  "title": "Grafo Dois",
+  "slug": "grafodois",
+  "hex": "345678",
+  "source": "https://grafodois.localhost/marca"
+ },
+ {
+  "title": "Grafo Tres",
+  "slug": "grafotres",
+  "hex": "345678",
+  "source": "https://grafotres.localhost/marca"
+ },
+ {
+  "title": "Grafo Quatro",
+  "slug": "grafoquatro",
+  "hex": "345678",
+  "source": "https://grafoquatro.localhost/marca"
+ },
+ {
+  "title": "Grafo Cinco",
+  "slug": "grafocinco",
+  "hex": "345678",
+  "source": "https://grafocinco.localhost/marca"
+ },
+ {
+  "title": "Grafo Seis",
+  "slug": "grafoseis",
+  "hex": "345678",
+  "source": "https://grafoseis.localhost/marca"
+ },
+ {
+  "title": "Grafo Sete",
+  "slug": "grafosete",
+  "hex": "345678",
+  "source": "https://grafosete.localhost/marca"
+ },
+ {
+  "title": "Linha e Simple",
+  "slug": "linhaesimple",
+  "hex": "334455",
+  "source": "https://linhaesimple.localhost/marca"
+ },
+ {
+  "title": "Duplalarga",
+  "slug": "duplalarga",
+  "hex": "556677",
+  "source": "https://duplalarga.localhost/marca"
+ },
+ {
+  "title": "Grafana",
+  "slug": "grafana",
+  "hex": "F46800",
+  "source": "https://grafana.localhost/marca"
+ },
+ {
+  "title": "Rubi Puro",
+  "slug": "rubipuro",
+  "hex": "FF0000",
+  "source": "https://rubipuro.localhost/marca"
+ }
+]

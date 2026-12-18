@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?xml-stylesheet type="text/css" href="https://atacante.localhost/x.css"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:x="urn:outro" viewBox="0 0 32 32" width="32" height="32" onload="alert(1)">
+  <!-- comentário -->
+  <title>tudo</title>
+  <script>alert(1)</script>
+  <style>@import url(https://atacante.localhost/x.css);</style>
+  <style>rect { fill: url(https://atacante.localhost/x.svg#p); }</style>
+  <foreignObject width="32" height="32"><div xmlns="http://www.w3.org/1999/xhtml">texto</div></foreignObject>
+  <circle id="bom" cx="16" cy="16" r="12" fill="#00aa00"/>
+  <rect x="0" y="0" width="4" height="4" onclick="alert(2)" style="fill: url(https://atacante.localhost/x.svg#p)"/>
+  <a href="javascript:alert(1)"><rect x="4" y="4" width="4" height="4"/></a>
+  <image href="https://atacante.localhost/x.png" width="8" height="8"/>
+  <use href="https://atacante.localhost/a.svg#x"/>
+  <use xlink:href="javascript:alert(1)"/>
+  <set attributeName="href" to="javascript:alert(1)"/>
+  <animate attributeName="x" from="0" to="10" dur="1s"/>
+  <x:coisa x:dado="1"/>
+  <metadata>m</metadata>
+</svg>
