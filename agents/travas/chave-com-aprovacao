@@ -17,7 +17,8 @@ Não é muro técnico (o agente lê um `.env` do pi01 do mesmo jeito): é consen
 Os dois se procuram no texto inteiro e descem no que roda em outro shell: o comando remoto do
 `ssh` (o que vem depois do host) e o argumento de `bash -c` / `sh -c`. A citação também se procura
 em cada palavra já sem aspas, e aspas sem fechar não escondem a citação: o texto inteiro vale mesmo
-quando o shell recusaria o comando. Quebra de comandos e prefixos vêm da `tasks-so-pelo-freitask`.
+quando o shell recusaria o comando. Quebra de comandos, redirecionamentos e prefixos vêm do `comando.py`
+(ao lado desta trava); o alvo de um redirecionamento e os prefixos também entram na busca pela citação.
 
 Entrada: o JSON do hook no stdin. Saída: nada (deixa seguir) ou o JSON de `permissionDecision: ask`.
 """
@@ -39,17 +40,18 @@ HOME = r"(?:(?<![\w.-])~|\$HOME|\$\{HOME\}|(?<![\w.-])/home/[^/\s\"'`$()]+)"
 CITATION = re.compile(HOME + r"/\.config/claude(?![\w.-])(?:/[^\s\"'`;&|<>()$]*)?")
 
 
-def sibling(name):
-    """O módulo de uma trava vizinha (o script não tem `.py`); sem bytecode ao lado dele."""
+def load_comando():
+    """O leitor de comando das travas (`comando.py`, ao lado deste script), por caminho: o
+    `python3 -I` com que o hook roda tira a pasta do script do `sys.path`."""
     sys.dont_write_bytecode = True
-    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), name)
-    loader = importlib.machinery.SourceFileLoader(name.replace("-", "_"), path)
-    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "comando.py")
+    loader = importlib.machinery.SourceFileLoader("comando", path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("comando", loader))
     loader.exec_module(module)
     return module
 
 
-shell = sibling("tasks-so-pelo-freitask")
+comando = load_comando()
 
 
 def ssh_remote(args):
@@ -79,7 +81,6 @@ def shell_script(args):
 
 
 def inner_script(words):
-    words = shell.strip_prefixes(words)
     if not words:
         return None
     name = os.path.basename(words[0])
@@ -92,7 +93,6 @@ def inner_script(words):
 
 def runs_chaves(words):
     """A palavra de comando, depois dos prefixos, é `chaves` (nome nu ou com caminho)."""
-    words = shell.strip_prefixes(words)
     return bool(words) and os.path.basename(words[0]) == "chaves"
 
 
@@ -102,13 +102,12 @@ def scan(text, found, ran, depth=0):
     found.extend(m.group(0) for m in CITATION.finditer(text))
     if depth >= MAX_DEPTH:
         return
-    # A crase abre um comando como o `$(`: vira separador para a palavra de comando aparecer.
-    for words in shell.simple_commands(text.replace("`", " ; ")):
-        for word in words:
+    for cmd in comando.simple_commands(text):
+        for word in cmd.all_words:
             found.extend(m.group(0) for m in CITATION.finditer(word))
-        if runs_chaves(words):
+        if runs_chaves(cmd.words):
             ran.append("chaves")
-        inner = inner_script(words)
+        inner = inner_script(cmd.words)
         if inner:
             scan(inner, found, ran, depth + 1)
 
