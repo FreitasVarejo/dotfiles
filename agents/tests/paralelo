@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""Roda uma suíte de `unittest` em paralelo, um processo por classe de teste.
+
+    paralelo [-s DIR] [-j N]
+
+É um portão: sai 0 só com tudo verde. O conjunto de testes é o do
+`python3 -I -m unittest discover -s DIR` (arquivos `test*.py` direto em DIR), e o
+cwd de cada processo é o de quem chamou o runner, como no `discover`.
+
+Como funciona, em duas fases, tudo em processos `python3 -I` (a suíte nunca é
+importada no processo do runner, então um `sys.exit` ou `os._exit` no import de um
+teste não o derruba):
+
+1. Descoberta: um processo por arquivo importa o módulo com o loader do unittest e
+   conta os testes por classe (a classe da instância, então a filha conta os testes
+   que herdou). Um arquivo que não importa, ou que derruba o processo, vira uma
+   unidade só dele, que roda inteira e mostra o erro.
+2. Execução: um processo por classe, `discover -s DIR -p <arquivo> -k <módulo>.<Classe>.`
+   (o `-I` tira o cwd do `sys.path`, por isso o `discover` e não `-m unittest <módulo>`).
+
+A saída inteira de cada unidade que falhou (stdout e stderr) é impressa; a das verdes
+não. No fim, `Ran N tests in Xs` e `OK` ou `FAILED (...)`. Suíte sem teste não é verde.
+Saídas: 0 verde, 1 falha ou suíte vazia, 2 uso errado.
+"""
+
+import argparse
+import concurrent.futures
+import fnmatch
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+PADRAO = "test*.py"
+
+# Roda no processo de descoberta de um arquivo: imprime [[módulo, classe, n], ...] e,
+# se algum teste for um import quebrado do loader, a classe vem como null.
+DESCOBRE = r"""
+import json, sys, unittest
+dir_, arquivo = sys.argv[1], sys.argv[2]
+
+def planos(s):
+    for t in s:
+        if isinstance(t, unittest.TestSuite):
+            yield from planos(t)
+        else:
+            yield t
+
+contagem = {}
+for t in planos(unittest.defaultTestLoader.discover(dir_, pattern=arquivo)):
+    c = type(t)
+    chave = (None, None) if c.__module__ == "unittest.loader" else (c.__module__, c.__qualname__)
+    contagem[chave] = contagem.get(chave, 0) + 1
+print(json.dumps([[m, q, n] for (m, q), n in contagem.items()]))
+"""
+
+RAN = re.compile(r"^Ran (\d+) tests? in ", re.M)
+PULADOS = re.compile(r"^OK \(.*skipped=(\d+)", re.M)
+
+
+def inteiro_positivo(texto):
+    try:
+        n = int(texto)
+    except ValueError:
+        raise argparse.ArgumentTypeError("%r não é um inteiro" % texto)
+    if n < 1:
+        raise argparse.ArgumentTypeError("precisa ser >= 1, veio %d" % n)
+    return n
+
+
+def nucleos():
+    f = getattr(os, "process_cpu_count", os.cpu_count)
+    return f() or 1
+
+
+def argumentos(argv):
+    p = argparse.ArgumentParser(
+        prog="paralelo",
+        description="Roda uma suíte de unittest em paralelo, um processo por classe de teste. "
+        "Sai 0 só com tudo verde.")
+    p.add_argument("-s", dest="dir", metavar="DIR", default=os.path.dirname(os.path.abspath(__file__)),
+                   help="pasta dos testes (arquivos test*.py); padrão: a pasta deste script")
+    p.add_argument("-j", dest="jobs", metavar="N", type=inteiro_positivo, default=min(16, nucleos()),
+                   help="processos ao mesmo tempo, inteiro >= 1; padrão: o menor entre 16 e os núcleos")
+    a = p.parse_args(argv)
+    if not os.path.isdir(a.dir):
+        p.error("-s %s não é uma pasta" % a.dir)
+    a.dir = os.path.abspath(a.dir)
+    return a
+
+
+def python(*args):
+    return subprocess.run([sys.executable, "-I", *args], stdin=subprocess.DEVNULL,
+                          capture_output=True, text=True, errors="replace")
+
+
+def descobrir(dir_, arquivo):
+    """Unidades de um arquivo: lista de (arquivo, módulo, classe, n). Sem módulo, o
+    arquivo roda inteiro (import quebrado ou processo de descoberta derrubado)."""
+    r = python("-c", DESCOBRE, dir_, arquivo)
+    try:
+        achados = json.loads(r.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return [(arquivo, None, None, 1)]
+    return [(arquivo, m, q, n) for m, q, n in achados] if all(m for m, _, _ in achados) \
+        else [(arquivo, None, None, 1)]
+
+
+def rodar_unidade(dir_, unidade):
+    arquivo, modulo, classe, _ = unidade
+    cmd = ["-m", "unittest", "discover", "-s", dir_, "-p", arquivo]
+    if modulo:
+        cmd += ["-k", "%s.%s." % (modulo, classe)]
+    return unidade, python(*cmd)
+
+
+def nome(unidade):
+    arquivo, modulo, classe, _ = unidade
+    return "%s::%s" % (arquivo, classe) if modulo else arquivo
+
+
+def main(argv):
+    a = argumentos(argv)
+    t0 = time.monotonic()
+    arquivos = sorted(f for f in os.listdir(a.dir)
+                      if fnmatch.fnmatchcase(f, PADRAO) and os.path.isfile(os.path.join(a.dir, f)))
+    with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
+        unidades = [u for lista in pool.map(lambda f: descobrir(a.dir, f), arquivos) for u in lista]
+        unidades.sort(key=lambda u: -u[3])
+        if not unidades:
+            print("nenhum teste encontrado em %s" % a.dir, file=sys.stderr)
+            return 1
+        resultados = list(pool.map(lambda u: rodar_unidade(a.dir, u), unidades))
+
+    total = pulados = 0
+    falhas = []
+    for unidade, r in resultados:
+        m = RAN.search(r.stderr)
+        total += int(m.group(1)) if m else 0
+        s = PULADOS.search(r.stderr)
+        pulados += int(s.group(1)) if s else 0
+        if r.returncode != 0:
+            falhas.append((unidade, r))
+
+    for unidade, r in sorted(falhas, key=lambda f: nome(f[0])):
+        print("=" * 70)
+        print("FALHOU: %s (saída %d)" % (nome(unidade), r.returncode))
+        print("=" * 70)
+        sys.stdout.write(r.stdout)
+        sys.stdout.write(r.stderr)
+        if not r.stderr.endswith("\n"):
+            print()
+    print()
+    print("Ran %d tests in %.3fs" % (total, time.monotonic() - t0))
+    if falhas:
+        print("FAILED (unidades=%d)" % len(falhas))
+        return 1
+    # O `-k` é casamento por trecho: se ele pegar teste a mais ou a menos, a soma
+    # do que rodou deixa de bater com a descoberta, e isso não pode sair verde.
+    esperado = sum(n for _, _, _, n in unidades)
+    if total != esperado:
+        print("FAILED (rodaram %d testes, a descoberta contou %d)" % (total, esperado))
+        return 1
+    print("OK (skipped=%d)" % pulados if pulados else "OK")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
