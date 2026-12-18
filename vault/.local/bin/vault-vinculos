@@ -13,6 +13,7 @@
 #   vault-vinculos repos [<projeto>]  <dir> TAB <clone> TAB <projetos>
 #   vault-vinculos hosts              <nome> TAB <esta> TAB <ssh> TAB <projetos> TAB <nota>
 #   vault-vinculos esta-maquina       <nome>
+#   vault-vinculos contrato <dir>     <arquivo>, um por linha
 #
 # Uma linha por registro, lista separada por espaço. Campo vazio fica vazio:
 # `read` com IFS de tab junta dois tabs seguidos, então leia com `cut` ou
@@ -34,6 +35,13 @@
 #   mais, o repo alimenta só os projetos cujo tasks/ cita. Sem tasks/ nenhum,
 #   alimenta todo projeto que cita como `projects/<p>` seguido de `/`, espaço,
 #   crase ou fim de linha.
+# - Contrato de uma raiz: `contrato <dir>` lista os arquivos dessa regra que
+#   existem em <dir>, dado como a raiz (não sobe nem desce), na ordem em que a
+#   regra os nomeia: AGENTS.md, CLAUDE.md, CLAUDE.local.md, docs/agents/*.md. É
+#   a lista que quem varre contrato (o vault-lint) consulta em vez de copiar.
+#   Numa raiz que é worktree, ou subpasta, o CLAUDE.local.md fica de fora, pela
+#   regra acima; fora de git, a raiz é o próprio clone e ele entra. Pasta que
+#   não existe, ou sem contrato, dá resposta vazia.
 # - Onde moram os repos: os diretórios ~/dotfiles, ~/dev/* e ~/projects/*.
 #   `repos` sem projeto lista cada um, com o clone vazio fora de git; com
 #   projeto, um por clone vinculado a ele.
@@ -110,9 +118,12 @@ clone_de() {
   if [[ "${comum##*/}" == .git ]]; then dirname "$comum"; else printf '%s\n' "$comum"; fi
 }
 
+# O CLAUDE.local.md só entra quando $2 não é 0: quem pergunta por uma raiz que
+# não é o clone principal passa 0.
 contrato_de() {
   local f
   for f in "$1/AGENTS.md" "$1/CLAUDE.md" "$1/CLAUDE.local.md" "$1"/docs/agents/*.md; do
+    [[ "${f##*/}" == CLAUDE.local.md && "${2:-1}" == 0 ]] && continue
     [[ -f "$f" ]] && printf '%s\n' "$f"
   done
   return 0
@@ -139,6 +150,16 @@ raizes() {
     [[ -d "$d" ]] && printf '%s\n' "$d"
   done
   return 0
+}
+
+# -ef e não ==: o git resolve symlink no caminho do clone, e quem chama pode
+# não ter resolvido. Fora de git não há worktree: a raiz vale como o clone.
+cmd_contrato() {
+  local clone principal=1
+  if clone=$(clone_de "$1"); then
+    [[ "$1" -ef "$clone" ]] || principal=0
+  fi
+  contrato_de "${1%/}" "$principal"
 }
 
 cmd_repo() {
@@ -250,6 +271,10 @@ case "${1:-}" in
     [[ $# -eq 2 && -n "$2" ]] || erro_de_uso "repo quer um diretório"
     carregar_projetos
     cmd_repo "$2"
+    ;;
+  contrato)
+    [[ $# -eq 2 && -n "$2" ]] || erro_de_uso "contrato quer um diretório"
+    cmd_contrato "$2"
     ;;
   repos)
     [[ $# -le 2 ]] || erro_de_uso "repos leva no máximo um projeto"
