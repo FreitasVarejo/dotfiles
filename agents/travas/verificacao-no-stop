@@ -318,7 +318,9 @@ def stop(data):
     reason = (
         "Esta sessão mudou código sem verificação em: " + ", ".join(pending) + ". "
         "Antes de encerrar, rode a skill `verificar` (/verificar): ela roda os portões "
-        "de docs/agents/verificacao.md, confere o diff e grava o carimbo."
+        "de docs/agents/verificacao.md, confere o diff e grava o carimbo. "
+        "Quando a raiz não é o diretório da sessão, ela vai como argumento da skill: "
+        "`/verificar <raiz>`."
     )
     json.dump({"decision": "block", "reason": reason}, sys.stdout, ensure_ascii=False)
 
