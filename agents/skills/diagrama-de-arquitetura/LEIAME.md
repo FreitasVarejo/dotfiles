@@ -4,7 +4,7 @@ Biblioteca de formas que imita a linguagem visual dos diagramas de Mark Richards
 Ford (*Fundamentals of Software Architecture*, 2ª ed., e *Software Architecture: The Hard
 Parts*). Os autores desenharam no OmniGraffle com stencils que não foram publicados; esta é
 uma réplica feita à mão, medida nas figuras dos livros. A versão anterior, para o draw.io,
-ficou fora desta cópia (em `~/Documents/diagramas/stencils-richards-ford/drawio/`, congelada); esta é a mantida.
+ficou fora desta cópia (em `~/projetos/workflow-ia/diagramas/stencils-richards-ford/drawio/`, congelada); esta é a mantida.
 
 Traço limpo (`roughness` 0) e fonte Nunito (a "Normal" do seletor de fonte) em todos os
 textos. A paleta é a mesma do draw.io.
