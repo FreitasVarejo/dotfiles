@@ -35,6 +35,7 @@
 
 ## Worktree
 
+- Worktree criado com `git worktree add` mora em `~/dev/wt/`, com o nome `<repo>-<id>`.
 - Em sessão ou subagente isolado em worktree, comando do Bash que toca o git é simples e vai separado: sem `git -C`, sem variável de shell nem `$()`, sem laço nem `xargs`.
 
 ## Git
