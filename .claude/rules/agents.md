@@ -95,4 +95,7 @@ the repo declares; whatever the machine added stays.
   `agents/hooks/build-web-zip.sh` zips the `web` ones for manual upload to claude.ai.
   Don't rewrite a vendored skill in the vendoring commit.
   A vendored skill stays in the upstream's language, adaptations included; an own skill is
-  in Portuguese; no file mixes the two. The why: a vendored skill is updated by the upstream's diff.
+  in Portuguese, except `escrita-tecnica`, which is in English; no file mixes the two, save
+  quoted passages, which keep their own language. The why: a vendored skill is updated by the
+  upstream's diff, and the owner chose to practise writing in English, the language of the
+  course `escrita-tecnica` comes from.
