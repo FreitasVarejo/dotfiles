@@ -130,6 +130,19 @@ link_target() {
   realpath -m "$target"
 }
 
+# points_into_repo <symlink> — o link aponta (mesmo pendurado) para o diretório
+# de skills deste repo ou para algo dentro dele, no caminho atual ou no do
+# antigo pacote 'claude'? O próprio diretório conta: é o "dobrado" do stow. Só
+# links assim são do setup; qualquer outro é de alguém e não se mexe nele.
+points_into_repo() {
+  local target base
+  target=$(link_target "$1")
+  for base in "$AGENTS_SKILLS_DIR" "$AGENTS_LEGACY_SKILLS_DIR"; do
+    [[ "$target" == "$base" || "$target" == "$base"/* ]] && return 0
+  done
+  return 1
+}
+
 # points_into_instructions <symlink> — o link aponta (mesmo pendurado) para algo
 # dentro de instructions/? Só links assim são do setup; qualquer outro é de
 # alguém e não se mexe nele.

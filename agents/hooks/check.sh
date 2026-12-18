@@ -59,6 +59,18 @@ for dir in "${AGENT_SKILL_DIRS[@]}"; do
       fail_check
     fi
   done
+
+  # Skill linkada de fora do repo (de um clone, por exemplo): o setup não a toca
+  # ("não mexo"), e a regra é cópia vendorada com metadata.upstream. Aviso, nunca
+  # falha: a skill alheia não quebra o pacote. synced/ é do claude.ai e o que
+  # começa com ponto (.trash/) é do próprio Claude Code. Diretório real fica de fora.
+  for entry in "$dir"/*; do
+    [[ -L "$entry" && "$(basename "$entry")" != synced ]] || continue
+    points_into_repo "$entry" && continue
+    alvo=$(link_target "$entry")
+    log_warn "skill '$(basename "$entry")' em ${dir/#$HOME/\~} é symlink para fora do repo: ${alvo/#$HOME/\~}"
+    echo "    -> Vendorar em agents/skills/ com metadata.upstream (regra em .claude/rules/agents.md) ou tirar o link."
+  done
 done
 
 # 3. Espelho das skills `web` no claude.ai ------------------------------------
