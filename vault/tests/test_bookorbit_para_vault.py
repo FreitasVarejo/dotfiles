@@ -376,6 +376,17 @@ class Vault(unittest.TestCase):
         self.assertEqual(codigo, 1)
         self.assertIn("já está ligado", err)
 
+    def test_vincular_com_o_timer_rodando_espera(self):
+        import fcntl
+        P.preparar_estado()
+        fd = os.open(P.ESTADO_DIR / "lock", os.O_WRONLY | os.O_CREAT, 0o600)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        codigo, _, err = self.rodar("--vincular", "computacao/fundamentals-of-software-architecture", "4", "--apply")
+        self.assertEqual(codigo, 1)
+        self.assertIn("está rodando", err)
+        self.assertEqual(self.readme.read_text(), README_DONO)
+
     def test_atualiza_a_ficha_e_nao_regrava_igual(self):
         self.readme.write_text(README_DONO.replace("outra:", "bookorbit_id: 4\noutra:"))
         codigo, out, _ = self.rodar("--apply")

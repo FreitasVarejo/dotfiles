@@ -796,7 +796,20 @@ def main(argv):
         if modo == "tabela":
             return tabela(VAULT)
         if modo == "vincular":
-            return vincular(VAULT, vinc[0], vinc[1], apply)
+            if not apply:
+                return vincular(VAULT, vinc[0], vinc[1], apply)
+            preparar_estado()
+            trava = os.open(ESTADO_DIR / "lock", os.O_WRONLY | os.O_CREAT, 0o600)
+            try:
+                fcntl.flock(trava, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                os.close(trava)
+                print("ERRO: o bookorbit-para-vault está rodando (o timer?); tente de novo em instantes", file=sys.stderr)
+                return 1
+            try:
+                return vincular(VAULT, vinc[0], vinc[1], apply)
+            finally:
+                os.close(trava)
     except (RuntimeError, json.JSONDecodeError, OSError) as e:
         print(f"ERRO: {e}", file=sys.stderr)
         return 1
