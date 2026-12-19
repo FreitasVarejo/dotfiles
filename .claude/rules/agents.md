@@ -88,6 +88,11 @@ the repo declares; whatever the machine added stays.
   marker line; one without it is never touched. A tool name, `color` or `model` the
   translation does not know is a repo error: extend its map, never drop the entry.
   `modelos.json` is per machine and never enters the repo.
+- `bateria/`: the cross-CLI cohesion battery, run by hand against real models (it spends quota).
+  `~/dotfiles/agents/bateria/bateria --help` has the syntax and where it writes; `normaliza.py` turns
+  each CLI's stream into common events and `cenarios.py` holds the scenarios. Never in `precommit.sh`
+  or a `check.sh`; its tests (`~/dotfiles/agents/tests/test_bateria_runner.py` and its sibling) use
+  recorded samples and fake CLIs.
 - Skills policy (ADRs 0004, 0006, 0010, 0017, 0041): third-party skills are vendored
   copies with `metadata.upstream` / `upstream-commit` in the frontmatter — never `npx`,
   marketplace plugin or submodule. A skill is global only when it was really used in two

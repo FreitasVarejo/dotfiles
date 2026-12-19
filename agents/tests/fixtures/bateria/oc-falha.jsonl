@@ -1,0 +1,8 @@
+{"type": "step_start", "part": {"type": "step-start"}}
+{"type": "tool_use", "part": {"type": "tool", "tool": "read", "state": {"status": "completed", "input": {"path": "um.txt"}, "metadata": {"providerCall": {"executed": true}, "providerResult": {"executed": true}}}}}
+{"type": "tool_use", "part": {"type": "tool", "tool": "read", "state": {"status": "error", "input": {"path": "/home/dono/projeto/nao-existe.txt"}, "error": "File not found: /home/dono/projeto/nao-existe.txt", "metadata": {"providerCall": {"executed": true}, "providerResult": {"executed": true}}}}}
+{"type": "step_finish", "part": {"type": "step-finish", "reason": "tool-calls"}}
+linha de log que não é JSON
+{"type": "step_start", "part": {"type": "step-start"}}
+{"type": "text", "part": {"type": "text", "text": "O arquivo não existe."}}
+{"type": "step_finish", "part": {"type": "step-finish", "reason": "stop"}}

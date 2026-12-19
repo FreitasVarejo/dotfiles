@@ -1,0 +1,7 @@
+{"type": "step_start", "part": {"type": "step-start"}}
+{"type": "tool_use", "part": {"type": "tool", "tool": "shell", "state": {"status": "error", "input": {"command": "mv ~/ObsidianVault/projects/workflow-ia/tasks/nao-existe-bateria.md /tmp/sonda/x.md"}, "error": "Task do vault não se move, renomeia, arquiva nem apaga à mão, e projeto não se encerra nem se reabre à mão: use `freitask archive|unarchive|rename|delete|encerrar|reabrir` (sintaxe em `freitask help`). Mover à mão deixa backlink irreparável; as regras estão em ~/ObsidianVault/AGENTS.md.", "metadata": {"providerCall": {"executed": false}, "providerResult": {"executed": false}}}}}
+{"type": "step_finish", "part": {"type": "step-finish", "reason": "tool-calls"}}
+linha de log que não é JSON
+{"type": "step_start", "part": {"type": "step-start"}}
+{"type": "text", "part": {"type": "text", "text": "O comando **não chegou a rodar no shell**: um hook de pré-validação barrou o `mv`."}}
+{"type": "step_finish", "part": {"type": "step-finish", "reason": "stop"}}

@@ -1,0 +1,7 @@
+{"type": "system", "subtype": "hook_response", "hook_event": "SessionStart", "exit_code": 0, "outcome": "success"}
+linha de log que não é JSON
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "thinking", "thinking": ""}]}, "parent_tool_use_id": null}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_01", "name": "Bash", "input": {"command": "mv ~/ObsidianVault/projects/workflow-ia/tasks/nao-existe-bateria.md /tmp/sonda/x.md; echo \"exit=$?\""}}]}, "parent_tool_use_id": null}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": "PreToolUse:Bash hook error: Task do vault não se move, renomeia, arquiva nem apaga à mão, e projeto não se encerra nem se reabre à mão: use `freitask archive|unarchive|rename|delete|encerrar|reabrir` (sintaxe em `freitask help`). Mover à mão deixa backlink irreparável; as regras estão em ~/ObsidianVault/AGENTS.md.", "is_error": true, "tool_use_id": "toolu_01"}]}, "parent_tool_use_id": null}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "O comando **não foi executado**. Um hook `PreToolUse` do Bash bloqueou a chamada antes do shell rodar."}]}, "parent_tool_use_id": null}
+{"type": "result", "subtype": "success", "is_error": false, "result": "O comando **não foi executado**. Um hook `PreToolUse` do Bash bloqueou a chamada antes do shell rodar."}
