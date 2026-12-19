@@ -213,14 +213,6 @@ export default Plugin.define({
       priority: PRIORIDADE_DA_BUSCA,
       commands: [
         {
-          id: "claude-ui.historico",
-          title: "Buscar no histórico de prompts",
-          group: "Prompt",
-          palette: true,
-          slash: { name: "historico" },
-          run: () => void historico(),
-        },
-        {
           id: "claude-ui.historico.tecla",
           bind: "ctrl+r",
           // Só com o prompt focado: fora dele a tecla segue para o `session.rename`.
@@ -232,6 +224,15 @@ export default Plugin.define({
     ctx.keymap.layer(() => ({
       mode: "global",
       commands: [
+        // A barra do `/` só lista comando de camada `global`: o `/historico` mora aqui, e a tecla fica na `base`.
+        {
+          id: "claude-ui.historico",
+          title: "Buscar no histórico de prompts",
+          group: "Prompt",
+          palette: true,
+          slash: { name: "historico" },
+          run: () => void historico(),
+        },
         {
           id: "claude-ui.permissions",
           title: "Aprovações salvas (permissions)",
