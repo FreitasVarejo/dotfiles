@@ -76,14 +76,17 @@ class Nomes(unittest.TestCase):
     def test_slug_pasta(self):
         self.assertEqual(P.slug_pasta("Confissões"), "confissoes")
         self.assertEqual(P.slug_pasta("The Pragmatic Programmer: From Journeyman to Master"),
-                         "the-pragmatic-programmer-from-journeyman-to-master")
+                         "the-pragmatic-programmer")
         self.assertEqual(P.slug_pasta("System Design Interview – an Insider's Guide: Volume 2"),
-                         "system-design-interview-an-insiders-guide-volume-2")
+                         "system-design-interview-an-insiders-guide")
+        self.assertEqual(P.slug_pasta("Domain Storytelling: A Collaborative, Visual, and Agile Way"),
+                         "domain-storytelling")
+        self.assertEqual(P.slug_pasta(": Só subtítulo"), "so-subtitulo")
 
     def test_slug_longo_corta_na_palavra(self):
-        s = P.slug_pasta("Domain Storytelling: A Collaborative, Visual, and Agile Way to Build Domain-Driven Software")
+        s = P.slug_pasta("How the Catholic Church Built Western Civilization and Everything Else in Europe Too")
         self.assertLessEqual(len(s), P.SLUG_MAX)
-        self.assertEqual(s, "domain-storytelling-a-collaborative-visual-and-agile-way-to")
+        self.assertEqual(s, "how-the-catholic-church-built-western-civilization-and")
         self.assertFalse(s.endswith("-"))
 
     def test_categoria(self):

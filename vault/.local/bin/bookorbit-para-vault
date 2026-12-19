@@ -126,8 +126,10 @@ def slug(texto):
 
 
 def slug_pasta(titulo):
-    """Nome da pasta do livro: o slug do título, cortado em SLUG_MAX no limite de uma palavra."""
-    s = slug(titulo)
+    """Nome da pasta do livro: o slug do título até os primeiros dois-pontos (sem o
+    subtítulo), cortado em SLUG_MAX no limite de uma palavra. Dois livros que dão o
+    mesmo nome não ganham sufixo: o segundo é recusado e o dono escolhe à mão."""
+    s = slug(titulo.split(":", 1)[0]) or slug(titulo)
     if len(s) > SLUG_MAX:
         corte = s[:SLUG_MAX]
         if s[SLUG_MAX] != "-" and "-" in corte:
