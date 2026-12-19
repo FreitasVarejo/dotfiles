@@ -1,0 +1,10 @@
+[Unit]
+Description=Espelha os livros do BookOrbit em study/ do vault
+Documentation=file://%h/dotfiles/vault/.local/bin/bookorbit-para-vault
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/bookorbit-para-vault --apply
+# Lê o banco por docker exec, chama o livro-para-md (pandoc) e o pdftotext: precisa
+# do PATH do usuário. Falha de um livro não derruba os outros; o próximo disparo tenta de novo.
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin

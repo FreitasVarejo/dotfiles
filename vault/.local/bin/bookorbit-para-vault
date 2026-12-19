@@ -1,0 +1,927 @@
+#!/usr/bin/env python3
+"""bookorbit-para-vault: cada livro do BookOrbit ganha uma pasta no vault, em
+study/<categoria>/<livro>/, com a ficha (README.md) e o texto em Markdown (book/).
+
+Roda NO pi01: a fila vem do banco local (`docker exec`), o status, a nota, as
+tags, as datas e o diário vêm da API do BookOrbit com a chave de LEITURA, e o
+vault é o de ~/ObsidianVault. O BookOrbit é a fonte; o vault só espelha.
+
+Quem entra: livros das bibliotecas de BIBLIOTECAS (Mangá fica fora) cujo título
+já foi travado pelo bookorbit-regularizar, porque o nome da pasta nasce do
+título. A pasta de um livro se acha pelo `bookorbit_id` do README.md em
+study/*/*/ (o `_arquivo` fica de fora).
+
+  - Livro com pasta: o script só mexe nas chaves dele do frontmatter
+    (bookorbit_id, titulo, autor, categoria, status, nota, tags, iniciado,
+    terminado) e na seção `## Diário` entre marcadores. O resto do README.md
+    (outras chaves, texto) fica como está, byte a byte, e o book/ não é tocado.
+  - Livro sem pasta: nasce study/<categoria>/<slug-do-título>/ com o README.md
+    esqueleto e o book/ (EPUB pelo livro-para-md; PDF de Artigos pelo
+    pdftotext). O nome da pasta nunca muda depois. Se o nome já existe, ou se
+    há uma pasta sem bookorbit_id que parece ser o livro, o script recusa e
+    avisa: nunca põe sufixo. Sem texto (0 capítulo) é erro daquele livro e não
+    derruba os outros: a pasta nem é criada.
+  - Arquivo igual ao que já está no disco não é regravado (o vault sincroniza
+    com o celular).
+
+Sem --apply só mostra o plano e não escreve nada.
+
+Uso:
+  bookorbit-para-vault [--apply] [--livro ID]... [--biblioteca NOME]...
+  bookorbit-para-vault --tabela
+  bookorbit-para-vault --vincular PASTA ID [--apply]
+"""
+
+import fcntl
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unicodedata
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+
+# --- configuração --------------------------------------------------------------
+
+BIBLIOTECAS = ["Computação", "Filosofia", "Religião", "Política", "Literatura", "Artigos"]
+FORA = ["Mangá"]  # fora do vault, e fora da tabela de ligação
+ARTIGOS = "Artigos"  # só aqui o PDF é convertido (pdftotext)
+SLUG_MAX = 60
+TEXTO_MINIMO = 100  # caracteres de texto para um PDF valer
+RETENTAR_ERRO_S = 6 * 3600  # conversão que falhou só se repete depois disso (sem --livro)
+CHAVES_DO_SCRIPT = ["bookorbit_id", "titulo", "autor", "categoria", "status", "nota", "tags", "iniciado", "terminado"]
+INI = "<!-- bookorbit:diario:inicio -->"
+FIM = "<!-- bookorbit:diario:fim -->"
+PARADAS = {"the", "a", "an", "of", "and", "for", "de", "da", "do", "e", "o", "os", "as", "um", "uma"}
+
+
+def _env(nome, padrao):
+    return os.environ.get(nome) or padrao
+
+
+HOME = Path.home()
+URL = _env("BOOKORBIT_URL", "https://bookorbit.tuts-awards.com").rstrip("/")
+DB_CONTAINER = _env("BOOKORBIT_DB_CONTAINER", "bookorbit-db")
+RAIZ_CONTAINER = _env("BOOKORBIT_CONTAINER_ROOT", "/bibliotecas").rstrip("/")
+RAIZ_HOST = _env("BOOKORBIT_HOST_ROOT", str(HOME / "docker/personal/bookorbit/books/bibliotecas")).rstrip("/")
+CHAVE_ARQ = Path(_env("BOOKORBIT_LEITURA_KEY_FILE", str(HOME / ".config/claude/bookorbit-leitura-api-key"))).expanduser()
+VAULT = Path(_env("BOOKORBIT_VAULT", str(HOME / "ObsidianVault"))).expanduser()
+ESTADO_DIR = Path(
+    _env("BOOKORBIT_PARA_VAULT_STATE", str(Path(_env("XDG_STATE_HOME", str(HOME / ".local/state"))) / "bookorbit-para-vault"))
+)
+LIVRO_PARA_MD = _env("LIVRO_PARA_MD", "livro-para-md")
+
+USO = """uso: bookorbit-para-vault [--apply] [--livro ID]... [--biblioteca NOME]...
+     bookorbit-para-vault --tabela
+     bookorbit-para-vault --vincular PASTA ID [--apply]
+
+Espelha os livros do BookOrbit (Computação, Filosofia, Religião, Política,
+Literatura e Artigos) em study/<categoria>/<livro>/ do vault. Sem --apply só
+mostra o plano (dry-run) e não escreve nada.
+
+  --apply             grava no vault
+  --livro ID          só este livro (repetível); a trava do título continua valendo
+  --biblioteca NOME   só livros desta biblioteca (repetível)
+  --tabela            mostra, para cada pasta de study/computacao/, o livro do
+                      BookOrbit que casa pelo título (ou "sem par"); não escreve
+  --vincular PASTA ID liga uma pasta que já existe (computacao/diataxis) ao
+                      livro ID: grava só o bookorbit_id no frontmatter (com --apply)
+  -h, --help          esta ajuda
+
+env (padrão):
+  BOOKORBIT_URL                https://bookorbit.tuts-awards.com
+  BOOKORBIT_LEITURA_KEY_FILE   ~/.config/claude/bookorbit-leitura-api-key (modo 600; header X-Api-Key)
+  BOOKORBIT_VAULT              ~/ObsidianVault
+  BOOKORBIT_DB_CONTAINER       bookorbit-db
+  BOOKORBIT_CONTAINER_ROOT     /bibliotecas  (raiz das bibliotecas no container)
+  BOOKORBIT_HOST_ROOT          ~/docker/personal/bookorbit/books/bibliotecas
+  BOOKORBIT_PARA_VAULT_STATE   ~/.local/state/bookorbit-para-vault (trava e falhas de conversão)
+  BOOKORBIT_TZ                 fuso das datas e horas (padrão: o do sistema)
+  LIVRO_PARA_MD                livro-para-md
+
+A chave é só de leitura e fica fora do repo: o plugin bookorbit-leitura do
+`chaves` (pi01) a grava. Sem ela o dry-run mostra o plano sem comparar a ficha."""
+
+
+# --- utilidades puras ----------------------------------------------------------
+
+
+def limpa(texto, limite=None):
+    """Texto vindo do BookOrbit, seguro para imprimir: sem caracteres de controle."""
+    s = re.sub(r"[\x00-\x1f\x7f-\x9f]+", " ", str(texto if texto is not None else ""))
+    s = " ".join(s.split())
+    return s if limite is None or len(s) <= limite else s[: limite - 1] + "…"
+
+
+def slug(texto):
+    s = unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode().lower()
+    s = re.sub(r"[^a-z0-9\s-]", "", s)
+    return re.sub(r"[\s-]+", "-", s).strip("-")
+
+
+def slug_pasta(titulo):
+    """Nome da pasta do livro: o slug do título, cortado em SLUG_MAX no limite de uma palavra."""
+    s = slug(titulo)
+    if len(s) > SLUG_MAX:
+        corte = s[:SLUG_MAX]
+        if s[SLUG_MAX] != "-" and "-" in corte:
+            corte = corte.rsplit("-", 1)[0]
+        s = corte.strip("-")
+    return s
+
+
+def categoria_de(biblioteca):
+    return slug(biblioteca)
+
+
+def caminho_host(absolute_path):
+    """Caminho do arquivo no host a partir do caminho dentro do container."""
+    if absolute_path == RAIZ_CONTAINER or absolute_path.startswith(RAIZ_CONTAINER + "/"):
+        return RAIZ_HOST + absolute_path[len(RAIZ_CONTAINER):]
+    return absolute_path
+
+
+def escolher_arquivo(livro):
+    """O arquivo que vira texto: o EPUB, senão o PDF, senão o primeiro. (caminho no host, formato)."""
+    arquivos = livro.get("files") or []
+    for formato in ("epub", "pdf"):
+        for f in arquivos:
+            if (f.get("format") or "").lower() == formato:
+                return caminho_host(f["path"]), formato
+    if arquivos:
+        return caminho_host(arquivos[0]["path"]), (arquivos[0].get("format") or "").lower()
+    return None, None
+
+
+def fuso():
+    nome = os.environ.get("BOOKORBIT_TZ")
+    if nome:
+        from zoneinfo import ZoneInfo
+
+        return ZoneInfo(nome)
+    return None  # o do sistema
+
+
+def local(iso):
+    """datetime no fuso do dono a partir do ISO 8601 do BookOrbit."""
+    t = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=timezone.utc)
+    return t.astimezone(fuso())
+
+
+def data_local(iso):
+    return local(iso).strftime("%Y-%m-%d") if iso else None
+
+
+# --- frontmatter e diário ------------------------------------------------------
+
+FM_RE = re.compile(r"\A---\n(.*?\n)?---\n", re.S)
+CHAVE_RE = re.compile(r"^([A-Za-z0-9_][\w.-]*):(?:\s|$)")
+
+
+def dividir(texto):
+    """(frontmatter ou None, corpo). O frontmatter vai sem as linhas `---`."""
+    m = FM_RE.match(texto)
+    if not m:
+        return None, texto
+    return (m.group(1) or ""), texto[m.end():]
+
+
+def blocos_fm(fm):
+    """[[chave ou None, [linhas]]]: cada chave de topo com as linhas que são dela."""
+    blocos = []
+    for linha in fm.splitlines(keepends=True):
+        m = CHAVE_RE.match(linha)
+        if m:
+            blocos.append([m.group(1), [linha]])
+        elif blocos:
+            blocos[-1][1].append(linha)
+        else:
+            blocos.append([None, [linha]])
+    return blocos
+
+
+def bookorbit_id_de(texto):
+    fm, _ = dividir(texto)
+    for chave, linhas in blocos_fm(fm or ""):
+        if chave == "bookorbit_id":
+            m = re.match(r"bookorbit_id:\s*['\"]?(\d+)['\"]?\s*(#.*)?$", linhas[0])
+            return int(m.group(1)) if m else None
+    return None
+
+
+def aspas(texto):
+    return json.dumps(texto, ensure_ascii=False)
+
+
+def numero(n):
+    return str(int(n)) if float(n).is_integer() else str(n)
+
+
+def renderizar_ficha(livro, detalhe):
+    """{chave: linha do frontmatter} das chaves do script."""
+    estado = (detalhe.get("readStatus") or {}) if detalhe else {}
+    nota = None
+    if detalhe:
+        nota = detalhe.get("ratingExact") if detalhe.get("ratingExact") is not None else detalhe.get("rating")
+    tags = [str(t) for t in (detalhe or {}).get("tags") or []]
+    campos = {
+        "bookorbit_id": str(livro["id"]),
+        "titulo": aspas(livro["title"]),
+        "autor": aspas("; ".join(livro.get("authors") or [])),
+        "categoria": categoria_de(livro["library"]),
+        "status": estado.get("status") or "unread",
+        "nota": numero(nota) if nota is not None else "",
+        "tags": "[" + ", ".join(aspas(t) for t in tags) + "]",
+        "iniciado": data_local(estado.get("startedAt")) or "",
+        "terminado": data_local(estado.get("finishedAt")) or "",
+    }
+    return {k: (f"{k}: {v}\n" if v != "" else f"{k}:\n") for k, v in campos.items()}
+
+
+def aplicar_ficha(texto, ficha):
+    """O README com as chaves do script no valor novo. Chave que já está fica no lugar;
+    a que falta entra no fim do frontmatter. O resto não é tocado."""
+    fm, corpo = dividir(texto)
+    blocos = blocos_fm(fm or "")
+    presentes = {}
+    for b in blocos:
+        if b[0] and b[0] not in presentes:
+            presentes[b[0]] = b
+    for chave in CHAVES_DO_SCRIPT:
+        if chave in presentes:
+            if "".join(presentes[chave][1]) != ficha[chave]:
+                presentes[chave][1] = [ficha[chave]]
+        else:
+            blocos.append([chave, [ficha[chave]]])
+    return "---\n" + "".join(l for _, ls in blocos for l in ls) + "---\n" + corpo
+
+
+def mudancas_da_ficha(antes, depois):
+    """Chaves do script cujo valor muda entre dois textos de README: [(chave, antes, depois)]."""
+
+    def valores(texto):
+        fm, _ = dividir(texto)
+        v = {}
+        for chave, linhas in blocos_fm(fm or ""):
+            if chave in CHAVES_DO_SCRIPT and chave not in v:
+                v[chave] = "".join(linhas).split(":", 1)[1].strip()
+        return v
+
+    a, d = valores(antes), valores(depois)
+    return [(k, a.get(k), d.get(k)) for k in CHAVES_DO_SCRIPT if a.get(k) != d.get(k)]
+
+
+def renderizar_entrada(e):
+    cabeca = [local(e["createdAt"]).strftime("%Y-%m-%d %H:%M")]
+    if e.get("chapterTitle"):
+        cabeca.append(limpa(e["chapterTitle"]))
+    if e.get("positionPercent") is not None:
+        cabeca.append(f"{round(e['positionPercent'])}%")
+    partes = ["### " + " · ".join(cabeca)]
+    if e.get("quote"):
+        partes.append("\n".join("> " + l if l.strip() else ">" for l in str(e["quote"]).strip().splitlines()))
+    partes.append(str(e.get("body") or "").strip())
+    # um comentário HTML do dono não pode fechar o marcador do script
+    return "\n\n".join(partes).replace("<!--", "&lt;!--") + "\n"
+
+
+def renderizar_diario(entradas):
+    """O miolo entre os marcadores: as entradas por data de criação, separadas por linha em branco."""
+    ordenadas = sorted(entradas, key=lambda e: (e["createdAt"], e.get("id") or 0))
+    return "\n".join(renderizar_entrada(e) for e in ordenadas)
+
+
+class MarcadorQuebrado(ValueError):
+    pass
+
+
+def aplicar_diario(texto, miolo):
+    """O README com a seção do diário no valor novo. Sem marcadores e sem entradas,
+    nada muda; sem marcadores e com entradas, a seção entra no fim."""
+    i = texto.find(INI)
+    if i >= 0:
+        j = texto.find(FIM, i + len(INI))
+        if j < 0:
+            raise MarcadorQuebrado(f"{INI} sem {FIM}")
+        return texto[:i] + INI + "\n" + miolo + texto[j:]
+    if FIM in texto:
+        raise MarcadorQuebrado(f"{FIM} sem {INI}")
+    if not miolo:
+        return texto
+    base = texto if texto.endswith("\n") or not texto else texto + "\n"
+    return base + f"\n## Diário\n\n{INI}\n{miolo}{FIM}\n"
+
+
+def esqueleto(livro, ficha_texto, diario_miolo):
+    """README.md de uma pasta nova."""
+    titulo = livro["title"]
+    pasta = slug_pasta(titulo)
+    base = f"---\nid: {pasta}-README\naliases: [{aspas(titulo)}]\n---\n"
+    corpo = f"""
+# {titulo}
+
+{"; ".join(livro.get("authors") or []) or "Autor não informado"}.
+
+A ficha acima (`bookorbit_id` a `terminado`) e a seção `## Diário` vêm do
+BookOrbit e são reescritas a cada rodada do `bookorbit-para-vault`: edite o
+resto.
+
+## Regras de estudo
+
+Contrato da skill `socratico` para este livro. Só regra e ponteiro:
+o que já foi revisado e quantos cards existem se descobre olhando as notas.
+
+- **Fonte:** `book/` desta pasta, o livro em Markdown, um arquivo por
+  capítulo; o índice é `book/00-index.md`. O original está no BookOrbit
+  (biblioteca {livro["library"]}) e desempata quando `book/` parecer errado.
+- **Notas de capítulo:** `<NN>-<slug>.md` na raiz desta pasta, com os cards no
+  fim, em `## Repeater Exercises`.
+- **Cards:** em português. Os termos técnicos ficam como o livro usa.
+- **Casos fictícios:** sem restrição por enquanto.
+"""
+    return aplicar_diario(aplicar_ficha(base + corpo, ficha_texto), diario_miolo)
+
+
+# --- casar pasta e título ------------------------------------------------------
+
+
+def _tokens(texto):
+    return [t for t in slug(texto).split("-") if t and t not in PARADAS]
+
+
+def casa_titulo(chaves_da_pasta, titulo):
+    """A pasta parece ser deste livro? Cada palavra de alguma chave da pasta (nome,
+    alias, título do README) tem de abrir uma palavra do título (tech -> technical)."""
+    palavras = _tokens(titulo)
+    if not palavras:
+        return False
+    for chave in chaves_da_pasta:
+        ts = _tokens(chave)
+        if ts and all(any(p.startswith(t) for p in palavras) for t in ts):
+            return True
+    return False
+
+
+def chaves_da_pasta(pasta, texto_readme):
+    """Nome da pasta, aliases e título (# ...) do README: o que a pasta chama a si mesma."""
+    chaves = [pasta.name]
+    fm, corpo = dividir(texto_readme or "")
+    for chave, linhas in blocos_fm(fm or ""):
+        if chave == "aliases":
+            valor = "".join(linhas).split(":", 1)[1]
+            chaves += [x.strip(" \t\n-[]\"'") for x in re.split(r"[,\n]", valor) if x.strip(" \t\n-[]\"'")]
+        if chave == "titulo":
+            chaves.append("".join(linhas).split(":", 1)[1].strip(" \"'\n"))
+    m = re.search(r"^# (.+)$", corpo, re.M)
+    if m:
+        chaves.append(m.group(1).strip())
+    return chaves
+
+
+# --- vault ---------------------------------------------------------------------
+
+
+def pastas_do_vault(vault):
+    """[(Path, texto do README ou None)] de study/*/*/, menos o `_arquivo`."""
+    achadas = []
+    for cat in sorted((vault / "study").glob("*/")):
+        if not cat.is_dir() or cat.name.startswith(("_", ".")):
+            continue
+        for pasta in sorted(cat.glob("*/")):
+            if not pasta.is_dir() or pasta.name.startswith(("_", ".")):
+                continue
+            readme = pasta / "README.md"
+            achadas.append((pasta, readme.read_text(encoding="utf-8") if readme.is_file() else None))
+    return achadas
+
+
+def indexar_ids(achadas):
+    """({id: Path}, {id: [Path...]} dos ids repetidos)."""
+    por_id, repetidos = {}, {}
+    for pasta, texto in achadas:
+        if texto is None:
+            continue
+        i = bookorbit_id_de(texto)
+        if i is None:
+            continue
+        if i in por_id:
+            repetidos.setdefault(i, [por_id[i]]).append(pasta)
+        else:
+            por_id[i] = pasta
+    return por_id, repetidos
+
+
+def existe(arquivo):
+    return Path(arquivo).is_file()
+
+
+def gravar_se_mudou(destino, texto):
+    """Grava só se mudou, por um temporário ao lado (nunca um README pela metade). True se gravou."""
+    novo = texto.encode("utf-8")
+    if destino.exists() and destino.read_bytes() == novo:
+        return False
+    tmp = destino.with_name(f".{destino.name}.bpv-tmp")
+    tmp.write_bytes(novo)
+    os.replace(tmp, destino)
+    return True
+
+
+# --- banco ---------------------------------------------------------------------
+
+SQL = """
+select coalesce(json_agg(r order by r.id), '[]'::json) from (
+  select b.id, l.name as library, m.title,
+    coalesce(m.locked_fields, '{{}}') as "lockedFields",
+    coalesce((select json_agg(a.name order by ba.display_order, a.id)
+              from book_authors ba join authors a on a.id = ba.author_id
+              where ba.book_id = b.id), '[]'::json) as authors,
+    coalesce((select json_agg(json_build_object('path', f.absolute_path, 'format', f.format)
+                              order by (f.id = b.primary_file_id) desc, f.sort_order, f.id)
+              from book_files f where f.book_id = b.id), '[]'::json) as files
+  from books b
+  join libraries l on l.id = b.library_id
+  left join book_metadata m on m.book_id = b.id
+  where b.status = 'present'
+    {filtros}
+) r;
+"""
+
+
+def consultar(ids=(), bibliotecas=(), travados=True):
+    """Livros candidatos pelo banco local. Com `travados`, só as bibliotecas do vault
+    (ou as pedidas) e com o título travado; sem ele, todas menos o mangá (a tabela)."""
+    filtros, cmd_vars = [], []
+    if travados:
+        filtros.append("and lower(l.name) in (select lower(x) from jsonb_array_elements_text(:'libs'::jsonb) x)")
+        filtros.append("and 'title' = any(coalesce(m.locked_fields, '{}'))")
+        cmd_vars += ["-v", "libs=" + json.dumps(list(bibliotecas) or BIBLIOTECAS)]
+    else:
+        filtros.append("and lower(l.name) not in (select lower(x) from jsonb_array_elements_text(:'fora'::jsonb) x)")
+        cmd_vars += ["-v", "fora=" + json.dumps(FORA)]
+    if ids:
+        filtros.append("and b.id in (select jsonb_array_elements_text(:'ids'::jsonb)::int)")
+        cmd_vars += ["-v", "ids=" + json.dumps(list(ids))]
+    cmd = ["docker", "exec", "-i", DB_CONTAINER, "psql", "-U", "bookorbit", "-d", "bookorbit", "-At", "-v", "ON_ERROR_STOP=1", *cmd_vars]
+    r = subprocess.run(cmd, input=SQL.format(filtros="\n    ".join(filtros)), capture_output=True, text=True, check=False)
+    if r.returncode != 0:
+        raise RuntimeError(f"consulta ao banco falhou: {limpa(r.stderr, 300)}")
+    return json.loads(r.stdout.strip() or "[]")
+
+
+# --- API -----------------------------------------------------------------------
+
+
+class _SemRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):  # a chave não vai para outro lugar
+        return None
+
+
+class ApiRecusou(RuntimeError):
+    """401 ou 403: a chave não vale. Vale para o plano inteiro, não para um livro."""
+
+
+def ler_chave():
+    st = CHAVE_ARQ.stat()  # FileNotFoundError sobe para main
+    if st.st_mode & 0o077:
+        raise PermissionError(f"{CHAVE_ARQ} é legível por grupo/outros (modo {st.st_mode & 0o777:o}); rode: chmod 600 {CHAVE_ARQ}")
+    if st.st_uid != os.getuid():
+        raise PermissionError(f"{CHAVE_ARQ} não pertence ao usuário que roda")
+    chave = CHAVE_ARQ.read_text().strip()
+    if not chave:
+        raise ValueError(f"{CHAVE_ARQ} está vazio")
+    return chave
+
+
+def api_get(chave, caminho):
+    req = urllib.request.Request(
+        f"{URL}/api/v1/{caminho}", method="GET", headers={"X-Api-Key": chave, "User-Agent": "bookorbit-para-vault/1"}
+    )
+    try:
+        with urllib.request.build_opener(_SemRedirect).open(req, timeout=30) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        corpo = limpa(e.read().decode("utf-8", "replace"), 200)
+        e.close()
+        if e.code in (401, 403):
+            raise ApiRecusou(f"HTTP {e.code} em {caminho}: a chave de leitura foi recusada") from e
+        raise RuntimeError(f"HTTP {e.code} em {caminho}: {corpo}") from e
+    except urllib.error.URLError as e:
+        raise RuntimeError(f"sem resposta da API: {limpa(e.reason, 120)}") from e
+    except json.JSONDecodeError as e:
+        raise RuntimeError(f"resposta de {caminho} não é JSON: {e}") from e
+
+
+def detalhar(chave, book_id):
+    """O que o BookOrbit tem de pessoal sobre o livro: o detalhe e o diário."""
+    d = api_get(chave, f"books/{int(book_id)}")
+    if not isinstance(d, dict):
+        raise RuntimeError(f"books/{book_id} não devolveu um objeto")
+    diario = api_get(chave, f"books/{int(book_id)}/journal")
+    if not isinstance(diario, list):
+        raise RuntimeError(f"books/{book_id}/journal não devolveu uma lista")
+    d["diario"] = [e for e in diario if not e.get("deletedAt")]
+    return d
+
+
+# --- conversão do texto --------------------------------------------------------
+
+
+def converter_epub(epub, destino):
+    """livro-para-md no destino; devolve o número de capítulos. Levanta RuntimeError."""
+    r = subprocess.run([LIVRO_PARA_MD, str(epub), "-o", str(destino)], capture_output=True, text=True, check=False)
+    capitulos = sorted(p for p in destino.glob("*.md") if p.name != "00-index.md") if destino.is_dir() else []
+    if r.returncode != 0:
+        raise RuntimeError(f"livro-para-md saiu com {r.returncode}: {limpa(r.stderr or r.stdout, 300)}")
+    if not capitulos:
+        raise RuntimeError("0 capítulo no EPUB")
+    return len(capitulos)
+
+
+def converter_pdf(pdf, destino, titulo):
+    """pdftotext: um arquivo só, 01-<slug>.md, e o 00-index.md. Devolve 1."""
+    r = subprocess.run(["pdftotext", str(pdf), "-"], capture_output=True, text=True, check=False)
+    if r.returncode != 0:
+        raise RuntimeError(f"pdftotext saiu com {r.returncode}: {limpa(r.stderr, 300)}")
+    texto = r.stdout.replace("\f", "\n").strip()
+    if len(texto) < TEXTO_MINIMO:
+        raise RuntimeError("0 capítulo: o PDF não tem texto (digitalizado?)")
+    destino.mkdir(parents=True)
+    nome = f"01-{slug_pasta(titulo) or 'texto'}.md"
+    cab = f'---\nbook: {aspas(titulo)}\nchapter: 1\ntitle: {aspas(titulo)}\nsource: pdf\n---\n\n'
+    (destino / nome).write_text(cab + texto + "\n", encoding="utf-8")
+    indice = f'---\nbook: {aspas(titulo)}\nsource: pdf\n---\n\n# {titulo}\n\n- [1. {titulo}]({nome})\n'
+    (destino / "00-index.md").write_text(indice, encoding="utf-8")
+    return 1
+
+
+# --- estado --------------------------------------------------------------------
+
+
+def preparar_estado():
+    ESTADO_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(ESTADO_DIR, 0o700)
+
+
+def ler_estado():
+    try:
+        return json.loads((ESTADO_DIR / "estado.json").read_text())
+    except (OSError, json.JSONDecodeError):
+        return {"falhas": {}}
+
+
+def gravar_estado(estado):
+    destino = ESTADO_DIR / "estado.json"
+    tmp = destino.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(estado, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, destino)
+
+
+# --- ações ---------------------------------------------------------------------
+
+
+def pasta_parecida(livro, achadas, categoria):
+    """Pasta da mesma categoria, sem bookorbit_id, que parece ser este livro."""
+    for pasta, texto in achadas:
+        if pasta.parent.name != categoria or (texto is not None and bookorbit_id_de(texto) is not None):
+            continue
+        if casa_titulo(chaves_da_pasta(pasta, texto), livro["title"]):
+            return pasta
+    return None
+
+
+def resumo_mudancas(mudancas, diario_mudou):
+    partes = [
+        f"{k}: {a or '-'} -> {d or '-'}" if k in ("status", "nota", "iniciado", "terminado") and (a or "-") != (d or "-") else k
+        for k, a, d in mudancas
+    ]
+    if diario_mudou:
+        partes.append("diário")
+    return ", ".join(partes)
+
+
+def atualizar(pasta, livro, detalhe, apply):
+    """Ficha e diário de uma pasta que já tem o livro. Devolve a descrição da mudança ou None."""
+    readme = pasta / "README.md"
+    antes = readme.read_text(encoding="utf-8")
+    depois = aplicar_ficha(antes, renderizar_ficha(livro, detalhe))
+    miolo = renderizar_diario(detalhe.get("diario") or [])
+    depois = aplicar_diario(depois, miolo)
+    if depois == antes:
+        return None
+    desc = resumo_mudancas(mudancas_da_ficha(antes, depois), _miolo_atual(antes) != miolo)
+    if apply:
+        gravar_se_mudou(readme, depois)
+    return desc
+
+
+def _miolo_atual(texto):
+    i = texto.find(INI)
+    j = texto.find(FIM, i + 1) if i >= 0 else -1
+    return texto[i + len(INI) + 1:j] if i >= 0 and j >= 0 else ""
+
+
+def criar(vault, livro, detalhe, apply, estado, ignorar_falha):
+    """Pasta nova: README esqueleto e book/. Devolve (descrição, erro)."""
+    categoria = categoria_de(livro["library"])
+    nome = slug_pasta(livro["title"])
+    if not nome:
+        return None, "o título não tem letras latinas para o nome da pasta"
+    destino = vault / "study" / categoria / nome
+    arquivo, formato = escolher_arquivo(livro)
+    if arquivo is None:
+        return None, "o livro não tem arquivo"
+    if formato == "pdf" and livro["library"] != ARTIGOS:
+        return None, "pulado: PDF fora de Artigos (aguarda o EPUB)"
+    if formato not in ("epub", "pdf"):
+        return None, f"sem conversor para .{formato or '?'}"
+    falha = estado["falhas"].get(str(livro["id"]))
+    if falha and not ignorar_falha and time.time() - falha["em"] < RETENTAR_ERRO_S:
+        return None, f"pulado: a conversão falhou há pouco ({falha['motivo']}); tenta de novo em até 6 h ou com --livro {livro['id']}"
+    descricao = f"criar study/{categoria}/{nome}/ (README + book/ de .{formato})"
+    if not apply:
+        return descricao, None
+    arq = Path(arquivo)
+    if not existe(arq):
+        return None, f"arquivo não encontrado: {arquivo}"
+    preparar_estado()
+    tmp = Path(tempfile.mkdtemp(prefix=f"{livro['id']}-", dir=ESTADO_DIR))
+    try:
+        try:
+            n = converter_epub(arq, tmp / "book") if formato == "epub" else converter_pdf(arq, tmp / "book", livro["title"])
+        except (RuntimeError, OSError) as e:
+            estado["falhas"][str(livro["id"])] = {"em": time.time(), "motivo": limpa(e, 200)}
+            gravar_estado(estado)
+            return None, f"conversão falhou: {limpa(e, 200)}"
+        miolo = renderizar_diario(detalhe.get("diario") or [])
+        (tmp / "README.md").write_text(esqueleto(livro, renderizar_ficha(livro, detalhe), miolo), encoding="utf-8")
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        if destino.exists():  # outra rodada, ou o dono, criou no meio do caminho
+            return None, f"a pasta {destino.relative_to(vault)} já existe"
+        shutil.move(str(tmp), str(destino))
+        tmp = None
+    finally:
+        if tmp is not None:
+            shutil.rmtree(tmp, ignore_errors=True)
+    estado["falhas"].pop(str(livro["id"]), None)
+    gravar_estado(estado)
+    return descricao + f", {n} capítulo(s)", None
+
+
+def tabela(vault):
+    """Para cada pasta de study/computacao/: o livro que casa pelo título. Não escreve."""
+    livros = consultar(travados=False)
+    todas = pastas_do_vault(vault)
+    por_id, _ = indexar_ids(todas)
+    id_de = {p: i for i, p in por_id.items()}
+    print(f"{'pasta':42} {'id':>4}  {'título':50} biblioteca")
+    for pasta, texto in todas:
+        if pasta.parent.name != "computacao":
+            continue
+        if pasta in id_de:
+            print(f"{pasta.name:42} {id_de[pasta]:>4}  {'(já ligada)':50}")
+            continue
+        chaves = chaves_da_pasta(pasta, texto)
+        achados = [l for l in livros if l.get("title") and l["id"] not in por_id and casa_titulo(chaves, l["title"])]
+        if not achados:
+            print(f"{pasta.name:42} {'-':>4}  {'sem par':50}")
+        for l in achados:
+            print(f"{pasta.name:42} {l['id']:>4}  {limpa(l['title'], 50):50} {l['library']}")
+    print("\nPara ligar uma linha aprovada: bookorbit-para-vault --vincular computacao/<pasta> <id> --apply")
+    return 0
+
+
+def vincular(vault, alvo, book_id, apply):
+    """Grava só o bookorbit_id no README de uma pasta que já existe."""
+    partes = Path(alvo.replace(str(vault) + "/", "")).parts
+    if partes[:1] == ("study",):
+        partes = partes[1:]
+    if len(partes) != 2 or partes[1].startswith(("_", ".")) or partes[0].startswith(("_", ".")):
+        print(f"ERRO: pasta '{limpa(alvo, 80)}': use <categoria>/<livro>, por exemplo computacao/diataxis", file=sys.stderr)
+        return 2
+    pasta = vault / "study" / partes[0] / partes[1]
+    readme = pasta / "README.md"
+    if not readme.is_file():
+        print(f"ERRO: {readme} não existe", file=sys.stderr)
+        return 1
+    achados = consultar(ids=[book_id], travados=False)
+    if not achados:
+        print(f"ERRO: livro #{book_id} não existe, não está 'present' ou é mangá", file=sys.stderr)
+        return 1
+    por_id, _ = indexar_ids(pastas_do_vault(vault))
+    if book_id in por_id and por_id[book_id] != pasta:
+        print(f"ERRO: o livro #{book_id} já está ligado a {por_id[book_id].relative_to(vault)}", file=sys.stderr)
+        return 1
+    texto = readme.read_text(encoding="utf-8")
+    atual = bookorbit_id_de(texto)
+    if atual is not None and atual != book_id:
+        print(f"ERRO: {pasta.name} já está ligada ao livro #{atual}", file=sys.stderr)
+        return 1
+    fm, corpo = dividir(texto)
+    blocos = blocos_fm(fm or "")
+    linha = f"bookorbit_id: {book_id}\n"
+    alvo_bloco = next((b for b in blocos if b[0] == "bookorbit_id"), None)
+    if alvo_bloco:
+        alvo_bloco[1] = [linha]
+    else:
+        blocos.append(["bookorbit_id", [linha]])
+    novo = "---\n" + "".join(l for _, ls in blocos for l in ls) + "---\n" + corpo
+    print(f"{pasta.relative_to(vault)} <- #{book_id} {limpa(achados[0].get('title'), 60)} [{achados[0]['library']}]")
+    if novo == texto:
+        print("já está ligada; nada a gravar.")
+        return 0
+    if not apply:
+        print("(dry-run: nada foi escrito; rode com --apply)")
+        return 0
+    gravar_se_mudou(readme, novo)
+    print("bookorbit_id gravado.")
+    return 0
+
+
+def main(argv):
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(line_buffering=True)  # a ordem entre o plano e os avisos
+    apply = False
+    ids, bibliotecas = [], []
+    modo, vinc = "plano", None
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a in ("-h", "--help"):
+            print(USO)
+            return 0
+        if a == "--apply":
+            apply = True
+        elif a == "--tabela":
+            modo = "tabela"
+        elif a == "--vincular":
+            if i + 2 >= len(argv) or not argv[i + 2].isdigit():
+                print(f"ERRO: --vincular pede a pasta e o id numérico\n{USO}", file=sys.stderr)
+                return 2
+            modo, vinc = "vincular", (argv[i + 1], int(argv[i + 2]))
+            i += 2
+        elif a in ("--livro", "--biblioteca"):
+            i += 1
+            if i >= len(argv):
+                print(f"ERRO: {a} pede um valor\n{USO}", file=sys.stderr)
+                return 2
+            if a == "--livro":
+                if not argv[i].isdigit():
+                    print(f"ERRO: --livro pede um id numérico, recebi '{limpa(argv[i], 30)}'", file=sys.stderr)
+                    return 2
+                ids.append(int(argv[i]))
+            else:
+                bibliotecas.append(argv[i])
+        else:
+            print(f"ERRO: argumento desconhecido '{limpa(a, 30)}'\n{USO}", file=sys.stderr)
+            return 2
+        i += 1
+
+    if not shutil.which("docker"):
+        print("ERRO: 'docker' não encontrado no PATH", file=sys.stderr)
+        return 1
+    if not (VAULT / "study").is_dir():
+        print(f"ERRO: {VAULT}/study não existe", file=sys.stderr)
+        return 1
+    try:
+        if modo == "tabela":
+            return tabela(VAULT)
+        if modo == "vincular":
+            return vincular(VAULT, vinc[0], vinc[1], apply)
+    except (RuntimeError, json.JSONDecodeError, OSError) as e:
+        print(f"ERRO: {e}", file=sys.stderr)
+        return 1
+
+    chave = None
+    try:
+        chave = ler_chave()
+    except FileNotFoundError:
+        if apply:
+            print(f"ERRO: chave de leitura ausente ({CHAVE_ARQ}); o plugin bookorbit-leitura do `chaves` a grava", file=sys.stderr)
+            return 1
+        print(f"aviso: chave de leitura ausente ({CHAVE_ARQ}): o plano não compara a ficha nem o diário", file=sys.stderr)
+    except (OSError, ValueError) as e:
+        print(f"ERRO: chave de leitura: {e}", file=sys.stderr)
+        return 1
+    for ferramenta in (LIVRO_PARA_MD, "pdftotext"):
+        if not shutil.which(ferramenta):
+            print(f"aviso: '{ferramenta}' não encontrado no PATH: o texto de .{'epub' if ferramenta == LIVRO_PARA_MD else 'pdf'} não será convertido", file=sys.stderr)
+
+    preparar_estado()
+    trava = os.open(ESTADO_DIR / "lock", os.O_WRONLY | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(trava, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(trava)
+        print("outra execução do bookorbit-para-vault está em andamento; saindo.")
+        return 0
+    try:
+        return plano(apply, ids, bibliotecas, chave)
+    finally:
+        os.close(trava)  # solta a trava
+
+
+def plano(apply, ids, bibliotecas, chave):
+    """O plano de uma rodada (e, com --apply, a execução dele). Devolve o código de saída."""
+    try:
+        livros = consultar(ids, bibliotecas)
+    except (RuntimeError, json.JSONDecodeError, OSError) as e:
+        print(f"ERRO: {e}", file=sys.stderr)
+        return 1
+    for faltando in sorted(set(ids) - {l["id"] for l in livros}):
+        print(f"aviso: livro #{faltando} não existe, não está 'present', não está numa biblioteca do vault ou o título não está travado", file=sys.stderr)
+
+    achadas = pastas_do_vault(VAULT)
+    por_id, repetidos = indexar_ids(achadas)
+    estado = ler_estado()
+    estado.setdefault("falhas", {})
+    cont = {"criados": 0, "atualizados": 0, "iguais": 0, "pulados": 0, "erros": 0}
+    print(f"== {'aplicando' if apply else 'plano (dry-run)'}: {len(livros)} livro(s) candidato(s) ==")
+
+    def rotulo(l):
+        return f"#{l['id']} [{l['library']}] {limpa(l['title'], 60)}"
+
+    for livro in livros:
+        if not livro.get("title"):
+            continue  # o trava de título garante que existe; defesa
+        if livro["id"] in repetidos:
+            cont["erros"] += 1
+            where = ", ".join(str(p.relative_to(VAULT)) for p in repetidos[livro["id"]])
+            print(f"{rotulo(livro)} ERRO: o bookorbit_id está em mais de uma pasta: {where}", file=sys.stderr)
+            continue
+        pasta = por_id.get(livro["id"])
+        detalhe = None
+        if chave:
+            try:
+                detalhe = detalhar(chave, livro["id"])
+            except ApiRecusou as e:
+                print(f"ERRO: {e}", file=sys.stderr)
+                return 1
+            except RuntimeError as e:
+                cont["erros"] += 1
+                print(f"{rotulo(livro)} ERRO na API: {e}", file=sys.stderr)
+                continue
+        if pasta is not None:
+            if detalhe is None:
+                cont["pulados"] += 1
+                print(f"{rotulo(livro)} -> {pasta.relative_to(VAULT)}: atualizaria a ficha (sem chave: não comparei)")
+                continue
+            try:
+                desc = atualizar(pasta, livro, detalhe, apply)
+            except (MarcadorQuebrado, OSError) as e:
+                cont["erros"] += 1
+                print(f"{rotulo(livro)} -> {pasta.relative_to(VAULT)} ERRO: {e}", file=sys.stderr)
+                continue
+            if desc is None:
+                cont["iguais"] += 1
+            else:
+                cont["atualizados"] += 1
+                print(f"{rotulo(livro)} -> {pasta.relative_to(VAULT)}: {desc}{'' if apply else ' (dry-run)'}")
+            continue
+
+        categoria = categoria_de(livro["library"])
+        existente = VAULT / "study" / categoria / slug_pasta(livro["title"])
+        parecida = pasta_parecida(livro, achadas, categoria)
+        if existente.exists() or parecida is not None:
+            onde = existente if existente.exists() else parecida
+            cont["erros"] += 1
+            print(
+                f"{rotulo(livro)} RECUSADO: {onde.relative_to(VAULT)} já existe e não está ligada a este livro; "
+                f"ligue com --vincular {onde.parent.name}/{onde.name} {livro['id']} ou renomeie a pasta",
+                file=sys.stderr,
+            )
+            continue
+        try:
+            desc, erro = criar(VAULT, livro, detalhe or {"diario": []}, apply, estado, bool(ids))
+        except OSError as e:
+            desc, erro = None, f"erro de disco: {e}"
+        if erro and erro.startswith("pulado"):
+            cont["pulados"] += 1
+            print(f"{rotulo(livro)} {erro}")
+        elif erro:
+            cont["erros"] += 1
+            print(f"{rotulo(livro)} ERRO: {erro}", file=sys.stderr)
+        else:
+            cont["criados"] += 1
+            print(f"{rotulo(livro)}: {desc}{'' if apply else ' (dry-run)'}")
+
+    print(
+        f"\nnovas pastas: {cont['criados']}  fichas atualizadas: {cont['atualizados']}  iguais: {cont['iguais']}  "
+        f"pulados: {cont['pulados']}  erros: {cont['erros']}"
+    )
+    if not apply:
+        print("(dry-run: nada foi escrito no vault; rode com --apply)")
+    return 1 if cont["erros"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -284,6 +284,32 @@ else
   log_optional "bookorbit-regularizar não encontrado no PATH (rode ~/dotfiles/setup.sh)."
 fi
 
+# 5e. bookorbit-para-vault -----------------------------------------------------
+# Roda no pi01, por timer que o dono liga à mão (depois de aprovar a tabela de
+# ligação): tudo aqui é aviso, só o espelho dos livros em study/ fica de fora. A
+# chave é a de LEITURA, gravada pelo plugin bookorbit-leitura do `chaves`; sem
+# ela o dry-run roda e o --apply recusa.
+if command -v bookorbit-para-vault &>/dev/null; then
+  log_success "bookorbit-para-vault encontrado: $(command -v bookorbit-para-vault)"
+  check_cmd python3 "$PM_INSTALL python3" optional
+  check_cmd pandoc "$PM_INSTALL pandoc" optional
+  check_cmd pdftotext "$PM_INSTALL poppler-utils" optional
+  check_cmd livro-para-md "rode ~/dotfiles/setup.sh" optional
+  BOOKORBIT_READ_KEY="${BOOKORBIT_LEITURA_KEY_FILE:-$HOME/.config/claude/bookorbit-leitura-api-key}"
+  if [[ -f "$BOOKORBIT_READ_KEY" ]]; then
+    read_key_mode=$(stat -c '%a' "$BOOKORBIT_READ_KEY" 2>/dev/null || echo "")
+    if [[ "$read_key_mode" == "600" || "$read_key_mode" == "400" ]]; then
+      log_success "Chave de leitura do BookOrbit com permissão $read_key_mode"
+    else
+      log_optional "Chave de leitura do BookOrbit com permissão ${read_key_mode:-?} (use: chmod 600 $BOOKORBIT_READ_KEY)"
+    fi
+  else
+    log_optional "Chave de leitura do BookOrbit ausente ($BOOKORBIT_READ_KEY): sem ela o --apply recusa; o dry-run roda (pi01: chaves bookorbit-leitura)."
+  fi
+else
+  log_optional "bookorbit-para-vault não encontrado no PATH (rode ~/dotfiles/setup.sh)."
+fi
+
 # 7. Vaults extras -----------------------------------------------------------
 for env_file in "$HOME"/.config/vault-checkpoint/*.env; do
   [[ -f "$env_file" ]] || continue

@@ -1,0 +1,13 @@
+[Unit]
+Description=Espelha os livros do BookOrbit no vault a cada 15 minutos
+
+[Timer]
+# Cinco minutos depois do bookorbit-regularizar (*:0/15): a pasta nasce com o título já travado.
+OnCalendar=*:5/15
+Persistent=true
+# NÃO é habilitado pelo vault/hooks/setup.sh: o dono liga à mão depois de aprovar a
+# tabela de ligação (bookorbit-para-vault --tabela) e de revisar o dry-run
+# (systemctl --user enable --now bookorbit-para-vault.timer).
+
+[Install]
+WantedBy=timers.target

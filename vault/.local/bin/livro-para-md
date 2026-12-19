@@ -19,6 +19,19 @@ dedicatória, prefácio, páginas de Part, sumário, índice remissivo e colopho
 ficam de fora. O frontmatter não tem `id`: a nota do dono na pasta do livro tem
 o mesmo nome de arquivo, e o obsidian.nvim identifica a nota pelo `id`.
 
+Modo genérico: o EPUB sem nenhum data-type de capítulo (outra editora, ou
+Calibre) não tem a marcação acima. Aí cada documento de texto do spine é uma
+unidade e o sumário (nav do EPUB 3 ou NCX) diz onde um capítulo começa: o
+documento que o sumário aponta e os seguintes, até o próximo apontado, formam
+um capítulo (o Calibre parte um capítulo em vários arquivos). Sem sumário
+útil (menos de 2 entradas que caiam no spine), cada documento é um capítulo.
+Ficam de fora capa, folha de rosto, sumário e copyright (pelo <guide> do .opf
+ou pelo nome), o que vem antes da primeira entrada do sumário, o que vem
+depois de um desses e o capítulo com menos de 100 caracteres de texto. O
+título é o primeiro cabeçalho do capítulo, ou o rótulo do sumário. O número
+é a ordem do capítulo no livro (o prefácio é o 01), e o frontmatter e o
+00-index.md são os mesmos, sem Parts.
+
 Capítulo que já tem callout [!figure] não é sobrescrito: a descrição das
 figuras se faz depois, com o prompt de --prompt-figuras. Arquivo igual ao que
 já está no disco não é regravado (o vault sincroniza com o celular).
@@ -28,7 +41,7 @@ Uso:
   livro-para-md --prompt-figuras
 
 Saída: 0 = tudo gravado; 1 = algum capítulo recusado; 2 = erro de uso, de
-leitura do .epub ou do pandoc.
+leitura do .epub ou do pandoc, ou nenhum capítulo achado.
 """
 import argparse
 import json
@@ -56,6 +69,17 @@ CALLOUTS = {"tip": "tip", "note": "note", "warning": "warning", "caution": "warn
 ROTULOS = {"Figure": "Figura", "Table": "Tabela", "Example": "Exemplo", "Equation": "Equação"}
 MARCA_FIGURA = "[!figure]"
 VAZIO = ["", [], []]
+# Modo genérico: o que o <guide> do .opf chama de capa, folha de rosto, sumário
+# e copyright, e o nome que esses documentos têm quando o .opf não os marca.
+GUIA_FORA = {"cover", "title-page", "titlepage", "toc", "copyright-page", "loi", "lot"}
+ROTULO_FORA_RE = re.compile(
+    r"^\s*(rosto|folha de rosto|capa|cover|title\s*page|sum[aá]rio|contents|table of contents|copyright|"
+    r"cr[eé]ditos|direitos autorais|p[aá]gina de direitos autorais|colof[aã]o|colophon)\b",
+    re.IGNORECASE,
+)
+XHTML = {"application/xhtml+xml", "text/html"}
+TEXTO_MINIMO = 100  # caracteres de texto para um capítulo valer
+ENTRADAS_MINIMAS = 2  # entradas do sumário que caem no spine para ele mandar
 
 PROMPT_FIGURAS = """\
 Para cada `book/NN-*.md`, encontre cada imagem. Leia a imagem, a legenda e o
@@ -397,6 +421,228 @@ def indice(livro, grupos):
     return "\n".join(linhas)
 
 
+def emitir(z, saida, nome, livro, numero, titulo, ast, imagens, origens, onde):
+    """Grava um capítulo e as imagens dele. Devolve (resultado, imagens novas):
+    resultado é "recusado" (já tem [!figure]), "gravado" ou "igual"."""
+    destino = saida / nome
+    if destino.exists() and MARCA_FIGURA in destino.read_text(encoding="utf-8"):
+        return "recusado", 0
+    md = pandoc(["-f", "json", "-t", "gfm", "--wrap=none"], json.dumps(ast).encode())
+    if re.search(r"<(table|div|dl)\b", md):
+        print(f"aviso: {nome}: ficou HTML cru no Markdown", file=sys.stderr)
+    resultado = "gravado" if gravar(destino, (frontmatter(livro, numero, titulo) + md).encode()) else "igual"
+    novas = 0
+    for img, origem in imagens.items():
+        # img/ é uma pasta só: o mesmo nome vindo de duas pastas do .epub
+        # sobrescreveria uma figura com a outra.
+        if origens.setdefault(img, origem) != origem:
+            falhar(f"duas imagens com o nome {img}: {origens[img]} e {origem}")
+        try:
+            dados = z.read(origem)
+        except KeyError:
+            falhar(f"{onde}: a imagem {origem} não está no .epub")
+        novas += gravar(saida / "img" / img, dados)
+    return resultado, novas
+
+
+# --- modo genérico -------------------------------------------------------------
+
+
+class CapituloGenerico(Capitulo):
+    """Um documento do spine sem a marcação HTMLBook: o cabeçalho fica como veio
+    (quem acerta os níveis é `montar_grupo`) e o resto segue as regras da classe."""
+
+    def bloco(self, b):
+        if b["t"] == "Header":
+            nivel, _, ins = b["c"]
+            ins = aparar(sem_quebra(self.inl(ins)))
+            return [no("Header", [nivel, VAZIO, ins])] if ins else []
+        if b["t"] in ("Para", "Plain") and not texto(b["c"]).strip() and not achar(b, lambda x: x["t"] == "Image"):
+            return []  # parágrafo de espaço (&nbsp;), que o Calibre usa para espaçar
+        return super().bloco(b)
+
+
+def _caminho(base, href):
+    return posixpath.normpath(posixpath.join(base, unquote(href.partition("#")[0])))
+
+
+def _sem_tags(html):
+    return " ".join(re.sub(r"<[^>]+>", " ", html).split())
+
+
+def ler_pacote(z):
+    """O que o modo genérico lê do .opf: (docs, guia, sumario).
+
+    docs     [(caminho, html)] dos documentos de texto do spine, na ordem
+    guia     {caminho: tipo} das referências do <guide> (cover, toc, ...)
+    sumario  [(caminho, rótulo)] do nav do EPUB 3 ou, sem ele, do NCX"""
+    rootfile = ElementTree.fromstring(z.read("META-INF/container.xml")).find(".//c:rootfile", NS)
+    opf_path = rootfile.get("full-path")
+    opf = ElementTree.fromstring(z.read(opf_path))
+    base = posixpath.dirname(opf_path)
+    itens = {}  # id -> (caminho, media-type, properties)
+    for item in opf.find("opf:manifest", NS):
+        itens[item.get("id")] = (
+            _caminho(base, item.get("href")),
+            item.get("media-type", ""),
+            (item.get("properties") or "").split(),
+        )
+    docs = []
+    for ref in opf.find("opf:spine", NS):
+        caminho, tipo, props = itens.get(ref.get("idref"), (None, "", []))
+        if caminho is None or tipo not in XHTML or "nav" in props or ref.get("linear") == "no":
+            continue
+        try:
+            docs.append((caminho, z.read(caminho)))
+        except KeyError:
+            print(f"aviso: {caminho} está no spine e não está no .epub", file=sys.stderr)
+    guia = {}
+    for ref in opf.findall("opf:guide/opf:reference", NS):
+        if ref.get("href") and ref.get("type"):
+            guia[_caminho(base, ref.get("href"))] = ref.get("type").lower()
+
+    sumario = []
+    nav = next((i for i in itens.values() if "nav" in i[2]), None)
+    ncx = next((i for i in itens.values() if i[1] == "application/x-dtbncx+xml"), None)
+    try:
+        if nav:
+            html = z.read(nav[0]).decode("utf-8", errors="replace")
+            toc = re.search(r'(?is)<nav\b[^>]*epub:type="toc".*?</nav>', html)
+            for m in re.finditer(r'(?is)<a\b[^>]*\bhref="([^"]*)"[^>]*>(.*?)</a>', toc.group() if toc else html):
+                sumario.append((_caminho(posixpath.dirname(nav[0]), m.group(1)), _sem_tags(m.group(2))))
+        elif ncx:
+            raiz = ElementTree.fromstring(z.read(ncx[0]))
+            ns = {"n": "http://www.daisy.org/z3986/2005/ncx/"}
+            for ponto in raiz.iter("{%s}navPoint" % ns["n"]):
+                rotulo = " ".join((ponto.findtext("n:navLabel/n:text", "", ns) or "").split())
+                destino = ponto.find("n:content", ns)
+                if destino is not None and destino.get("src"):
+                    sumario.append((_caminho(posixpath.dirname(ncx[0]), destino.get("src")), rotulo))
+    except (KeyError, ElementTree.ParseError):
+        sumario = []  # sumário ilegível: segue sem ele, como um livro sem sumário
+    return docs, guia, sumario
+
+
+def parece_sumario(html):
+    """Documento feito quase só de links (a página do sumário que o .opf não marca)."""
+    corpo = re.sub(r"(?is)<(script|style|head)\b.*?</\1>", "", html.decode("utf-8", errors="replace"))
+    links = re.findall(r"(?is)<a\b[^>]*\bhref\s*=[^>]*>(.*?)</a>", corpo)
+    em_links = sum(len(_sem_tags(x).replace(" ", "")) for x in links)
+    total = len(_sem_tags(corpo).replace(" ", ""))
+    return len(links) >= 5 and total > 0 and em_links / total >= 0.6
+
+
+def agrupar(docs, guia, sumario):
+    """[{"rotulo": do sumário ou None, "docs": [índices no spine]}], um por capítulo."""
+    pos = {c: i for i, (c, _) in enumerate(docs)}
+    fora = {i for i, (c, h) in enumerate(docs) if guia.get(c) in GUIA_FORA or parece_sumario(h)}
+    rotulos = {}
+    for caminho, rotulo in sumario:
+        if caminho in pos:
+            rotulos.setdefault(pos[caminho], rotulo)
+    if len(rotulos) < ENTRADAS_MINIMAS:
+        return [{"rotulo": None, "docs": [i]} for i in range(len(docs)) if i not in fora]
+    grupos, atual = [], None
+    for i in range(len(docs)):
+        if i in fora:
+            atual = None  # capa, sumário e copyright fecham o capítulo anterior
+            continue
+        if i in rotulos:
+            atual = {"rotulo": rotulos[i], "docs": []}
+            grupos.append(atual)
+        if atual is not None:
+            atual["docs"].append(i)
+    return grupos
+
+
+def titulo_de(ins):
+    return " ".join(texto(ins).split())
+
+
+def montar_grupo(blocos, rotulo):
+    """(título, blocos) de um capítulo genérico, ou None se ele não vale um arquivo.
+
+    O título é o primeiro cabeçalho com texto, senão o rótulo do sumário. O
+    primeiro cabeçalho vira `#` e os outros acompanham; cabeçalho igual ao
+    anterior, com quase nada de texto entre os dois (uma página de abertura
+    repete o título), cai."""
+    primeiro = next((b for b in blocos if b["t"] == "Header"), None)
+    if primeiro is not None:
+        titulo = titulo_de(primeiro["c"][2])
+        delta = 1 - primeiro["c"][0]
+    else:
+        titulo, delta = " ".join((rotulo or "").split()), 0
+    if not titulo or ROTULO_FORA_RE.match(titulo) or (rotulo and ROTULO_FORA_RE.match(rotulo)):
+        return None
+    if len(texto(blocos).strip()) < TEXTO_MINIMO:
+        return None
+    out, ultimo, desde = [], None, 0  # o último cabeçalho e o texto que veio depois dele
+    for b in blocos:
+        if b["t"] == "Header":
+            nivel, attr, ins = b["c"]
+            if ultimo == titulo_de(ins) and desde < TEXTO_MINIMO:
+                continue
+            ultimo, desde = titulo_de(ins), 0
+            b = no("Header", [max(1, min(6, nivel + delta)), attr, ins])
+        else:
+            desde += len(texto(b).strip())
+        out.append(b)
+    if primeiro is None:
+        out.insert(0, no("Header", [1, VAZIO, inlines(titulo)]))
+    return titulo, out
+
+
+def converter_generico(z, livro, docs, guia, sumario, saida):
+    """Grava o livro sem HTMLBook; devolve o código de saída."""
+    grupos = agrupar(docs, guia, sumario)
+    modo = "pelo sumário" if any(g["rotulo"] for g in grupos) else "um por documento do spine"
+    capitulos, imagens_de = [], []  # [(título, ast)] e [{nome em img/: caminho no zip}]
+    for g in grupos:
+        blocos, imagens, ast = [], {}, None
+        for i in g["docs"]:
+            caminho, html = docs[i]
+            cap = CapituloGenerico(caminho)
+            doc = json.loads(pandoc(["-f", "html", "-t", "json"], html))
+            ast = ast or doc
+            blocos += cap.converter(doc["blocks"])
+            imagens.update(cap.imagens)
+            for aviso in cap.avisos:
+                print(f"aviso: {caminho}: {aviso}", file=sys.stderr)
+        montado = montar_grupo(blocos, g["rotulo"]) if ast else None
+        if montado is None:
+            continue
+        titulo, blocos = montado
+        ast["blocks"] = blocos
+        capitulos.append((titulo, ast))
+        imagens_de.append(imagens)
+    if not capitulos:
+        falhar(f"nenhum capítulo achado em {len(docs)} documento(s) de texto ({modo}); nada foi gravado")
+
+    saida.mkdir(parents=True, exist_ok=True)
+    if any(imagens_de):
+        (saida / "img").mkdir(exist_ok=True)
+    largura = max(2, len(str(len(capitulos))))
+    gravados, iguais, recusados, novas = 0, 0, [], 0
+    origens, entradas = {}, []
+    for numero, ((titulo, ast), imagens) in enumerate(zip(capitulos, imagens_de), start=1):
+        nome = f"{numero:0{largura}d}-{slug(titulo) or 'capitulo'}.md"
+        entradas.append((numero, titulo, nome))
+        resultado, n = emitir(z, saida, nome, livro, numero, titulo, ast, imagens, origens, nome)
+        novas += n
+        if resultado == "recusado":
+            recusados.append(nome)
+        elif resultado == "gravado":
+            gravados += 1
+        else:
+            iguais += 1
+    gravar(saida / "00-index.md", indice(livro, [(None, entradas)]).encode())
+    print(f"{saida}: modo genérico ({modo}), {gravados} capítulo(s) gravado(s), {iguais} igual(is), {novas} imagem(ns) nova(s).")
+    if recusados:
+        print(f"Recusados (já têm {MARCA_FIGURA}): {', '.join(recusados)}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def main():
     p = argparse.ArgumentParser(
         prog="livro-para-md", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -421,6 +667,13 @@ def main():
         livro, spine = ler_spine(z)
     except (zipfile.BadZipFile, KeyError, AttributeError, ElementTree.ParseError) as e:
         falhar(f"{a.epub} não parece um .epub legível: {e}")
+
+    if not any(tipo in ("chapter", "appendix", "part") for _, tipo, _ in spine):
+        try:
+            docs, guia, sumario = ler_pacote(z)
+        except (KeyError, AttributeError, ElementTree.ParseError) as e:
+            falhar(f"{a.epub} não parece um .epub legível: {e}")
+        return converter_generico(z, livro, docs, guia, sumario, saida)
 
     (saida / "img").mkdir(parents=True, exist_ok=True)
     grupos = []  # [(Part ou None, [(número, título, arquivo)])]
@@ -457,28 +710,22 @@ def main():
                 grupos.append(("Appendix", []))
         grupos[-1][1].append((numero, titulo, nome))
 
-        destino = saida / nome
-        if destino.exists() and MARCA_FIGURA in destino.read_text(encoding="utf-8"):
+        resultado, novas = emitir(z, saida, nome, livro, numero, titulo, ast, cap.imagens, origens, caminho)
+        imagens += novas
+        if resultado == "recusado":
             recusados.append(nome)
-            continue
-        md = pandoc(["-f", "json", "-t", "gfm", "--wrap=none"], json.dumps(ast).encode())
-        if re.search(r"<(table|div|dl)\b", md):
-            print(f"aviso: {nome}: ficou HTML cru no Markdown", file=sys.stderr)
-        if gravar(destino, (frontmatter(livro, numero, titulo) + md).encode()):
+        elif resultado == "gravado":
             gravados += 1
         else:
             iguais += 1
-        for img, origem in cap.imagens.items():
-            # img/ é uma pasta só: o mesmo nome vindo de duas pastas do .epub
-            # sobrescreveria uma figura com a outra.
-            if origens.setdefault(img, origem) != origem:
-                falhar(f"duas imagens com o nome {img}: {origens[img]} e {origem}")
-            try:
-                dados = z.read(origem)
-            except KeyError:
-                falhar(f"{caminho}: a imagem {origem} não está no .epub")
-            imagens += gravar(saida / "img" / img, dados)
 
+    if not (gravados or iguais or recusados):
+        for vazia in (saida / "img", saida):  # não deixa a pasta vazia que acabou de criar
+            try:
+                vazia.rmdir()
+            except OSError:
+                pass
+        falhar(f"nenhum capítulo achado em {a.epub}")
     gravar(saida / "00-index.md", indice(livro, grupos).encode())
     print(f"{saida}: {gravados} capítulo(s) gravado(s), {iguais} igual(is), {imagens} imagem(ns) nova(s).")
     if recusados:
