@@ -34,9 +34,11 @@ Uso:
   agent_config.py opencode-apply <dir-de-config> <pacote-agents> <maquina>
 
 O deny.json tem as categorias read, shell, edit e agent. `agent` (nomes de subagente)
-só existe no Claude Code, onde vira `Agent(<nome>)`; no Cursor e no OpenCode é pulada.
+só existe no Claude Code, onde vira `Agent(<nome>)`; no Cursor e no OpenCode é pulada. O
+subagente embutido do OpenCode (`General`) não passa por ela: o fragmento opencode/config.json
+o fecha pela chave `agent` do opencode.json.
 
-O alvo `opencode` (ADR 0046) mescla share, experimental, instructions, permissions e policies no
+O alvo `opencode` (ADR 0046) mescla share, experimental, agent, instructions, permissions e policies no
 opencode.json do diretório de config, mescla plugins, keybinds e tabs (de opencode/cli.json,
 quando existe) no cli.json do TUI dele e GERA agents/*.md (de subagents/) e commands/*.md
 (das skills) nele. Só age onde há OpenCode 2.x: quem decide é o lib.sh, não este script.
@@ -488,7 +490,7 @@ def hooks_apply(agent, path, travas_path):
 # (ex. ~/ObsidianVault/daily) vê só "2026-01-01.md" e o padrão não casa. Entrada
 # de shell segue a semântica do deny.json: "a:*" é prefixo, o resto é exato.
 
-OPENCODE_FRAGMENT_KEYS = {"share", "experimental", "permissions", "policies"}
+OPENCODE_FRAGMENT_KEYS = {"share", "experimental", "agent", "permissions", "policies"}
 OPENCODE_CLI_KEYS = {"plugins", "keybinds", "tabs"}
 OPENCODE_CLI_SCHEMA = "https://opencode.ai/v2/cli.json"
 OPENCODE_MARK_PREFIX = "<!-- gerado por agents/hooks/agent_config.py a partir de "
@@ -630,7 +632,7 @@ def subagent_permissions(tools, disallowed, default):
 
 
 def repo_opencode(fragment_path):
-    """O fragmento do opencode.json do repo: {share, experimental, permissions, policies}."""
+    """O fragmento do opencode.json do repo: {share, experimental, agent, permissions, policies}."""
     try:
         with open(fragment_path, encoding="utf-8") as fh:
             spec = json.loads(fh.read().replace("${HOME}", os.environ["HOME"]))
@@ -643,6 +645,9 @@ def repo_opencode(fragment_path):
     experimental = spec.get("experimental", {})
     if not isinstance(experimental, dict) or not all(isinstance(v, bool) for v in experimental.values()):
         raise repo_error("%s: 'experimental' não é objeto de flags true/false" % fragment_path)
+    agent = spec.get("agent", {})
+    if not isinstance(agent, dict) or not all(isinstance(v, dict) for v in agent.values()):
+        raise repo_error("%s: 'agent' não é objeto de nome de agente -> objeto de chaves" % fragment_path)
     for key in ("permissions", "policies"):
         items = spec.get(key, [])
         if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
@@ -679,7 +684,8 @@ def deny_policies(deny_path):
     ):
         raise repo_error('%s: esperado {"read": [...], "shell": [...], "edit": [...], "agent": [...]}' % deny_path)
     # A categoria "agent" fica de fora de propósito: bloquear subagente por nome é
-    # pedido do Claude Code; não verificamos equivalente no OpenCode.
+    # pedido do Claude Code, e a `policies` não cobre despacho de subagente. O embutido
+    # do OpenCode (`General`) é fechado pela chave `agent` do fragmento opencode/config.json.
     resources = []
     for entry in spec.get("read", []):
         resources += ["read:" + p for p in path_patterns(entry)]
@@ -694,7 +700,7 @@ def deny_policies(deny_path):
 
 
 def repo_block(pkg_dir, machine):
-    """O que o repo declara para o opencode.json: {share, experimental, instructions, instructions_last, permissions, policies}."""
+    """O que o repo declara para o opencode.json: {share, experimental, agent, instructions, instructions_last, permissions, policies}."""
     fragment = repo_opencode(os.path.join(pkg_dir, "opencode", "config.json"))
     user = os.path.join(pkg_dir, "instructions", "user.md")
     if not os.path.isfile(user):
@@ -717,6 +723,8 @@ def repo_block(pkg_dir, machine):
         want["share"] = fragment["share"]
     if "experimental" in fragment:
         want["experimental"] = fragment["experimental"]
+    if "agent" in fragment:
+        want["agent"] = fragment["agent"]
     return want
 
 
@@ -732,6 +740,14 @@ def block_merge(block, have):
     return [item for item in have if item not in block] + block
 
 
+def agent_entries(data, path):
+    """O `agent` da máquina: nome -> objeto de chaves; tipo errado em qualquer nível é erro 3."""
+    have = child(data, "agent", dict, path) if "agent" in data else {}
+    for name in have:
+        child(have, name, dict, "%s: agent" % path)
+    return have
+
+
 def opencode_json_diffs(want, data, path):
     diffs = []
     if "share" in want and data.get("share") != want["share"]:
@@ -740,6 +756,10 @@ def opencode_json_diffs(want, data, path):
         have = child(data, "experimental", dict, path) if "experimental" in data else {}
         if any(have.get(k) != v for k, v in want["experimental"].items()):
             diffs.append(("experimental", "update" if have else "add"))
+    if "agent" in want:
+        have = agent_entries(data, path)
+        if any(have.get(n, {}).get(k) != v for n, keys in want["agent"].items() for k, v in keys.items()):
+            diffs.append(("agent", "update" if have else "add"))
     have = child(data, "instructions", list, path) if "instructions" in data else []
     missing = [p for p in want["instructions"] if p not in have]
     last = want["instructions_last"]
@@ -758,6 +778,11 @@ def opencode_json_merge(want, data, path):
         data["share"] = want["share"]
     if "experimental" in want:
         child(data, "experimental", dict, path).update(want["experimental"])
+    if "agent" in want:
+        agent_entries(data, path)  # valida o tipo de cada entrada antes de gravar
+        have = child(data, "agent", dict, path)
+        for name, keys in want["agent"].items():
+            child(have, name, dict, path).update(keys)
     have = child(data, "instructions", list, path)
     last = want["instructions_last"]
     if last:

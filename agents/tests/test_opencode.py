@@ -25,6 +25,7 @@ MARK = "<!-- gerado por agents/hooks/agent_config.py a partir de "
 FRAGMENT = {
     "share": "disabled",
     "experimental": {"artifacts": True, "schedules": True},
+    "agent": {"general": {"disable": True}},
     "permissions": [
         {"action": "read", "resource": "*", "effect": "allow"},
         {"action": "grep", "resource": "*", "effect": "allow"},
@@ -139,8 +140,8 @@ class PlanEApply(Fixture):
     def test_o_plano_acusa_o_que_falta_e_nao_grava(self):
         plan = self.plan()
         self.assertEqual({k: v for k, v in plan.items() if "/" not in k},
-                         {"share": "add", "experimental": "add", "instructions": "add", "permissions": "add",
-                          "policies": "add"} | CLI_LINES)
+                         {"share": "add", "experimental": "add", "agent": "add", "instructions": "add",
+                          "permissions": "add", "policies": "add"} | CLI_LINES)
         self.assertEqual(plan["agents/auditor.md"], "add")
         self.assertEqual(plan["commands/forked.md"], "add")
         self.assertEqual(list(self.cfg.iterdir()), [])
@@ -158,6 +159,7 @@ class PlanEApply(Fixture):
         data = self.config()
         self.assertEqual(data["share"], "disabled")
         self.assertEqual(data["experimental"], {"artifacts": True, "schedules": True})
+        self.assertEqual(data["agent"], {"general": {"disable": True}})
         self.assertEqual(data["instructions"], [str(self.pkg / "instructions" / "user.md"), self.own()])
         self.assertEqual(data["permissions"][-1],
                          {"action": "shell", "resource": str(self.home) + "/.claude/skills/*/scripts/*", "effect": "allow"})
@@ -266,6 +268,36 @@ class PlanEApply(Fixture):
         self.assertEqual(self.run_cfg("opencode-apply").returncode, 3)
         self.assertEqual(self.config(), {"experimental": ["artifacts"]})
 
+    def test_agent_que_falta_ou_difere_e_acusado_no_plano_sem_gravar_e_corrigido_na_aplicacao(self):
+        for have, verdict in (({}, "add"), ({"agent": {"auditor": {"mode": "x"}}}, "update"),
+                              ({"agent": {"general": {"disable": False}}}, "update"),
+                              ({"agent": {"general": {}}}, "update")):
+            self.put_config(have)
+            before = (self.cfg / "opencode.json").read_text()
+            self.assertEqual(self.plan()["agent"], verdict, have)
+            self.assertEqual((self.cfg / "opencode.json").read_text(), before)
+            self.apply()
+            self.assertTrue(self.config()["agent"]["general"]["disable"])
+            self.assertNotIn("agent", self.plan())
+
+    def test_agent_da_maquina_a_mais_fica_o_do_repo_vence_e_a_segunda_aplicacao_nao_reescreve(self):
+        self.put_config({"agent": {"general": {"disable": False, "temperature": 0.1},
+                                   "auditor": {"model": "m"}}})
+        self.apply()
+        self.assertEqual(self.config()["agent"], {"general": {"disable": True, "temperature": 0.1},
+                                                   "auditor": {"model": "m"}})
+        self.assertNotIn("agent", self.plan())
+        before = self.snapshot()
+        self.assertEqual(self.apply(), {})
+        self.assertEqual(self.snapshot(), before)
+
+    def test_agent_com_tipo_errado_na_maquina_e_erro_3(self):
+        for bad in (["general"], {"general": True}, {"general": ["disable"]}):
+            self.put_config({"agent": bad})
+            self.assertEqual(self.run_cfg("opencode-plan").returncode, 3, bad)
+            self.assertEqual(self.run_cfg("opencode-apply").returncode, 3, bad)
+            self.assertEqual(self.config(), {"agent": bad})
+
     def test_bloco_do_repo_vai_contiguo_para_o_fim_na_ordem_do_repo(self):
         block = self.expected_permissions()
         mine = {"action": "shell", "resource": "make *", "effect": "allow"}
@@ -328,7 +360,8 @@ class PlanEApply(Fixture):
 
     def test_fragmento_invalido_e_erro_2(self):
         for bad in ("{ nao", json.dumps({"mcp": {}}), json.dumps({"share": "disabled", "permissions": [{"action": "x"}]}),
-                    json.dumps({"experimental": ["artifacts"]}), json.dumps({"experimental": {"artifacts": "yes"}})):
+                    json.dumps({"experimental": ["artifacts"]}), json.dumps({"experimental": {"artifacts": "yes"}}),
+                    json.dumps({"agent": ["general"]}), json.dumps({"agent": {"general": True}})):
             write(self.pkg / "opencode" / "config.json", bad)
             self.assertEqual(self.run_cfg("opencode-plan").returncode, 2, bad)
 
