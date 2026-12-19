@@ -1,6 +1,6 @@
 ---
 name: estudar-codebase
-description: "Estuda uma codebase desconhecida: mapeia o domínio, os fluxos e as decisões num \"livro\" do vault (`study/<repo>/`), conduz o tour de um fluxo e diz o próximo passo pela missão, pela trilha e pelo placar. Use quando o dono quiser estudar, aprender ou fazer onboarding numa codebase, pedir para \"mapear o repo\", um \"tour do fluxo X\" ou \"o que estudo agora neste repo\". O teste do que foi aprendido fica com a `socratico`. Argumentos: `mapear`, `tour` ou `próximo`, e o fluxo, o ticket ou o capítulo."
+description: "Estuda uma codebase desconhecida: mapeia o domínio, os fluxos e as decisões num \"livro\" do vault (`study/computacao/<repo>/`), conduz o tour de um fluxo e diz o próximo passo pela missão, pela trilha e pelo placar. Use quando o dono quiser estudar, aprender ou fazer onboarding numa codebase, pedir para \"mapear o repo\", um \"tour do fluxo X\" ou \"o que estudo agora neste repo\". O teste do que foi aprendido fica com a `socratico`. Argumentos: `mapear`, `tour` ou `próximo`, e o fluxo, o ticket ou o capítulo."
 argument-hint: "<mapear|tour|próximo> [fluxo, ticket ou capítulo]"
 metadata:
   surfaces: "code"
@@ -25,10 +25,11 @@ Vale para todos os modos.
 
 1. A codebase é o toplevel do repo da sessão (`git rev-parse --show-toplevel`). Fora de um
    repo, pergunte qual.
-2. A pasta é a de `~/ObsidianVault/study/*/README.md` cuja linha `- **Codebase:**` aponta
-   para esse toplevel (`~` vale `$HOME`).
+2. A pasta é a de `~/ObsidianVault/study/*/*/README.md` cuja linha `- **Codebase:**` aponta
+   para esse toplevel (`~` vale `$HOME`). Pule o `_arquivo` de cada categoria.
 3. Nenhuma bate: `tour` e `próximo` dizem que não há mapa e propõem `mapear`; o primeiro
-   `mapear` propõe `study/<basename do toplevel>/` no plano, e o dono pode trocar o nome.
+   `mapear` propõe `study/computacao/<basename do toplevel>/` no plano, e o dono pode trocar o
+   nome (a categoria de uma codebase é `computacao`).
 4. Vault sem `study/`: leia o `AGENTS.md` dele, se houver, e pergunte antes de criar.
 
 Pronto quando você sabe a pasta (ou que ainda não existe), o toplevel e o HEAD
@@ -37,7 +38,7 @@ Pronto quando você sabe a pasta (ou que ainda não existe), o toplevel e o HEAD
 ## O layout
 
 ```
-study/<repo>/
+study/computacao/<repo>/
 ├── README.md      adaptador: `- **Codebase:** <caminho>`, missão, Regras de estudo
 ├── mapa/          a fonte: 00-index.md (capítulos e "Como rodar e testar") e NN-<slug>.md
 ├── NN-<slug>.md   nota do dono, com os cards (socratico)
@@ -128,7 +129,7 @@ primeira que valer:
 
 1. Capítulo desatualizado que já teve tour ou teste: **atualizar** (`mapear`).
 2. Capítulo em curso: sem tour, **tour**. Com tour e sem teste, **socrático**, com a
-   frase pronta (`socrático de study/<repo> <N>`).
+   frase pronta (`socrático de study/computacao/<repo> <N>`).
 3. Revisão vencida: `erro` ou `hesitação` no placar há 7 dias ou mais, com a frase
    pronta. O `acerto` volta pela intercalação. O número é heurística, não medida.
 4. Testado e não praticado: uma tarefa real, sem travar o resto. Quem escolhe a tarefa é

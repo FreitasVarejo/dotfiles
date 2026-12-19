@@ -1,8 +1,8 @@
 # README.md do estudo (o adaptador)
 
-`study/<repo>/README.md` liga a pasta à codebase e é o contrato da `socratico` para ela
-(o "Regras de estudo" que ela lê no 1.1). Nasce no primeiro `mapear`: mostre o texto
-inteiro ao dono e grave só depois do OK. O dono pode trocar qualquer linha.
+`study/computacao/<repo>/README.md` liga a pasta à codebase e é o contrato da `socratico`
+para ela (o "Regras de estudo" que ela lê no 1.1). Nasce no primeiro `mapear`: mostre o
+texto inteiro ao dono e grave só depois do OK. O dono pode trocar qualquer linha.
 
 ## Modelo
 
