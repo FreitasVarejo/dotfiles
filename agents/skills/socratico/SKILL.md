@@ -22,10 +22,10 @@ está em 3.3 e 3.4.
 
 ## Argumentos
 
-`<pasta-do-livro> <capítulo>`, por exemplo `study/<livro> 4`, ou
+`<pasta-do-livro> <capítulo>`, por exemplo `study/<categoria>/<livro> 4`, ou
 `<pasta-do-livro> revisar` para o modo revisar. A pasta é relativa a
 `~/ObsidianVault/`. Se faltar a pasta e, no Claude Code, o
-diretório atual estiver dentro de `~/ObsidianVault/study/<livro>/`, use essa.
+diretório atual estiver dentro de `~/ObsidianVault/study/<categoria>/<livro>/`, use essa.
 Se faltar o capítulo, pergunte. Não chute nenhum dos dois.
 
 ## Modo revisar
@@ -132,7 +132,7 @@ pela árvore). Confira os dois fatos:
 
 Se algum falhar, avise **uma vez**, em uma ou duas linhas, antes da primeira
 pergunta: a sugestão de prompt pode vazar a resposta, e para ficar desligada o
-dono abre a sessão na pasta do livro (`cd ~/ObsidianVault/study/<livro>` e
+dono abre a sessão na pasta do livro (`cd ~/ObsidianVault/study/<categoria>/<livro>` e
 `claude`). Faltando só o arquivo, diga que ele falta. Só avise: o arquivo e as
 settings ficam como estão, e a sessão segue.
 

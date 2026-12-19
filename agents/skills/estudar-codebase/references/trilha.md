@@ -1,4 +1,4 @@
-# Trilha (`study/<repo>/trilha.md`)
+# Trilha (`study/computacao/<repo>/trilha.md`)
 
 Uma linha por capítulo que já teve tour, e só com o que ninguém consegue derivar: o tour
 e o praticado. Mapeado, testado e desatualizado se derivam (a `SKILL.md` diz de onde) e
