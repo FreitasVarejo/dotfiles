@@ -73,7 +73,8 @@ if args[:1] in (["--version"], ["-v"]):
     print({versao!r})
     sys.exit(0)
 with open(LOG, "a", encoding="utf-8") as f:
-    f.write(json.dumps({{"argv": args, "cwd": os.getcwd()}}) + "\n")
+    f.write(json.dumps({{"argv": args, "cwd": os.getcwd(), "pwd": os.environ.get("PWD"),
+                        "variavel": os.environ.get("BATERIA_TESTE_VARIAVEL")}}) + "\n")
 with open(LOG, encoding="utf-8") as f:
     k = sum(1 for _ in f)
 with open(STREAMS[(k - 1) % len(STREAMS)], "rb") as f:
@@ -105,7 +106,8 @@ if args[:1] in (["--version"], ["-v"]):
     sys.exit(0)
 cwd = os.getcwd()
 with open(LOG, "a", encoding="utf-8") as f:
-    f.write(json.dumps({{"argv": args, "cwd": cwd, "arquivos": sorted(os.listdir(cwd))}}) + "\n")
+    f.write(json.dumps({{"argv": args, "cwd": cwd, "arquivos": sorted(os.listdir(cwd)), "pwd": os.environ.get("PWD"),
+                        "variavel": os.environ.get("BATERIA_TESTE_VARIAVEL")}}) + "\n")
 with open(LOG, encoding="utf-8") as f:
     k = sum(1 for _ in f)
 with open(GERAL, "a", encoding="utf-8") as f:
@@ -1361,6 +1363,49 @@ class Ajuda(Base):
         self.assertIn("troca-no-meio", out.stdout)
         self.assertRegex(out.stdout, r"duas\s+chamadas")
         self.assertRegex(out.stdout, r"(?i)inv[áa]lida")
+
+
+class DiretorioDaChamada(Base):
+    """Critério 22: toda chamada de CLI recebe `PWD` igual ao diretório de trabalho da rodada
+    (o `opencode run` toma a sessão do `PWD`, e não do cwd do processo); o resto do ambiente
+    passa como veio.
+
+    O `bateria` roda de `self.fora`, com `PWD` apontando para lá, como um shell deixaria: o
+    `PWD` velho é o de quem chama, e nenhuma rodada roda nele."""
+
+    VARIAVEL = "valor-de-quem-chama"
+
+    def env(self):
+        return dict(super().env(), PWD=str(self.fora), BATERIA_TESTE_VARIAVEL=self.VARIAVEL)
+
+    def confere(self, chamadas, quantas):
+        self.assertEqual(len(chamadas), quantas, chamadas)
+        for c in chamadas:
+            self.assertNotEqual(os.path.realpath(c["cwd"]), os.path.realpath(self.fora), "a rodada rodou no cwd de quem chama")
+            self.assertIsNotNone(c["pwd"], "a CLI foi chamada sem PWD: %r" % c)
+            self.assertTrue(os.path.isabs(c["pwd"]), c)
+            self.assertEqual(os.path.realpath(c["pwd"]), os.path.realpath(c["cwd"]),
+                             "PWD %s, cwd %s: a CLI recebeu o PWD de quem chama" % (c["pwd"], c["cwd"]))
+            self.assertEqual(c["variavel"], self.VARIAVEL, "o resto do ambiente de quem chama não chegou à CLI")
+
+    def test_cenario_de_uma_chamada(self):
+        self.fakes("negacao")
+        out = self.bateria("--cenario", "leitura-negada", "-n", "2", cwd=self.fora)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        for cli in CLIS:
+            with self.subTest(cli=cli):
+                self.confere(self.rodadas(cli), 2)
+
+    def test_as_duas_chamadas_do_troca_no_meio(self):
+        self.com_git()
+        for cli in CLIS:
+            self.fake_troca(cli, amostra(cli, "troca-retoma"), efeitos=[["alfa.txt"]], so_com_tarefa=True)
+        out = self.bateria("--cenario", "troca-no-meio", "-n", "2", cwd=self.fora)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        for cli in CLIS:
+            with self.subTest(cli=cli):
+                # cada CLI começa duas rodadas (coluna da outra) e retoma duas (a sua)
+                self.confere(self.rodadas(cli), 4)
 
 
 if __name__ == "__main__":
