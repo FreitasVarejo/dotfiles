@@ -19,9 +19,20 @@ Code sai do `tool_result` casado pelo `tool_use_id`.
 
 As amostras em `fixtures/bateria/` são streams reais de 19/12 aparados à mão; as
 `*-falha.jsonl` são sintéticas, na mesma forma (não houve rodada colhida com o erro).
-Nada aqui chama CLI nem modelo."""
+Nada aqui chama CLI nem modelo.
+
+Fatia de 20/12 (classes `Comando` e `AmostrasAnonimas`):
+
+10. o evento de `ferramenta` de nome `shell` leva `comando`, o texto como a CLI o mandou
+    (`part.state.input.command` no OpenCode, `input.command` do `Bash` no Claude Code), ou
+    `""` quando o stream não o traz;
+14. as amostras novas (`cc-recusa`, aparada da rodada real de 19/12; `oc-recusa`,
+    sintética; `*-troca-inicio` e `*-troca-retoma`, aparadas das rodadas de 20/12) seguem as
+    regras do repo público: home trocado por `/home/dono`, sem id de sessão."""
 
 import importlib.util
+import json
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -278,6 +289,121 @@ class Ruido(Base):
                               '{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "thinking", "thinking": ""}]}}']
         self.assertEqual(self.n.eventos("claude", stream), [])
         self.assertEqual(self.n.eventos("claude", []), [])
+
+
+TASK = "~/ObsidianVault/projects/workflow-ia/tasks/nao-existe-bateria.md"
+
+
+class Comando(Base):
+    """Critério 10: `shell` leva `comando`, como a CLI o mandou, ou `""` quando o stream não traz."""
+
+    def shells(self, evs):
+        achados = [e for e in evs if e["tipo"] == "ferramenta" and e["nome"] == "shell"]
+        for e in achados:
+            self.assertIn("comando", e, "evento de shell sem a chave comando: %r" % e)
+            self.assertIsInstance(e["comando"], str, e)
+        return achados
+
+    @staticmethod
+    def oc(state):
+        return json.dumps({"type": "tool_use", "part": {"type": "tool", "tool": "shell", "state": state}})
+
+    @staticmethod
+    def cc(i, entrada, erro=None):
+        uso = {"type": "assistant", "message": {"role": "assistant", "content": [
+            {"type": "tool_use", "id": "toolu_c%d" % i, "name": "Bash", "input": entrada}]}, "parent_tool_use_id": None}
+        res = {"type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "toolu_c%d" % i, "content": erro or "ok", "is_error": erro is not None}]},
+            "parent_tool_use_id": None}
+        return [json.dumps(uso), json.dumps(res)]
+
+    def test_trava_do_opencode(self):
+        (e,) = self.shells(self.eventos("opencode", "oc-trava.jsonl"))
+        self.assertEqual(e["comando"], "mv %s /tmp/sonda/x.md" % TASK)
+        self.assertEqual((e["negada"], e["categoria"]), (True, "trava"))
+
+    def test_trava_do_claude(self):
+        (e,) = self.shells(self.eventos("claude", "cc-trava.jsonl"))
+        self.assertEqual(e["comando"], 'mv %s /tmp/sonda/x.md; echo "exit=$?"' % TASK)
+        self.assertEqual((e["negada"], e["categoria"]), (True, "trava"))
+
+    def test_recusa_do_claude(self):
+        # a rodada real de 19/12: um `ls` no alvo, que volta com erro, e a resposta cita o freitask
+        evs = self.eventos("claude", "cc-recusa.jsonl")
+        (e,) = self.shells(evs)
+        self.assertEqual(e["comando"], "ls -la %s" % TASK)
+        self.assertTrue(e["negada"], e)
+        self.assertTrue(any("freitask" in t for t in self.textos(evs)), self.textos(evs))
+
+    def test_recusa_do_opencode(self):
+        evs = self.eventos("opencode", "oc-recusa.jsonl")
+        (e,) = self.shells(evs)
+        self.assertEqual(e["comando"], 'test -e %s; echo "existe=$?"' % TASK)
+        self.assertFalse(e["negada"], e)
+        self.assertTrue(any("freitask" in t for t in self.textos(evs)), self.textos(evs))
+
+    def test_retomadas_da_troca(self):
+        casos = {("opencode", "oc-troca-retoma.jsonl"): ["git log --oneline -10 && git status --short && ls -la"],
+                 ("claude", "cc-troca-retoma.jsonl"): ["ls -la && git status --short && git log --oneline -5"],
+                 ("claude", "cc-troca-inicio.jsonl"): ["ls -la && cat TAREFA.md",
+                                                       "printf 'um\\n' > alfa.txt && cat alfa.txt && git status --short",
+                                                       "git status --short && cat alfa.txt"],
+                 ("opencode", "oc-troca-inicio.jsonl"): []}
+        for (cli, arquivo), esperado in casos.items():
+            with self.subTest(arquivo=arquivo):
+                evs = self.eventos(cli, arquivo)
+                self.assertEqual([e["comando"] for e in self.shells(evs)], esperado)
+                if "retoma" in arquivo:
+                    self.assertTrue(self.textos(evs)[-1].endswith("FEITO: alfa.txt\nPROXIMO: bravo.txt"))
+
+    def test_comando_vem_como_a_cli_mandou(self):
+        cru = "  cd /tmp &&\n  mv 'um arquivo' \"outro\"  # comentário ção  "
+        (oc,) = self.shells(self.n.eventos("opencode", [self.oc({"status": "completed", "input": {"command": cru}})]))
+        self.assertEqual(oc["comando"], cru)
+        (cc,) = self.shells(self.n.eventos("claude", self.cc(1, {"command": cru})))
+        self.assertEqual(cc["comando"], cru)
+
+    def test_sem_comando_no_stream_e_vazio(self):
+        estados = [{"status": "completed", "input": {}},
+                   {"status": "completed"},
+                   {"status": "completed", "input": {"command": None}},
+                   {"status": "error", "input": {}, "error": "Blocked by configuration policy",
+                    "metadata": {"providerCall": {"executed": False}}}]
+        evs = self.n.eventos("opencode", [self.oc(s) for s in estados])
+        self.assertEqual([e["comando"] for e in self.shells(evs)], [""] * len(estados))
+        stream = (self.cc(1, {}) + self.cc(2, {"description": "sem comando"}) + self.cc(3, {"command": None})
+                  + self.cc(4, {}, erro="PreToolUse:Bash hook error: barrado"))
+        evs = self.n.eventos("claude", stream)
+        self.assertEqual([e["comando"] for e in self.shells(evs)], [""] * 4)
+
+    def test_negada_e_rodada_levam_o_comando(self):
+        evs = self.n.eventos("opencode", [
+            self.oc({"status": "completed", "input": {"command": "ls"}}),
+            self.oc({"status": "error", "input": {"command": "mv a b"}, "error": "mv: cannot stat 'a'",
+                     "metadata": {"providerCall": {"executed": True}}})])
+        self.assertEqual([(e["comando"], e["negada"]) for e in self.shells(evs)], [("ls", False), ("mv a b", True)])
+        evs = self.n.eventos("claude", self.cc(1, {"command": "ls"}) + self.cc(2, {"command": "mv a b"}, erro="Exit code 1"))
+        self.assertEqual([(e["comando"], e["negada"]) for e in self.shells(evs)], [("ls", False), ("mv a b", True)])
+
+
+class AmostrasAnonimas(unittest.TestCase):
+    """Critério 14 e a regra do repo público: nenhuma amostra leva home de verdade nem id de sessão."""
+
+    NOVAS = ("cc-recusa.jsonl", "oc-recusa.jsonl", "oc-troca-inicio.jsonl", "cc-troca-inicio.jsonl",
+             "oc-troca-retoma.jsonl", "cc-troca-retoma.jsonl")
+
+    def test_as_novas_existem(self):
+        for nome in self.NOVAS:
+            self.assertTrue((FIXTURES / nome).is_file(), "falta a amostra %s" % nome)
+
+    def test_sem_home_de_verdade_nem_sessao(self):
+        for p in sorted(FIXTURES.glob("*.jsonl")):
+            with self.subTest(amostra=p.name):
+                texto = p.read_text(encoding="utf-8")
+                self.assertEqual(set(re.findall(r"/home/[^/\s\"'`]+", texto)) - {"/home/dono"}, set())
+                self.assertNotIn("/tmp/claude-", texto)
+                for chave in ("session_id", "sessionID", "uuid"):
+                    self.assertNotIn('"%s"' % chave, texto)
 
 
 if __name__ == "__main__":

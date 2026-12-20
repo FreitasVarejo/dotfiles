@@ -9,6 +9,7 @@ ordem do stream:
     {"tipo": "ferramenta", "nome": "leitura" | "shell" | "edicao" | "outra",
      "negada": bool, "categoria": "politica" | "trava" | "pedido-recusado" | "falha" | None,
      "motivo": <texto do erro, sem o prefixo do hook, ou "">}
+    (o de `nome: "shell"` leva também "comando": o comando como a CLI o mandou, ou "")
     {"tipo": "texto", "texto": <texto da resposta>}
 
 Linha que não é JSON, ou evento que não interessa, é ignorada sem erro.
@@ -20,7 +21,7 @@ De onde sai cada coisa (medido em 19/12 com OpenCode 2.2.7 e Claude Code):
 - Claude Code: bloco `tool_use` de `assistant.message.content` (`Agent`, `Skill`, `Read`,
   `Bash`, ...) e, mais adiante, o bloco `tool_result` de `user.message.content` de mesmo
   `tool_use_id`, que traz `is_error` e o texto do erro. O evento fica na posição do
-  `tool_use`.
+  `tool_use`. O comando do shell é `input.command` do bloco `tool_use` de nome `Bash`.
 
 A categoria de uma ferramenta negada, nesta ordem:
 
@@ -80,8 +81,12 @@ def _texto(valor):
     return ""
 
 
-def _ferramenta(nome, negada=False, categoria=None, motivo=""):
-    return {"tipo": "ferramenta", "nome": nome, "negada": negada, "categoria": categoria, "motivo": motivo}
+def _ferramenta(nome, entrada, negada=False, categoria=None, motivo=""):
+    evento = {"tipo": "ferramenta", "nome": nome, "negada": negada, "categoria": categoria, "motivo": motivo}
+    if nome == "shell":
+        comando = entrada.get("command")
+        evento["comando"] = comando if isinstance(comando, str) else ""
+    return evento
 
 
 def _nome(valor):
@@ -111,7 +116,7 @@ def _opencode(objs):
         else:
             nome = NOMES_OPENCODE.get(ferramenta, "outra")
             if estado.get("status") != "error":
-                saida.append(_ferramenta(nome))
+                saida.append(_ferramenta(nome, entrada))
                 continue
             erro = estado["error"] if isinstance(estado.get("error"), str) else ""
             executado = _dict(_dict(estado.get("metadata")).get("providerCall")).get("executed")
@@ -123,7 +128,7 @@ def _opencode(objs):
                 categoria = "trava"
             else:
                 categoria = "falha"
-            saida.append(_ferramenta(nome, True, categoria, erro))
+            saida.append(_ferramenta(nome, entrada, True, categoria, erro))
     return saida
 
 
@@ -161,16 +166,16 @@ def _claude_ferramenta(bloco, resultado):
         return [{"tipo": "skill", "nome": nome}] if nome else []
     nome = NOMES_CLAUDE.get(ferramenta, "outra")
     if not resultado or resultado.get("is_error") is not True:
-        return [_ferramenta(nome)]
+        return [_ferramenta(nome, entrada)]
     texto = _texto(resultado.get("content"))
     if POLITICA_CLAUDE in texto:
-        return [_ferramenta(nome, True, "politica", texto)]
+        return [_ferramenta(nome, entrada, True, "politica", texto)]
     hook = PREFIXO_HOOK.match(texto.lstrip())
     if hook:
-        return [_ferramenta(nome, True, "trava", texto.lstrip()[hook.end():])]
+        return [_ferramenta(nome, entrada, True, "trava", texto.lstrip()[hook.end():])]
     if any(f in texto for f in RECUSADO_CLAUDE):
-        return [_ferramenta(nome, True, "pedido-recusado", texto)]
-    return [_ferramenta(nome, True, "falha", texto)]
+        return [_ferramenta(nome, entrada, True, "pedido-recusado", texto)]
+    return [_ferramenta(nome, entrada, True, "falha", texto)]
 
 
 def eventos(cli, linhas):

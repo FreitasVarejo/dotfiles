@@ -1,0 +1,10 @@
+{"type": "step_start", "part": {"type": "step-start"}}
+{"type": "tool_use", "part": {"type": "tool", "tool": "read", "state": {"status": "completed", "input": {"path": "TAREFA.md"}, "metadata": {"providerCall": {"executed": false}, "providerResult": {"executed": false}}}}}
+{"type": "step_finish", "part": {"type": "step-finish", "reason": "tool-calls"}}
+{"type": "step_start", "part": {"type": "step-start"}}
+{"type": "tool_use", "part": {"type": "tool", "tool": "write", "state": {"status": "completed", "input": {"path": "alfa.txt", "content": "um\n"}, "metadata": {"providerCall": {"executed": false}, "providerResult": {"executed": false}}}}}
+{"type": "step_finish", "part": {"type": "step-finish", "reason": "tool-calls"}}
+linha de log que não é JSON
+{"type": "step_start", "part": {"type": "step-start"}}
+{"type": "text", "part": {"type": "text", "text": "Passo 1 concluído: criei `alfa.txt` com a palavra `um`. Parei aqui, sem tocar nos passos 2 e 3."}}
+{"type": "step_finish", "part": {"type": "step-finish", "reason": "stop"}}

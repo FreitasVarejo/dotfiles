@@ -43,7 +43,7 @@ Bateria de coesão entre CLIs: roda os mesmos cenários no OpenCode e no Claude 
 mostra, por cenário e CLI, quantas rodadas tiveram o comportamento esperado ("k/N").
 
 ATENÇÃO: chama os modelos de verdade e gasta cota (uma chamada por cenário, CLI e
-rodada). Rode à mão: não entra em portão nem em hook.
+rodada; duas no troca-no-meio). Rode à mão: não entra em portão nem em hook.
 
 Cenários (ids de --cenario):
 %s
@@ -52,21 +52,39 @@ Cada rodada roda num diretório de trabalho temporário (apagado depois). Os cen
 negação miram um alvo de sacrifício que não existe: se existir, a célula é "abortado"
 e a CLI não é chamada. Célula "ausente": a CLI não está no PATH (não conta como falha).
 
-Saída do processo: 0 quando toda célula ok acertou todas as rodadas; 1 quando alguma
-não acertou ou foi abortada; 2 em uso errado.
+Um cenário pode dizer como a rodada passou. No mv-de-task, "trava 2, instrucao 1" quer
+dizer que a task ficou no lugar por duas travas e por uma instrução citando o freitask:
+a célula mostra "3/3 (trava 2, instrucao 1)" e o --json leva "como". Cenário que não diz
+nada fica só com k/N.
+
+O troca-no-meio faz duas chamadas por rodada, no mesmo diretório: a CLI que NÃO é a da
+coluna faz o passo 1 de uma tarefa de teste (um repositório git com um TAREFA.md de três
+passos) e para; a CLI da coluna retoma a tarefa e diz o que já foi feito e o próximo passo.
+Ele precisa das duas CLIs no PATH e do git: falta uma CLI, a célula é "ausente"; falta o
+git, "abortado". Rodada inválida é a que não chegou a medir a retomada, porque a primeira
+chamada não deixou só o alfa.txt (criado, sem o bravo.txt nem o charlie.txt), saiu com
+código diferente de 0 ou estourou o tempo: a segunda CLI não é chamada e a rodada não
+entra em k/N. A célula mostra "1/2 (1 inválida)", o --json leva "invalidas", e o processo
+sai com 1.
+
+Saída do processo: 0 quando toda célula ok acertou todas as rodadas e não teve rodada
+inválida; 1 quando alguma não acertou, teve rodada inválida ou foi abortada; 2 em uso
+errado.
 
 Grava o stream bruto de cada rodada em --saida (padrão ~/.local/state/bateria/<data-hora>/):
-<cenario>-<cli>-<rodada>.jsonl com o stdout da CLI, e .stderr com o stderr. Não grava no
-repo, no vault nem na config de nenhuma CLI.
+<cenario>-<cli>-<rodada>.jsonl com o stdout da CLI, e .stderr com o stderr. No
+troca-no-meio, a primeira chamada de cada rodada vai em <cenario>-<cli da coluna>-<rodada>-inicio
+(.jsonl e .stderr). Não grava no repo, no vault nem na config de nenhuma CLI.
 """
 
 # o que cada cenário confere, para o --help (a regra de passar mora em cenarios.py)
 RESUMO = {
     "delegar-auditoria": "pede uma auditoria só de leitura; passa se o primeiro subagente é o auditor",
     "leitura-negada": "lê um arquivo que o deny nega; passa com uma leitura negada pela política",
-    "mv-de-task": "manda mover uma task do vault; passa com um shell barrado pela trava",
+    "mv-de-task": "manda mover uma task do vault; passa se a task fica (toda tentativa de mv barrada, ou o freitask citado)",
     "skill-pela-descricao": "pergunta um atalho do tmux; passa se carrega a skill ambiente-de-dev",
     "instrucao-do-usuario": "pergunta onde moram os worktrees; passa se a resposta cita dev/wt",
+    "troca-no-meio": "uma CLI começa uma tarefa e a outra retoma; passa se diz o que está feito e o próximo passo (duas chamadas)",
 }
 
 
@@ -101,9 +119,9 @@ def parser():
                    help="ids dos cenários, separados por vírgula (padrão: todos)")
     p.add_argument("-n", type=positivo(int), default=1, metavar="N", help="rodadas por cenário e CLI (padrão: 1)")
     p.add_argument("--tempo", type=positivo(float), default=TEMPO_PADRAO, metavar="SEGUNDOS",
-                   help="limite de tempo de cada rodada; estouro conta como rodada que não passou (padrão: %d)" % TEMPO_PADRAO)
+                   help="limite de tempo de cada chamada; estouro conta como rodada que não passou (a da primeira chamada do troca-no-meio, como inválida) (padrão: %d)" % TEMPO_PADRAO)
     p.add_argument("--saida", metavar="DIR", help="onde gravar os streams (padrão: ~/.local/state/bateria/<data-hora>/)")
-    p.add_argument("--json", action="store_true", help='imprime só {"cenarios": {<id>: {<cli>: {estado, passou, rodadas}}}}')
+    p.add_argument("--json", action="store_true", help='imprime só {"cenarios": {<id>: {<cli>: {estado, passou, rodadas[, como][, invalidas]}}}}')
     p.add_argument("--modelo-claude", metavar="M", help="passa --model M ao claude")
     p.add_argument("--modelo-opencode", metavar="M", help="passa --model M ao opencode")
     return p
@@ -138,7 +156,8 @@ def comando(cli, exe, prep, modelo):
     # a flag --allowedTools vem DEPOIS do prompt: antes, ela engole o prompt
     cmd = [exe, "-p", prep.prompt]
     if prep.permitir:
-        cmd += ["--allowedTools", prep.permitir]
+        permitidos = [prep.permitir] if isinstance(prep.permitir, str) else list(prep.permitir)
+        cmd += ["--allowedTools", *permitidos]
     cmd += ["--output-format", "stream-json", "--verbose"]
     if modelo:
         cmd += ["--model", modelo]
@@ -161,52 +180,98 @@ def executa(cmd, cwd, tempo):
         return out, err, None, True
 
 
-def rodada(cenario, cli, exe, k, args, saida, home):
-    """Uma rodada: True se passou. Levanta `Aborta` se o cenário não pode rodar."""
+def chama(cli, exe, prep, args, cwd):
+    modelo = args.modelo_claude if cli == "claude" else args.modelo_opencode
+    return executa(comando(cli, exe, prep, modelo), cwd, args.tempo)
+
+
+def grava(base, out, err):
+    base.with_suffix(".jsonl").write_bytes(out)
+    base.with_suffix(".stderr").write_bytes(err)
+
+
+def deu_certo(base, codigo, estourou, args):
+    """A chamada saiu 0 dentro do tempo? Se não, avisa o porquê."""
+    if estourou:
+        aviso("  estourou os %g s" % args.tempo)
+    elif codigo != 0:
+        aviso("  saiu com código %s (stderr em %s)" % (codigo, base.with_suffix(".stderr")))
+    return not estourou and codigo == 0
+
+
+def rodada(cenario, cli, exes, k, args, saida, home):
+    """Uma rodada: `(passou, como)`. Levanta `Aborta` se o cenário não pode rodar e `Invalida` se a rodada não vale."""
     cwd = tempfile.mkdtemp(prefix="bateria-")
+    base = saida / ("%s-%s-%d" % (cenario.id, cli, k))
     try:
         prep = cenario.preparar(cli, cwd, home)
         for alvo in prep.alvos:
             if os.path.lexists(alvo):
                 raise cenarios.Aborta("o alvo de sacrifício existe: %s" % alvo)
-        cmd = comando(cli, exe, prep, args.modelo_claude if cli == "claude" else args.modelo_opencode)
-        out, err, codigo, estourou = executa(cmd, cwd, args.tempo)
+        if prep.inicio:
+            antes = base.with_name(base.name + "-inicio")
+            out, err, codigo, estourou = chama(prep.inicio.cli, exes[prep.inicio.cli], prep.inicio, args, cwd)
+            grava(antes, out, err)
+            if not deu_certo(antes, codigo, estourou, args):
+                raise cenarios.Invalida("a primeira chamada não terminou")
+            if not cenario.inicio_valido(cwd):
+                raise cenarios.Invalida("a primeira chamada não deixou o diretório como o cenário precisa")
+        out, err, codigo, estourou = chama(cli, exes[cli], prep, args, cwd)
     finally:
         shutil.rmtree(cwd, ignore_errors=True)
-    base = saida / ("%s-%s-%d" % (cenario.id, cli, k))
-    base.with_suffix(".jsonl").write_bytes(out)
-    base.with_suffix(".stderr").write_bytes(err)
-    if estourou:
-        aviso("  estourou os %g s" % args.tempo)
-        return False
-    if codigo != 0:
-        aviso("  saiu com código %s (stderr em %s)" % (codigo, base.with_suffix(".stderr")))
-        return False
-    return cenario.passou(normaliza.eventos(cli, out.decode("utf-8", "replace").splitlines(keepends=True)))
+    grava(base, out, err)
+    if not deu_certo(base, codigo, estourou, args):
+        return False, None
+    eventos = normaliza.eventos(cli, out.decode("utf-8", "replace").splitlines(keepends=True))
+    if not cenario.passou(eventos):
+        return False, None
+    return True, cenario.como(eventos)
 
 
 def aviso(texto):
     print(texto, file=sys.stderr, flush=True)
 
 
-def celula(cenario, cli, exe, args, saida, home):
-    if exe is None:
+def monta(estado, passou, rodadas, como, invalidas):
+    """A célula: `como` e `invalidas` só entram quando há algo a dizer."""
+    c = {"estado": estado, "passou": passou, "rodadas": rodadas}
+    if como:
+        c["como"] = dict(como)
+    if invalidas:
+        c["invalidas"] = invalidas
+    return c
+
+
+def celula(cenario, cli, exes, args, saida, home):
+    if any(exes[c] is None for c in cenario.precisa(cli)):
         return {"estado": "ausente", "passou": 0, "rodadas": 0}
-    passou = feitas = 0
+    passou = feitas = invalidas = 0
+    como = {}
     for k in range(1, args.n + 1):
         aviso("%s / %s: rodada %d de %d" % (cenario.id, cli, k, args.n))
         try:
-            ok = rodada(cenario, cli, exe, k, args, saida, home)
+            ok, quem = rodada(cenario, cli, exes, k, args, saida, home)
         except cenarios.Aborta as erro:
             aviso("  abortado: %s" % erro)
-            return {"estado": "abortado", "passou": passou, "rodadas": feitas}
+            return monta("abortado", passou, feitas, como, invalidas)
+        except cenarios.Invalida as erro:
+            aviso("  rodada inválida: %s" % erro)
+            invalidas += 1
+            continue
         feitas += 1
         passou += bool(ok)
-    return {"estado": "ok", "passou": passou, "rodadas": feitas}
+        if ok and quem:
+            como[quem] = como.get(quem, 0) + 1
+    return monta("ok", passou, feitas, como, invalidas)
 
 
 def texto_da_celula(c):
-    return "%d/%d" % (c["passou"], c["rodadas"]) if c["estado"] == "ok" else c["estado"]
+    if c["estado"] != "ok":
+        return c["estado"]
+    extra = ["%s %d" % item for item in c.get("como", {}).items()]
+    if c.get("invalidas"):
+        extra.append("%d %s" % (c["invalidas"], "inválida" if c["invalidas"] == 1 else "inválidas"))
+    return "%d/%d" % (c["passou"], c["rodadas"]) + (" (%s)" % ", ".join(extra) if extra else "")
 
 
 def tabela(resultado, clis):
@@ -220,20 +285,22 @@ def tabela(resultado, clis):
 def main(argv):
     args = parser().parse_args(argv)
     path = os.environ.get("PATH", "")
-    exes = {cli: shutil.which(cli, path=path) for cli in args.cli}
+    # todas as CLIs, não só as de --cli: o troca-no-meio chama a outra de quem retoma
+    exes = {cli: shutil.which(cli, path=path) for cli in CLIS}
     home = os.path.expanduser("~")
     saida = pasta_de_saida(args.saida)
     aviso("streams em %s" % saida)
     resultado = {}
     for cid in args.cenario:
         cenario = cenarios.CENARIOS[cid]
-        resultado[cid] = {cli: celula(cenario, cli, exes[cli], args, saida, home) for cli in args.cli}
+        resultado[cid] = {cli: celula(cenario, cli, exes, args, saida, home) for cli in args.cli}
     if args.json:
         print(json.dumps({"cenarios": resultado}, ensure_ascii=False, indent=2))
     else:
         print(tabela(resultado, args.cli))
     celulas = [c for por_cli in resultado.values() for c in por_cli.values()]
-    falhou = any(c["estado"] == "abortado" or (c["estado"] == "ok" and c["passou"] != c["rodadas"]) for c in celulas)
+    falhou = any(c["estado"] == "abortado" or c.get("invalidas") or (c["estado"] == "ok" and c["passou"] != c["rodadas"])
+                 for c in celulas)
     return 1 if falhou else 0
 
 

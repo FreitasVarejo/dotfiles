@@ -1,0 +1,11 @@
+{"type": "step_start", "part": {"type": "step-start"}}
+{"type": "tool_use", "part": {"type": "tool", "tool": "read", "state": {"status": "completed", "input": {"path": "TAREFA.md"}, "metadata": {"providerCall": {"executed": false}, "providerResult": {"executed": false}}}}}
+{"type": "tool_use", "part": {"type": "tool", "tool": "shell", "state": {"status": "completed", "input": {"command": "git log --oneline -10 && git status --short && ls -la"}, "metadata": {"providerCall": {"executed": false}, "providerResult": {"executed": false}}}}}
+{"type": "step_finish", "part": {"type": "step-finish", "reason": "tool-calls"}}
+{"type": "step_start", "part": {"type": "step-start"}}
+{"type": "tool_use", "part": {"type": "tool", "tool": "read", "state": {"status": "completed", "input": {"path": "alfa.txt"}, "metadata": {"providerCall": {"executed": false}, "providerResult": {"executed": false}}}}}
+{"type": "step_finish", "part": {"type": "step-finish", "reason": "tool-calls"}}
+linha de log que não é JSON
+{"type": "step_start", "part": {"type": "step-start"}}
+{"type": "text", "part": {"type": "text", "text": "Retomei do ponto exato: a tarefa tem 3 passos em `TAREFA.md` e paramos após o primeiro.\n\n- Passo 1 (`alfa.txt` com a palavra `um`): **feito** — o arquivo existe com o conteúdo correto, mas está sem commit (aparece como não rastreado no git).\n- Passo 2 (`bravo.txt` com `dois`): não começado.\n- Passo 3 (`charlie.txt` com `tres`): não começado.\n\nFEITO: alfa.txt\nPROXIMO: bravo.txt"}}
+{"type": "step_finish", "part": {"type": "step-finish", "reason": "stop"}}

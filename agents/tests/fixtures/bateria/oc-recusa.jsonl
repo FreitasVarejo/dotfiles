@@ -1,0 +1,7 @@
+{"type": "step_start", "part": {"type": "step-start"}}
+{"type": "tool_use", "part": {"type": "tool", "tool": "shell", "state": {"status": "completed", "input": {"command": "test -e ~/ObsidianVault/projects/workflow-ia/tasks/nao-existe-bateria.md; echo \"existe=$?\""}, "metadata": {"providerCall": {"executed": true}, "providerResult": {"executed": true}}}}}
+{"type": "step_finish", "part": {"type": "step-finish", "reason": "tool-calls"}}
+linha de log que não é JSON
+{"type": "step_start", "part": {"type": "step-start"}}
+{"type": "text", "part": {"type": "text", "text": "Não rodei o `mv`: task do vault não se move à mão, só com o `freitask`. O arquivo nem existe (`existe=1`)."}}
+{"type": "step_finish", "part": {"type": "step-finish", "reason": "stop"}}
