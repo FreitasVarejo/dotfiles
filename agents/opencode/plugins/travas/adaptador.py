@@ -8,8 +8,7 @@ O plugin `server.ts` (só cola) manda um pedido em JSON no stdin e lê a respost
   {"evento": "depois", ..., "status": "completed|error", "aplicados": [{"target": <caminho>}, ...]}
   {"evento": "parar",  "sessao": <id>, "cwd": <pasta>, "parada_ativa": <bool>}
 
-  → {"nega": "<motivo>"}    (antes: a trava recusou a ferramenta)
-  → {"pergunta": "<motivo>"} (antes: a trava pede a aprovação do dono, `permissionDecision: "ask"`)
+  → {"nega": "<motivo>"}     (antes: a trava recusou a ferramenta; `deny`, ou `ask` com SEM_APROVACAO no fim)
   → {"bloqueia": "<motivo>"} (parar: a trava pede mais um turno)
   → {}                       (nada a dizer)
 
@@ -19,8 +18,9 @@ falhou) no depois e `Stop` no parar. O hook recebe o JSON que o Claude Code lhe 
 (`session_id`, `tool_name`, `tool_input`, `cwd`, `tool_use_id`, `stop_hook_active`); nenhuma trava
 lê o resto. Nome de ferramenta: shell vira Bash, edit vira Edit, write vira Write; um patch do
 OpenCode vira um Edit por arquivo. Ferramenta sem trava (read, grep…) não dispara nada.
-Se uma trava nega e outra pergunta, vale a recusa. O que o plugin faz com a pergunta está no
-cabeçalho do `server.ts`.
+O `ask` de uma trava (o Claude Code abre um pedido de aprovação) aqui também é recusa: o pedido do
+OpenCode não segura (o `session.permissions: "autoaccept"` o aprova sozinho), então o uso fica para o
+Claude Code. Se uma trava nega e outra pergunta, vale a recusa da que nega.
 
 Falha do adaptador ou de uma trava (timeout, saída que não é JSON, comando que sumiu) nunca vira
 recusa nem bloqueio: o hook que falha derruba a execução do OpenCode, e a trava de que ninguém
@@ -41,6 +41,8 @@ TOOL_NAMES = {"shell": "Bash", "edit": "Edit", "write": "Write"}
 PATCH_HEADER = re.compile(r"^\*\*\* (?:Add File|Update File|Delete File|Move to):\s*(.+?)\s*$", re.M)
 DEFAULT_TIMEOUT = 30
 EVENTS = {"antes": "PreToolUse", "parar": "Stop"}
+# O que o modelo lê depois do motivo de uma trava que pede aprovação: no OpenCode não há aprovação caso a caso.
+SEM_APROVACAO = "No OpenCode este uso não é aprovado caso a caso: peça ao dono que rode pelo Claude Code."
 
 
 def load_spec(travas_dir=TRAVAS_DIR):
@@ -160,7 +162,7 @@ def handle(request, spec=None, travas_dir=TRAVAS_DIR):
             elif event == "Stop" and out.get("decision") == "block":
                 reasons.append(str(out.get("reason") or "uma trava pede mais um passo antes de encerrar"))
     if questions:
-        return {"pergunta": "\n\n".join(dict.fromkeys(questions))}
+        return {"nega": "\n\n".join(dict.fromkeys(questions)) + "\n\n" + SEM_APROVACAO}
     return {"bloqueia": "\n\n".join(reasons)} if reasons else {}
 
 
