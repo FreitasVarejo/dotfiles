@@ -234,10 +234,22 @@ class Api(unittest.TestCase):
     def setUp(self):
         respostas = {
             "/api/v1/books/4": (200, {"readStatus": None, "tags": ["x"]}),
-            "/api/v1/books/4/journal": (200, [entrada(), entrada(id=2, deletedAt="2026-12-06T00:00:00Z")]),
+            "/api/v1/auth/me": (200, {"id": 7, "username": "dono"}),
             "/api/v1/books/5": (500, {"message": "quebrou"}),
         }
         vistos = self.vistos = []
+        caminhos = self.caminhos = []
+        P._DONO.clear()
+        self.addCleanup(P._DONO.clear)
+        chamadas = self.chamadas = []
+
+        def falso_run(cmd, input=None, **k):
+            chamadas.append((cmd, input))
+            return mock.Mock(returncode=0, stdout=json.dumps([entrada()]), stderr="")
+
+        rp = mock.patch.object(P.subprocess, "run", side_effect=falso_run)
+        rp.start()
+        self.addCleanup(rp.stop)
 
         class H(BaseHTTPRequestHandler):
             def log_message(self, *a):
@@ -245,6 +257,7 @@ class Api(unittest.TestCase):
 
             def do_GET(self):
                 vistos.append(self.headers.get("X-Api-Key"))
+                caminhos.append(self.path)
                 if self.headers.get("X-Api-Key") != "boa":
                     self.send_response(401)
                     self.end_headers()
@@ -262,11 +275,30 @@ class Api(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
-    def test_detalhar_manda_a_chave_e_tira_o_apagado(self):
+    def test_detalhar_manda_a_chave_e_le_o_diario_do_banco(self):
         d = P.detalhar("boa", 4)
         self.assertEqual(d["tags"], ["x"])
         self.assertEqual([e["id"] for e in d["diario"]], [1])
         self.assertEqual(set(self.vistos), {"boa"})
+        # a rota do diário recusa chave de API no BookOrbit: o script não a chama
+        self.assertFalse(any("journal" in c for c in self.caminhos))
+        cmd, sql = self.chamadas[0]
+        self.assertIn("usuario=7", cmd)
+        self.assertIn("livro=4", cmd)
+        self.assertIn("deleted_at is null", sql)
+        self.assertIn("book_journal_entries", sql)
+
+    def test_dono_da_chave_e_lido_uma_vez(self):
+        P.detalhar("boa", 4)
+        P.detalhar("boa", 4)
+        self.assertEqual(self.caminhos.count("/api/v1/auth/me"), 1)
+
+    def test_falha_do_banco_no_diario_e_erro_do_livro(self):
+        with mock.patch.object(P.subprocess, "run", return_value=mock.Mock(returncode=1, stdout="", stderr="relation does not exist")):
+            with self.assertRaises(RuntimeError) as c:
+                P.detalhar("boa", 4)
+        self.assertNotIsInstance(c.exception, P.ApiRecusou)
+        self.assertIn("diário", str(c.exception))
 
     def test_chave_recusada_e_erro_do_plano_inteiro(self):
         with self.assertRaises(P.ApiRecusou):

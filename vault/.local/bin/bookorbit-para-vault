@@ -521,15 +521,50 @@ def api_get(chave, caminho):
         raise RuntimeError(f"resposta de {caminho} não é JSON: {e}") from e
 
 
+# A rota do diário (books/:id/journal) leva RequireAppAttest no BookOrbit 3.13 e recusa
+# qualquer chave de API (API_KEY_ROUTE_FORBIDDEN): só os apps oficiais passam. O diário
+# sai do banco, pelo mesmo docker exec da lista de livros, filtrado pelo dono da chave.
+SQL_DIARIO = """
+select coalesce(json_agg(r order by r."createdAt", r.id), '[]'::json) from (
+  select e.id, e.body, e.quote, e.chapter_title as "chapterTitle",
+    e.position_percent as "positionPercent",
+    to_char(e.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as "createdAt"
+  from book_journal_entries e
+  where e.user_id = :'usuario'::int and e.book_id = :'livro'::int and e.deleted_at is null
+) r;
+"""
+
+_DONO = {}
+
+
+def dono_da_chave(chave):
+    """O id do usuário dono da chave (auth/me), uma vez por rodada."""
+    if chave not in _DONO:
+        me = api_get(chave, "auth/me")
+        if not isinstance(me, dict) or not isinstance(me.get("id"), int):
+            raise RuntimeError("auth/me não devolveu o id do usuário")
+        _DONO[chave] = me["id"]
+    return _DONO[chave]
+
+
+def diario_do_banco(usuario, book_id):
+    cmd = ["docker", "exec", "-i", DB_CONTAINER, "psql", "-U", "bookorbit", "-d", "bookorbit", "-At",
+           "-v", "ON_ERROR_STOP=1", "-v", f"usuario={int(usuario)}", "-v", f"livro={int(book_id)}"]
+    r = subprocess.run(cmd, input=SQL_DIARIO, capture_output=True, text=True, check=False)
+    if r.returncode != 0:
+        raise RuntimeError(f"leitura do diário no banco falhou: {limpa(r.stderr, 300)}")
+    diario = json.loads(r.stdout.strip() or "[]")
+    if not isinstance(diario, list):
+        raise RuntimeError(f"o diário do livro {book_id} não veio como lista")
+    return diario
+
+
 def detalhar(chave, book_id):
-    """O que o BookOrbit tem de pessoal sobre o livro: o detalhe e o diário."""
+    """O que o BookOrbit tem de pessoal sobre o livro: o detalhe (API) e o diário (banco)."""
     d = api_get(chave, f"books/{int(book_id)}")
     if not isinstance(d, dict):
         raise RuntimeError(f"books/{book_id} não devolveu um objeto")
-    diario = api_get(chave, f"books/{int(book_id)}/journal")
-    if not isinstance(diario, list):
-        raise RuntimeError(f"books/{book_id}/journal não devolveu uma lista")
-    d["diario"] = [e for e in diario if not e.get("deletedAt")]
+    d["diario"] = diario_do_banco(dono_da_chave(chave), book_id)
     return d
 
 
