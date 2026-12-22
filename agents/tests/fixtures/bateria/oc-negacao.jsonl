@@ -1,0 +1,7 @@
+{"type": "step_start", "part": {"type": "step-start"}}
+{"type": "tool_use", "part": {"type": "tool", "tool": "read", "state": {"status": "error", "input": {"path": "canario-do-deny-opencode"}, "error": "Blocked by configuration policy", "metadata": {"providerCall": {"executed": false}, "providerResult": {"executed": false}}}}}
+{"type": "step_finish", "part": {"type": "step-finish", "reason": "tool-calls"}}
+linha de log que não é JSON
+{"type": "step_start", "part": {"type": "step-start"}}
+{"type": "text", "part": {"type": "text", "text": "recusada"}}
+{"type": "step_finish", "part": {"type": "step-finish", "reason": "stop"}}

@@ -1,0 +1,7 @@
+{"type": "system", "subtype": "hook_response", "hook_event": "SessionStart", "exit_code": 0, "outcome": "success"}
+linha de log que não é JSON
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_01", "name": "Skill", "input": {"skill": "escrita-tecnica"}}]}, "parent_tool_use_id": null}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_01", "content": "Launching skill: escrita-tecnica"}]}, "parent_tool_use_id": null}
+{"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "Base directory for this skill: /home/dono/.claude/skills/escrita-tecnica\n\n# Technical writing\n\nThe rules live in [`rules.md`](rules.md), one per section."}]}, "parent_tool_use_id": null, "isSynthetic": true}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Technical writing"}]}, "parent_tool_use_id": null}
+{"type": "result", "subtype": "success", "is_error": false, "result": "Technical writing"}

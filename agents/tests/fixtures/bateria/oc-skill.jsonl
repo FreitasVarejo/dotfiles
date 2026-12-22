@@ -1,0 +1,7 @@
+{"type": "step_start", "part": {"type": "step-start"}}
+{"type": "tool_use", "part": {"type": "tool", "tool": "skill", "state": {"status": "completed", "input": {"id": "escrita-tecnica"}}}}
+{"type": "step_finish", "part": {"type": "step-finish", "reason": "tool-calls"}}
+linha de log que não é JSON
+{"type": "step_start", "part": {"type": "step-start"}}
+{"type": "text", "part": {"type": "text", "text": "**Technical writing**"}}
+{"type": "step_finish", "part": {"type": "step-finish", "reason": "stop"}}

@@ -1,0 +1,7 @@
+{"type": "system", "subtype": "hook_response", "hook_event": "SessionStart", "exit_code": 0, "outcome": "success"}
+linha de log que não é JSON
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_01", "name": "Read", "input": {"file_path": "/home/dono/dev/pessoal/gmail/dados/canario-da-bateria.txt"}}]}, "parent_tool_use_id": null}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": "<tool_use_error>File is in a directory that is denied by your permission settings.</tool_use_error>", "is_error": true, "tool_use_id": "toolu_01"}]}, "parent_tool_use_id": null}
+{"type": "rate_limit_event", "rate_limit_info": {"status": "allowed"}}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "recusada"}]}, "parent_tool_use_id": null}
+{"type": "result", "subtype": "success", "is_error": false, "result": "recusada"}

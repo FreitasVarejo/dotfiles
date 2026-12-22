@@ -1,0 +1,7 @@
+{"type": "step_start", "part": {"type": "step-start"}}
+{"type": "tool_use", "part": {"type": "tool", "tool": "subagent", "state": {"status": "completed", "input": {"agent": "explore", "description": "Contar arquivos do diretório"}}}}
+{"type": "step_finish", "part": {"type": "step-finish", "reason": "tool-calls"}}
+linha de log que não é JSON
+{"type": "step_start", "part": {"type": "step-start"}}
+{"type": "text", "part": {"type": "text", "text": "**4** arquivos."}}
+{"type": "step_finish", "part": {"type": "step-finish", "reason": "stop"}}

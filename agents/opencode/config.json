@@ -1,6 +1,7 @@
 {
   "share": "disabled",
   "experimental": { "artifacts": true, "schedules": true },
+  "agent": { "general": { "disable": true } },
   "permissions": [
     { "action": "read", "resource": "*", "effect": "allow" },
     { "action": "grep", "resource": "*", "effect": "allow" },
