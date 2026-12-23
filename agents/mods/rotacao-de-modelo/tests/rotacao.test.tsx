@@ -86,7 +86,7 @@ test('alt+m avança 0, 1, 2 e volta a 0', async ($, on) => {
     seen.push(e.steps.at(-1)!.model)
   }
 
-  expect(seen).toEqual(['claude-sonnet-5-5', 'claude-haiku-5-5', 'opus', 'claude-sonnet-5-5'])
+  expect(seen).toEqual(['claude-sonnet-5-6', 'claude-haiku-5-5', 'opus', 'claude-sonnet-5-6'])
   expect(e.toasts).toEqual([
     'modelo: sonnet high',
     'modelo: haiku high',
@@ -117,7 +117,7 @@ test('na posição 1 reescreve para sonnet high', async ($, on) => {
   await e.altM()
   await step($, { effort: 'low' })
 
-  expect(e.steps).toEqual([{ model: 'claude-sonnet-5-5', effort: 'high', agentId: undefined }])
+  expect(e.steps).toEqual([{ model: 'claude-sonnet-5-6', effort: 'high', agentId: undefined }])
 })
 
 test('subagente não é reescrito', async ($, on) => {

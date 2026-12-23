@@ -12,7 +12,7 @@ import type { EngineInterface, Register } from 'claude-code'
 // A rotação: o dono muda aqui. `model: null` deixa passar o modelo da sessão.
 const ROTACAO: readonly { nome: string; model: string | null }[] = [
   { nome: 'opus', model: null },
-  { nome: 'sonnet', model: 'claude-sonnet-5-5' },
+  { nome: 'sonnet', model: 'claude-sonnet-5-6' },
   { nome: 'haiku', model: 'claude-haiku-5-5' },
 ]
 const EFFORT = 'high'
