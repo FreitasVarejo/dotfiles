@@ -7,6 +7,9 @@ URLs e MCPs negados e devolve só a resposta dele. Só biblioteca padrão.
 
 O modo `--valida-hook` é o hook PreToolUse do subagente `perceptor`: só deixa
 passar uma chamada simples deste mesmo wrapper.
+
+O `agy-imagem`, ao lado, carrega este arquivo e usa o validador e a chamada do
+`agy` daqui.
 """
 
 import argparse
@@ -80,8 +83,8 @@ class Falha(Exception):
     pass
 
 
-def erro(msg):
-    print(f"{NOME}: {msg}", file=sys.stderr)
+def erro(msg, nome=NOME):
+    print(f"{nome}: {msg}", file=sys.stderr)
 
 
 # --- validador do hook ---------------------------------------------------
@@ -115,15 +118,15 @@ def operador_fora_de_aspas(texto):
     return None
 
 
-def motivo_do_bloqueio(comando):
+def motivo_do_bloqueio(comando, nome=NOME):
     """None se o comando é uma chamada simples do wrapper; senão o motivo."""
     if "\n" in comando or "\r" in comando:
         return "quebra de linha no comando"
     if "$" in comando or "`" in comando:
         return "$ e crase não são aceitos, nem dentro de aspas"
     texto = comando.strip()
-    if not re.match(rf"{re.escape(NOME)}(\s|$)", texto):
-        return f"o comando precisa começar com {NOME}"
+    if not re.match(rf"{re.escape(nome)}(\s|$)", texto):
+        return f"o comando precisa começar com {nome}"
     try:
         op = operador_fora_de_aspas(texto)
         tokens = shlex.split(texto)
@@ -131,31 +134,31 @@ def motivo_do_bloqueio(comando):
         return "aspas desbalanceadas"
     if op:
         return f"operador de shell fora de aspas: {op}"
-    if tokens[0] != NOME:
-        return f"o primeiro token precisa ser exatamente {NOME}"
+    if tokens[0] != nome:
+        return f"o primeiro token precisa ser exatamente {nome}"
     if "--valida-hook" in tokens[1:]:
         return "--valida-hook não é argumento aceito"
     return None
 
 
-def valida_hook(entrada):
+def valida_hook(entrada, nome=NOME, forma=FORMA):
     try:
         evento = json.loads(entrada)
         if not isinstance(evento, dict):
             raise ValueError
     except ValueError:
-        erro(f"evento ilegível; só é aceito {FORMA}")
+        erro(f"evento ilegível; só é aceito {forma}", nome)
         return 2
     if evento.get("tool_name") != "Bash":
         return 0
     ti = evento.get("tool_input")
     comando = ti.get("command") if isinstance(ti, dict) else None
     if not isinstance(comando, str):
-        erro(f"comando ausente no evento; só é aceito {FORMA}")
+        erro(f"comando ausente no evento; só é aceito {forma}", nome)
         return 2
-    motivo = motivo_do_bloqueio(comando)
+    motivo = motivo_do_bloqueio(comando, nome)
     if motivo:
-        erro(f"comando bloqueado ({motivo}). Forma aceita: {FORMA}")
+        erro(f"comando bloqueado ({motivo}). Forma aceita: {forma}", nome)
         return 2
     return 0
 
@@ -217,10 +220,10 @@ def baixa(url, video, pasta):
     return os.path.basename(baixado)
 
 
-def chama_agy(nome, pergunta, pasta, timeout):
+def chama_agy(pedido, pasta, timeout):
+    """Uma chamada travada do agy em `pasta`; devolve o JSON de um SUCCESS com texto."""
     if not shutil.which("agy"):
         raise Falha("agy não está no PATH (instalador: https://antigravity.google/cli/install.sh)")
-    pedido = PREAMBULO.format(nome=nome, pergunta=pergunta)
     cmd = ["agy", "-p", pedido, "--settings", CONFIG_AGY,
            "--output-format", "json", "--print-timeout", timeout]
     try:
@@ -271,7 +274,8 @@ def executa(args):
             nome = baixa(args.alvo, args.video, pasta)
         else:
             nome = prepara_local(args.alvo, pasta)
-        dados = chama_agy(nome, args.pergunta, pasta, args.timeout)
+        pedido = PREAMBULO.format(nome=nome, pergunta=args.pergunta)
+        dados = chama_agy(pedido, pasta, args.timeout)
     finally:
         shutil.rmtree(pasta, ignore_errors=True)
     print(dados["response"])

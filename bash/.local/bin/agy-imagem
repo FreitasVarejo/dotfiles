@@ -1,0 +1,295 @@
+#!/usr/bin/env python3
+"""agy-imagem: gera ou edita uma imagem com o Antigravity CLI (`agy`).
+
+O Claude Code não gera imagem; o subagente `image-generator` do `agy` gera, e
+deixa o arquivo em `~/.gemini/antigravity-cli/brain/`. Este wrapper chama o
+`agy` numa pasta temporária, confere que o arquivo existe e o copia para o
+destino sem sobrescrever. Só biblioteca padrão.
+
+A trava do `agy`, a chamada dele e o validador do hook são os do `agy-midia`,
+que fica ao lado deste arquivo: uma cópia só.
+"""
+
+import argparse
+import os
+import re
+import runpy
+import shutil
+import sys
+import tempfile
+from urllib.parse import unquote
+
+# realpath: no ~/.local/bin os dois são symlinks do stow.
+MIDIA = runpy.run_path(
+    os.path.join(os.path.dirname(os.path.realpath(__file__)), "agy-midia"),
+    run_name="agy_midia",
+)
+Falha = MIDIA["Falha"]
+
+NOME = "agy-imagem"
+FORMA = f'{NOME} [--original <arquivo>] [--saida <arquivo-ou-pasta>] "<pedido>"'
+EXTENSOES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
+LISTA_EXTENSOES = ", ".join(sorted(EXTENSOES))
+TENTATIVAS = 2
+SEM_CAPACIDADE = re.compile(r"\b503\b|no capacity|sem capacidade", re.IGNORECASE)
+CAMINHO = re.compile(
+    r"(?:file://)?((?:~|(?<![\w.~]))/[^\s\[\]()<>\"'`*]+\.(?:png|jpe?g|gif|webp|bmp))(?![\w])",
+    re.IGNORECASE,
+)
+
+PREAMBULO = (
+    "Use o subagente `image-generator` para {acao}, conforme o pedido abaixo. "
+    "Uma imagem só. Espere o subagente terminar antes de responder. Responda "
+    "com o caminho absoluto do arquivo salvo por ele. Se a geração falhar, "
+    "responda com o erro literal e sem caminho. Não rode comando e não escreva "
+    "arquivo por conta própria.\n\nPedido: {pedido}"
+)
+
+AJUDA = f"""\
+{NOME}: gera ou edita uma imagem com o Antigravity CLI (agy). O pedido e o
+original são enviados ao Google. Cada chamada gasta cota.
+
+Uso:
+  {NOME} [--original <arquivo>] [--saida <arquivo-ou-pasta>] [--timeout 3m] "<pedido>"
+  {NOME} --valida-hook
+
+--original: imagem a editar. A extensão (a do arquivo real, se for symlink)
+precisa ser uma destas: {LISTA_EXTENSOES}. O original não é alterado.
+
+--saida: onde salvar; padrão, a pasta atual. Nada é sobrescrito.
+  pasta que existe: o nome é o que o agy deu; se já houver, ganha -2, -3...
+  arquivo: não pode existir (é conferido antes de gastar cota); a pasta dele
+  precisa existir.
+A extensão é sempre a do formato real do arquivo gerado (o agy entrega JPG),
+sem conversão: --saida foto.png vira foto.jpg, com aviso no stderr, e
+--saida foto vira foto.jpg.
+
+--timeout: limite de cada tentativa do agy (ex.: 90s, 3m); padrão 3m.
+
+Falha de capacidade (HTTP 503) é tentada mais uma vez; outra falha, não. No
+sucesso imprime o caminho final e, por último, uma linha com os tokens e a
+duração somados das tentativas. Na falha, sai diferente de 0 com o motivo no
+stderr.
+
+Modo --valida-hook: hook PreToolUse do Claude Code. Lê o evento JSON no stdin;
+exit 0 libera, exit 2 bloqueia (a mensagem vai ao stderr). Só libera um
+comando que seja UMA chamada de {NOME}, pelas mesmas regras do agy-midia.
+"""
+
+
+def erro(msg):
+    print(f"{NOME}: {msg}", file=sys.stderr)
+
+
+def brain():
+    return os.path.realpath(os.path.expanduser("~/.gemini/antigravity-cli/brain"))
+
+
+def imagens_no_brain():
+    """Realpath das imagens que já estão lá, para só aceitar arquivo desta chamada."""
+    achadas = set()
+    for pasta, _, arquivos in os.walk(brain()):
+        for nome in arquivos:
+            if os.path.splitext(nome)[1].lower() in EXTENSOES:
+                achadas.add(os.path.realpath(os.path.join(pasta, nome)))
+    return achadas
+
+
+def arquivo_gerado(resposta, antes):
+    """O último caminho da resposta que é imagem nova no brain, ou None."""
+    achado = None
+    for m in CAMINHO.finditer(resposta):
+        caminho = m.group(1)
+        if m.group(0).lower().startswith("file://"):
+            caminho = unquote(caminho)
+        real = os.path.realpath(os.path.expanduser(caminho))
+        if not real.startswith(brain() + os.sep) or real in antes:
+            continue
+        # .tempmediaStorage e afins são cópias internas do agy.
+        if any(p.startswith(".") for p in os.path.relpath(real, brain()).split(os.sep)):
+            continue
+        if os.path.splitext(real)[1].lower() not in EXTENSOES:
+            continue
+        if os.path.isfile(real) and os.path.getsize(real) > 0:
+            achado = real
+    return achado
+
+
+def extensoes_do_formato(caminho):
+    """Extensões que dizem a verdade sobre o conteúdo; a primeira é a preferida."""
+    with open(caminho, "rb") as f:
+        inicio = f.read(12)
+    if inicio.startswith(b"\xff\xd8\xff"):
+        return (".jpg", ".jpeg")
+    if inicio.startswith(b"\x89PNG\r\n\x1a\n"):
+        return (".png",)
+    if inicio.startswith(b"RIFF") and inicio[8:] == b"WEBP":
+        return (".webp",)
+    if inicio.startswith((b"GIF87a", b"GIF89a")):
+        return (".gif",)
+    if inicio.startswith(b"BM"):
+        return (".bmp",)
+    raise Falha(f"o arquivo gerado não é uma imagem reconhecida: {caminho}")
+
+
+def confere_saida(saida):
+    """(pasta, None) ou (None, arquivo), antes de gastar cota."""
+    if not saida:
+        raise Falha("--saida vazio")
+    if os.path.isdir(saida):
+        return saida, None
+    if saida.endswith(os.sep):
+        raise Falha(f"a pasta de saída não existe: {saida}")
+    base, ext = os.path.splitext(saida)
+    if ext and ext.lower() not in EXTENSOES:
+        raise Falha(f"--saida precisa ser uma pasta que existe ou um arquivo de imagem: {saida}")
+    if not os.path.isdir(os.path.dirname(saida) or "."):
+        raise Falha(f"a pasta do arquivo de saída não existe: {saida}")
+    # base.jpg também: é o nome que sai quando a extensão pedida não é a real.
+    for caminho in (saida, base + ".jpg"):
+        if os.path.lexists(caminho):
+            raise Falha(f"o destino já existe e não é sobrescrito: {caminho}")
+    return None, saida
+
+
+def cria_copia(origem, destino):
+    """Copia com criação exclusiva; FileExistsError se o destino existe."""
+    with open(origem, "rb") as de, open(destino, "xb") as para:
+        try:
+            shutil.copyfileobj(de, para)
+        except BaseException:
+            os.unlink(destino)
+            raise
+
+
+def salva(gerado, pasta, arquivo):
+    extensoes = extensoes_do_formato(gerado)
+    if pasta:
+        nome = os.path.splitext(os.path.basename(gerado))[0]
+        nome = re.sub(r"_\d{10,}$", "", nome)
+        n = 1
+        while True:
+            sufixo = f"-{n}" if n > 1 else ""
+            destino = os.path.join(pasta, f"{nome}{sufixo}{extensoes[0]}")
+            try:
+                cria_copia(gerado, destino)
+                return destino
+            except FileExistsError:
+                n += 1
+    base, ext = os.path.splitext(arquivo)
+    destino = arquivo
+    if ext.lower() not in extensoes:
+        destino = base + extensoes[0]
+        if ext:
+            erro(f"aviso: o arquivo gerado é {extensoes[0]}, não {ext}; salvo como {destino}")
+    try:
+        cria_copia(gerado, destino)
+    except FileExistsError:
+        raise Falha(f"o destino já existe e não é sobrescrito: {destino}")
+    return destino
+
+
+def prepara_original(original, pasta):
+    real = os.path.realpath(original)
+    if not os.path.isfile(real):
+        raise Falha(f"o original não existe ou não é um arquivo regular: {original}")
+    ext = os.path.splitext(real)[1].lower()
+    if ext not in EXTENSOES:
+        raise Falha(f"extensão recusada no original: {ext or '(sem extensão)'}. "
+                    f"Só imagem é aceita: {LISTA_EXTENSOES}")
+    nome = f"original{ext}"
+    shutil.copyfile(real, os.path.join(pasta, nome))
+    return nome
+
+
+def soma(total, dados):
+    uso = dados.get("usage") or {}
+    for chave, valor in uso.items():
+        if isinstance(valor, (int, float)):
+            total["usage"][chave] = total["usage"].get(chave, 0) + valor
+    duracao = dados.get("duration_seconds")
+    if isinstance(duracao, (int, float)):
+        total["duration_seconds"] = total.get("duration_seconds", 0) + duracao
+
+
+def gera(pedido, pasta, timeout):
+    """(arquivo no brain, tokens e duração somados)."""
+    total = {"usage": {}}
+    for tentativa in range(1, TENTATIVAS + 1):
+        antes = imagens_no_brain()
+        try:
+            dados = MIDIA["chama_agy"](pedido, pasta, timeout)
+        except Falha as e:
+            gasto = f"\n{MIDIA['linha_de_tokens'](total)}" if tentativa > 1 else ""
+            raise Falha(f"{e}{gasto}")
+        soma(total, dados)
+        resposta = dados["response"]
+        gerado = arquivo_gerado(resposta, antes)
+        if gerado:
+            return gerado, total
+        if not SEM_CAPACIDADE.search(resposta):
+            break
+        if tentativa < TENTATIVAS:
+            erro("o agy está sem capacidade; tentando mais uma vez")
+    raise Falha("nenhuma imagem nova foi gerada. Resposta do agy:\n"
+                f"{resposta.strip()[:2000]}\n{MIDIA['linha_de_tokens'](total)}")
+
+
+def executa(args):
+    if not args.pedido or not args.pedido.strip():
+        raise Falha(f"faltou o pedido. Uso: {FORMA}")
+    MIDIA["segundos"](args.timeout)
+    destino_pasta, destino_arquivo = confere_saida(args.saida)
+    pasta = tempfile.mkdtemp(prefix="agy-imagem-")
+    try:
+        if args.original is None:
+            acao = "gerar uma imagem"
+        else:
+            nome = prepara_original(args.original, pasta)
+            acao = f"editar a imagem `{nome}` desta pasta"
+        pedido = PREAMBULO.format(acao=acao, pedido=args.pedido)
+        gerado, total = gera(pedido, pasta, args.timeout)
+    finally:
+        shutil.rmtree(pasta, ignore_errors=True)
+    try:
+        final = salva(gerado, destino_pasta, destino_arquivo)
+    except (OSError, Falha) as e:
+        raise Falha(f"a imagem foi gerada mas não foi salva: {e}\nEla está em {gerado}")
+    print(os.path.abspath(final))
+    print(MIDIA["linha_de_tokens"](total))
+
+
+def main(argv):
+    p = argparse.ArgumentParser(prog=NOME, usage=argparse.SUPPRESS, add_help=False,
+                                allow_abbrev=False)
+    p.add_argument("-h", "--help", action="store_true")
+    p.add_argument("--original")
+    p.add_argument("--saida")
+    p.add_argument("--timeout", default="3m")
+    p.add_argument("--valida-hook", action="store_true")
+    p.add_argument("pedido", nargs="?")
+    try:
+        args = p.parse_args(argv)
+    except SystemExit:
+        erro(f"argumentos inválidos. Uso: {FORMA}")
+        return 2
+    if args.help:
+        print(AJUDA, end="")
+        return 0
+    if args.valida_hook:
+        if args.pedido is not None or args.original is not None or args.saida is not None:
+            erro("--valida-hook não leva outros argumentos")
+            return 2
+        return MIDIA["valida_hook"](sys.stdin.read(), NOME, FORMA)
+    if args.saida is None:
+        args.saida = "."
+    try:
+        executa(args)
+    except (Falha, OSError) as e:
+        erro(str(e))
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
