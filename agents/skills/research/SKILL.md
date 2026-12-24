@@ -1,6 +1,6 @@
 ---
 name: research
-description: Guarda e reaproveita pesquisa no vault do Obsidian. Antes de pesquisar um assunto (busca na web, deep research ou leitura do disco), consulta o que já foi respondido em ~/ObsidianVault/research/; ao terminar o assunto, grava o bruto e a nota com `triagem: pendente`, sem esperar OK, e a triagem roteia depois cada pergunta aberta (decidida, task ou descartada). Use sempre que a conversa for pesquisar algo ou acabar de pesquisar, quando chegar um relatório de deep research, quando o dono mandar triar uma pesquisa pendente ou fizer uma pergunta que cruza pesquisas, ou quando perguntar se já pesquisou um assunto — mesmo que ele não diga "skill" nem "research".
+description: Guarda e reaproveita pesquisa no vault do Obsidian. Antes de pesquisar um assunto (busca na web, deep research ou leitura do disco), consulta o que já foi respondido em ~/ObsidianVault/research/; ao terminar o assunto, grava o bruto e a nota com `triagem: pendente`, sem esperar OK, e a triagem roteia depois cada pergunta aberta (decidida, task ou descartada). Use sempre que a conversa for pesquisar algo ou acabar de pesquisar, quando o dono pedir uma pesquisa profunda (deep research), quando chegar um relatório de uma, quando o dono mandar triar uma pesquisa pendente ou fizer uma pergunta que cruza pesquisas, ou quando perguntar se já pesquisou um assunto — mesmo que ele não diga "skill" nem "research".
 metadata:
   surfaces: "code,web"
 ---
@@ -39,8 +39,12 @@ despacha o subagente `coletor-web` e deixa o `WebSearch` e o `WebFetch` com
 ele. Frentes independentes vão uma por subagente, em paralelo. O pedido leva a
 pergunta, o que a consulta já achou e o que falta.
 
-**Deep research leva o que já se sabe.** Quando a pesquisa vai para deep
-research, o prompt carrega a conclusão vigente das notas que a consulta achou e
+**Pesquisa profunda** (o dono pede "deep research" ou "pesquisa profunda") tem
+processo próprio no Claude Code: leia `references/profunda.md` antes de
+despachar o primeiro coletor. Só o dono a pede; você pode sugeri-la numa linha.
+
+**Deep research de fora leva o que já se sabe.** Quando a pesquisa vai para o
+deep research de outra ferramenta, o prompt carrega a conclusão vigente das notas que a consulta achou e
 avisa a ferramenta de que ela não tem acesso ao vault.
 
 O relatório que volta é o bruto da rodada. A conclusão e a triagem são da
