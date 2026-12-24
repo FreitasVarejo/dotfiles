@@ -8,8 +8,8 @@ URLs e MCPs negados e devolve só a resposta dele. Só biblioteca padrão.
 O modo `--valida-hook` é o hook PreToolUse do subagente `perceptor`: só deixa
 passar uma chamada simples deste mesmo wrapper.
 
-O `agy-imagem`, ao lado, carrega este arquivo e usa o validador e a chamada do
-`agy` daqui.
+O `agy-imagem` e o `agy-busca`, ao lado, carregam este arquivo e usam o
+validador e a chamada do `agy` daqui.
 """
 
 import argparse
@@ -220,12 +220,16 @@ def baixa(url, video, pasta):
     return os.path.basename(baixado)
 
 
-def chama_agy(pedido, pasta, timeout):
+def chama_agy(pedido, pasta, timeout, modelo=None, esquema=None):
     """Uma chamada travada do agy em `pasta`; devolve o JSON de um SUCCESS com texto."""
     if not shutil.which("agy"):
         raise Falha("agy não está no PATH (instalador: https://antigravity.google/cli/install.sh)")
     cmd = ["agy", "-p", pedido, "--settings", CONFIG_AGY,
            "--output-format", "json", "--print-timeout", timeout]
+    if modelo:
+        cmd += ["--model", modelo]
+    if esquema:
+        cmd += ["--json-schema", esquema]
     try:
         r = subprocess.run(cmd, cwd=pasta, stdin=subprocess.DEVNULL,
                            capture_output=True, text=True,

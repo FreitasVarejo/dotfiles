@@ -38,6 +38,7 @@ Rode `opencode debug config` e `opencode debug agents` e compare com o que o rep
 - Em `permissions`, o bloco do repo está inteiro, contíguo e no FIM da lista, na ordem do `config.json`. O que o computador tem a mais antes dele não é falha.
 - Em `policies`, cada entrada do `deny.json` aparece traduzida como `tool.use` com `deny` (caminho vira `read:*...` ou `edit:*...`, shell vira `shell:...`), mais a do canário.
 - Os agentes `auditor`, `coletor-web`, `explore` e `implementador` existem com `mode` de subagente. A cor é `#RRGGBB`. O `model` bate com `<config>/modelos.json` quando o arquivo existe e a chave do subagente (`opus`, `sonnet`, `haiku`) está nele; para `model: inherit` não há `model`.
+- O `coletor-web` não tem regra de `shell` com `allow` nem `ask` (a chave `opencode-sem` dele).
 - O `auditor` tem a regra de negar tudo (`*` com `deny`) antes das regras que devolvem `read`, `grep`, `glob` e `shell`, e não devolve `edit`.
 
 ## 5. Skills

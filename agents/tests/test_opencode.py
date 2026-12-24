@@ -625,6 +625,42 @@ class Subagentes(Fixture):
             {"action": "edit", "resource": "*", "effect": "deny"},
         ])
 
+    def test_opencode_sem_tira_a_acao_de_tools_sem_allow_nem_ask(self):
+        write(self.pkg / "subagents" / "auditor.md", AUDITOR.replace("color:", "opencode-sem: Bash\ncolor:"))
+        self.assertEqual(self.perms("auditor"), [
+            {"action": "*", "resource": "*", "effect": "deny"},
+            {"action": "read", "resource": "*", "effect": "allow"},
+            {"action": "grep", "resource": "*", "effect": "allow"},
+            {"action": "external_directory", "resource": "*", "effect": "ask"},
+        ])
+
+    def test_opencode_sem_que_esvazia_tools_continua_negando_tudo(self):
+        write(self.pkg / "subagents" / "auditor.md",
+              AUDITOR.replace("color:", "opencode-sem: Read, Grep, Bash\ncolor:"))
+        self.assertEqual(self.perms("auditor"), [
+            {"action": "*", "resource": "*", "effect": "deny"},
+            {"action": "external_directory", "resource": "*", "effect": "ask"},
+        ])
+
+    def test_opencode_sem_sem_tools_vira_deny_sem_repetir_o_disallowed(self):
+        write(self.pkg / "subagents" / "Implementador.md",
+              IMPLEMENTADOR.replace("color:", "opencode-sem:\n  - Bash\n  - Write\ncolor:"))
+        self.assertEqual(self.perms("implementador"), [
+            {"action": "subagent", "resource": "*", "effect": "deny"},
+            {"action": "edit", "resource": "*", "effect": "deny"},
+            {"action": "shell", "resource": "*", "effect": "deny"},
+        ])
+
+    def test_opencode_sem_errado_e_erro_do_repo(self):
+        # sem tradução; fora de `tools` (engano de digitação); vazio
+        for value, needle in (("Teleport", "Teleport"), ("WebFetch", "WebFetch"), ("", "opencode-sem")):
+            write(self.pkg / "subagents" / "auditor.md",
+                  AUDITOR.replace("color:", "opencode-sem: %s\ncolor:" % value))
+            out = self.run_cfg("opencode-apply")
+            self.assertEqual(out.returncode, 2, value)
+            self.assertIn(needle, out.stderr)
+            self.assertFalse((self.cfg / "agents").exists())
+
     def test_traducao_dos_nomes(self):
         names = "Read, Grep, Glob, Bash, Edit, Write, NotebookEdit, WebFetch, WebSearch, Agent, Skill, TodoWrite"
         write(self.pkg / "subagents" / "todos.md", AUDITOR.replace("Read, Grep, Bash", names))
@@ -794,6 +830,14 @@ class PacoteReal(unittest.TestCase):
             keys = {l.split(":")[0] for l in front.splitlines() if l and not l.startswith(" ")}
             self.assertLessEqual(keys, {"description", "mode", "model", "color", "permissions"}, path.name)
             self.assertIn("mode: subagent", front)
+
+    def test_o_coletor_web_nao_leva_shell_para_o_opencode(self):
+        # o OpenCode não leva o hook do frontmatter, que é o que prende o Bash ao agy-busca
+        self.apply()
+        front = (self.tmp / "oc" / "agents" / "coletor-web.md").read_text(encoding="utf-8").split("---\n")[1]
+        perms = [json.loads(l[4:]) for l in front.splitlines() if l.startswith("  - {")]
+        self.assertEqual(perms[0], {"action": "*", "resource": "*", "effect": "deny"})
+        self.assertEqual([p for p in perms if p["action"] in ("shell", "*") and p["effect"] != "deny"], [])
 
     def test_o_fragmento_do_repo_traz_o_canario_e_o_share(self):
         data = json.loads((PKG / "opencode" / "config.json").read_text(encoding="utf-8"))

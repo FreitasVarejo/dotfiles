@@ -41,7 +41,9 @@ o fecha pela chave `agent` do opencode.json.
 O alvo `opencode` (ADR 0046) mescla share, experimental, agent, instructions, permissions e policies no
 opencode.json do diretório de config, mescla plugins, keybinds e tabs (de opencode/cli.json,
 quando existe) no cli.json do TUI dele e GERA agents/*.md (de subagents/) e commands/*.md
-(das skills) nele. Só age onde há OpenCode 2.x: quem decide é o lib.sh, não este script.
+(das skills) nele. No frontmatter de um subagente, `opencode-sem` (nomes como em `tools`) é o
+que o OpenCode não recebe dele: a ação sai do que `tools` devolve ou, sem `tools`, entra negada. Só age onde há OpenCode 2.x:
+quem decide é o lib.sh, não este script.
 """
 
 import copy
@@ -927,6 +929,9 @@ def generated_agents(pkg_dir, config_dir, default, models):
             raise repo_error("%s: o id '%s' já vem de outro subagente" % (src, agent_id))
         tools = tool_names(data, "tools", src)
         disallowed = tool_names(data, "disallowedTools", src)
+        # `opencode-sem`: o que o agente tem no Claude Code e o OpenCode não entrega (lá não
+        # roda o hook do frontmatter que prenderia a ferramenta)
+        without = tool_names(data, "opencode-sem", src)
         front = ["description: " + jline(required_text(data, "description", src)), "mode: subagent"]
         model = data.get("model")
         if model is not None and not isinstance(model, str):
@@ -941,11 +946,18 @@ def generated_agents(pkg_dir, config_dir, default, models):
             if color not in CLAUDE_COLORS:
                 raise repo_error("%s: color %r fora do mapa (%s)" % (src, color, ", ".join(CLAUDE_COLORS)))
             front.append("color: " + jline(CLAUDE_COLORS[color]))
-        perms = subagent_permissions(
-            tool_actions(tools, "tools", src) if tools else None,
-            tool_actions(disallowed, "disallowedTools", src) if disallowed else None,
-            default,
-        )
+        allowed = tool_actions(tools, "tools", src) if tools else None
+        denied = tool_actions(disallowed, "disallowedTools", src) if disallowed else []
+        if without:
+            removed = tool_actions(without, "opencode-sem", src)
+            if tools is None:
+                denied += [a for a in removed if a not in denied]
+            else:
+                outside = [n for n in without if n not in tools]
+                if outside:
+                    raise repo_error("%s: 'opencode-sem' lista %r, que não está em 'tools'" % (src, outside[0]))
+                allowed = [a for a in allowed if a not in removed]
+        perms = subagent_permissions(allowed, denied, default)
         if perms:
             front.append("permissions:")
             front += ["  - " + json.dumps(r, ensure_ascii=False) for r in perms]
