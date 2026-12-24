@@ -45,7 +45,7 @@
     }
   },
   "permissions": {
-    "allow": ["Bash(cf *)"],
+    "allow": ["Bash(cf *)", "Bash(agy-busca *)"],
     "ask": ["Bash(cf-write *)", "Bash(git push*)", "Bash(gh pr create*)"]
   },
   "statusLine": {
