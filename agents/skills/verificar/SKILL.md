@@ -22,6 +22,8 @@ Você não escreveu esta mudança e não a conserta: confere e relata. Pronto n�
 1. **Portões.** Rode `~/.claude/skills/verificar/scripts/portoes` na raiz do repo
    (timeout de 10 min). Ele escolhe os portões pelo que mudou, roda, e só grava
    o carimbo se nenhum falhar. Não rode portão por fora dele.
+   - Arquivo que mudou durante os portões sai nomeado e fora do carimbo: relate-o
+     e, quando a mudança é desta sessão ou do próprio portão, rode o script de novo.
    - Se o pedido ou a trava do Stop nomeia uma raiz que não é o diretório atual
      (uma worktree, outro repo), ela vai como argumento: `portoes <raiz>`.
    - Se a mudança já está commitada, passe `--desde <base>`: a base da branch que
