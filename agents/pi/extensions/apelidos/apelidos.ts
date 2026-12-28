@@ -47,6 +47,11 @@ function spent(entry: Entry): [string, Usage] | undefined {
   return undefined
 }
 
+/** O custo da sessão em dólares, o mesmo total do `/usage`; a extensão `rodape` o mostra. */
+export function custoDaSessao(entries: readonly Entry[]): number {
+  return entries.reduce((total, entry) => total + (spent(entry)?.[1].cost.total ?? 0), 0)
+}
+
 /** O texto do `/usage`: tokens e custo da sessão, por modelo. */
 export function usageReport(entries: readonly Entry[]): string {
   const total = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 }

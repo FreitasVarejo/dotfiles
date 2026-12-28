@@ -128,6 +128,9 @@ the repo declares; whatever the machine added stays.
   for is an extension: `extensions/teclas/`.
   `extensions/historico/` records the prompts and searches them (its header says how it opens); the
   file and the list are `comum/historico.ts`'s: `~/dotfiles/agents/tests/test_pi_historico.py`.
+  `extensions/rodape/` replaces pi's footer with the line of `statusline/claude-statusline`, fed the
+  JSON Claude Code would pipe it; what only pi knows is appended by the extension, never by the
+  script: `~/dotfiles/agents/tests/test_pi_rodape.py`.
   The servers of `mcp/` are merged into pi's `mcp.json` (a server with a Claude-only key stays out):
   only the keys the repo declares are compared and replaced, so what `/mcp` saves in an entry stays.
 - `bateria/`: the cross-CLI cohesion battery, run by hand against real models (it spends quota).
