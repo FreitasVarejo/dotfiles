@@ -5,10 +5,11 @@ paths:
 
 # The `agents/` package
 
-Serves Claude Code (personal machines), Cursor CLI (work WSL) and OpenCode (work WSL, notebook); Claude Code
-comes first (ADRs 0027 and 0046 in `~/ObsidianVault/projects/workflow-ia/decisoes/`, ADR 0024
-in its `supersedidas/`). OpenCode is served only by files the setup generates or merges from
-the same sources, and no file Claude Code or Cursor read changes for it. Not stowed: every
+Serves Claude Code (personal machines), Cursor CLI (work WSL), OpenCode (work WSL, notebook) and
+pi (notebook); Claude Code comes first (ADRs 0027, 0046 and 0054 in
+`~/ObsidianVault/projects/workflow-ia/decisoes/`, ADR 0024 in its `supersedidas/`). OpenCode and pi
+are served only by files the setup generates, merges or links from the same sources, and no file
+Claude Code or Cursor read changes for them. Not stowed: every
 target is a file the agents also write, so the setup hook links or merges instead
 (`agents/hooks/lib.sh` says where each agent reads from). Merges only add or update what
 the repo declares; whatever the machine added stays.
@@ -97,6 +98,12 @@ the repo declares; whatever the machine added stays.
   marker line; one without it is never touched. A tool name, `color` or `model` the
   translation does not know is a repo error: extend its map, never drop the entry.
   `modelos.json` is per machine and never enters the repo.
+- `pi/`: only what pi reads (ADR 0054). The setup and the check act only where `pi` is installed.
+  `extensions/<nome>/` are pi extensions (`index.ts`), one symlink per directory under
+  `<pi config>/extensions/`. The tested version is `PI_TESTED_VERSION` in
+  `~/dotfiles/agents/hooks/lib.sh`: another one warns and never blocks. Take every pi API from the
+  docs shipped with the installed version, never from memory. Tests run with a temporary
+  `PI_CODING_AGENT_DIR` and never touch `~/.pi`: `~/dotfiles/agents/tests/test_pi_setup.py`.
 - `bateria/`: the cross-CLI cohesion battery, run by hand against real models (it spends quota).
   `~/dotfiles/agents/bateria/bateria --help` has the syntax and where it writes; `normaliza.py` turns
   each CLI's stream into common events and `cenarios.py` holds the scenarios. Never in `precommit.sh`

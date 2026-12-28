@@ -71,6 +71,17 @@ OPENCODE_CONFIG_DIR="${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/op
 # shellcheck disable=SC2034  # consumido pelos hooks via source
 OPENCODE_MODELS_FILE="$OPENCODE_CONFIG_DIR/modelos.json"
 
+# pi (ADR 0054): só onde está instalado. Nada aqui espelha o $HOME: o setup liga cada
+# diretório de pi/extensions/ em <config do pi>/extensions/. A config é o PI_CODING_AGENT_DIR
+# do próprio pi, ou ~/.pi/agent; o "~" no começo da variável é expandido como o pi faz.
+AGENTS_PI_DIR="$AGENTS_PKG_DIR/pi"
+AGENTS_PI_EXTENSIONS_DIR="$AGENTS_PI_DIR/extensions"
+PI_AGENT_DIR="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"
+PI_AGENT_DIR="${PI_AGENT_DIR/#\~/$HOME}"
+# A versão do pi em que o alvo é testado. Outra versão é aviso, nunca bloqueio.
+# shellcheck disable=SC2034  # consumido pelos hooks via source
+PI_TESTED_VERSION="1.12.0"
+
 # Config de MCP de escopo user de cada agente. A do Claude Code é lida direto,
 # e não pela saída de `claude mcp list`, por dois motivos: o `list` imprime nome
 # e status, nunca a CONFIGURAÇÃO (respondia "existe?" mas não "está em dia?"), e
@@ -215,6 +226,29 @@ opencode_plugin_links() {
   local d
   for d in "$AGENTS_OPENCODE_PLUGINS_DIR"/*/; do
     [[ -d "$d" ]] && printf '%s\t%s\n' "${d%/}" "$OPENCODE_CONFIG_DIR/plugins/$(basename "$d")"
+  done
+  return 0
+}
+
+# pi_version — o X.Y.Z de `pi --version`; vazio sem pi ou sem X.Y.Z na saída. Na instalação
+# gerenciada, toda partida do pi, esta inclusive, pega o lock de update e apaga o que sobrou em
+# install/staging: é a faxina dele, e o launcher não deixa desligar.
+pi_version() {
+  command -v pi &>/dev/null || return 0
+  pi --version 2>/dev/null | head -n1 | grep -oE '^[0-9]+\.[0-9]+\.[0-9]+'
+}
+
+# points_into_pi_extensions <symlink> — idem points_into_instructions, para pi/extensions/.
+points_into_pi_extensions() {
+  [[ "$(link_target "$1")" == "$AGENTS_PI_EXTENSIONS_DIR"/* ]]
+}
+
+# pi_extension_links — "<fonte>\t<destino>" para cada diretório de pi/extensions/. O pi
+# descobre `extensions/<nome>/index.ts`, e o link para diretório vale como diretório.
+pi_extension_links() {
+  local d
+  for d in "$AGENTS_PI_EXTENSIONS_DIR"/*/; do
+    [[ -d "$d" ]] && printf '%s\t%s\n' "${d%/}" "$PI_AGENT_DIR/extensions/$(basename "$d")"
   done
   return 0
 }

@@ -36,9 +36,10 @@ class Base(unittest.TestCase):
         path.chmod(0o755)
 
     def env(self, with_opencode=True):
-        # sem `claude` no PATH: o setup não registra MCP nem mexe no settings do HOME temporário
+        # sem `claude` no PATH: o setup não registra MCP nem mexe no settings do HOME temporário.
+        # Sem `pi`: o alvo dele é de test_pi_setup.py, e o `pi` de verdade mexe na própria instalação.
         dirs = [d for d in os.environ["PATH"].split(":") if d and not os.path.exists(os.path.join(d, "claude"))
-                and not os.path.exists(os.path.join(d, "opencode"))]
+                and not os.path.exists(os.path.join(d, "opencode")) and not os.path.exists(os.path.join(d, "pi"))]
         path = ":".join(([str(self.fake)] if with_opencode else []) + dirs)
         env = {k: v for k, v in os.environ.items() if k not in ("XDG_CONFIG_HOME", "OPENCODE_CONFIG_DIR")}
         env.update(HOME=str(self.home), PATH=path, OPENCODE_CONFIG_DIR=str(self.cfg), AGENTS_MACHINE="wsl-trabalho")
