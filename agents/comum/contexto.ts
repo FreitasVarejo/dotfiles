@@ -9,8 +9,11 @@
 // - o `CLAUDE.local.md` ao lado de cada `CLAUDE.md`, logo depois dele e com os mesmos `@imports`: é onde
 //   os ponteiros pessoais de um repo cujo `AGENTS.md` é do time moram, fora do git. Como no Claude Code,
 //   só o da pasta da cadeia: num worktree o arquivo não existe (está fora do git) e não se busca no clone principal.
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
+import { dirname, join, relative, resolve, sep } from "node:path"
+import { globToRegExp, inside, realOr } from "./caminhos.ts"
+
+export { globToRegExp, inside, realOr }
 
 /** Uma peça de contexto. A chave é `[a-z0-9][a-z0-9._-]*`, o que o `instructions.entry` do OpenCode aceita. */
 export type Entry = { key: string; value: string }
@@ -35,19 +38,6 @@ function isDir(path: string): boolean {
     return statSync(path).isDirectory()
   } catch {
     return false
-  }
-}
-
-export function inside(parent: string, child: string): boolean {
-  const rel = relative(parent, child)
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel))
-}
-
-export function realOr(path: string): string {
-  try {
-    return realpathSync(path)
-  } catch {
-    return resolve(path)
   }
 }
 
@@ -204,45 +194,6 @@ export function loadAlwaysRules(root: string): { file: string; body: string }[] 
     .filter(({ file, name, text }) => !parseRule(file, name, text))
     .map(({ file, text }) => ({ file, body: text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "").trim() }))
     .filter((rule) => rule.body !== "")
-}
-
-/** Glob no estilo do `paths:` do Claude Code: `**`, `*`, `?`, `{a,b}` e `[abc]`, relativo à raiz do projeto. */
-export function globToRegExp(glob: string): RegExp {
-  let g = glob.replace(/^\.\//, "").replace(/^\//, "")
-  if (g.endsWith("/")) g += "**"
-  let out = ""
-  let braces = 0
-  for (let i = 0; i < g.length; i++) {
-    const ch = g[i]
-    if (ch === "*") {
-      if (g[i + 1] === "*") {
-        if (g[i + 2] === "/") {
-          out += "(?:.*/)?"
-          i += 2
-        } else {
-          out += ".*"
-          i += 1
-        }
-      } else out += "[^/]*"
-    } else if (ch === "?") out += "[^/]"
-    else if (ch === "{") {
-      braces++
-      out += "(?:"
-    } else if (ch === "}" && braces > 0) {
-      braces--
-      out += ")"
-    } else if (ch === "," && braces > 0) out += "|"
-    else if (ch === "[") {
-      const end = g.indexOf("]", i + 2)
-      if (end < 0) out += "\\["
-      else {
-        const cls = g.slice(i + 1, end)
-        out += "[" + (cls.startsWith("!") ? "^" + cls.slice(1) : cls).replace(/\\/g, "\\\\") + "]"
-        i = end
-      }
-    } else out += ch.replace(/[.+^$()|\\/]/g, "\\$&")
-  }
-  return new RegExp("^" + out + "$")
 }
 
 export function ruleMatches(rule: Rule, relPath: string): boolean {

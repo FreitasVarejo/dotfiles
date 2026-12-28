@@ -21,7 +21,8 @@ the repo declares; whatever the machine added stays.
 - `permissions/deny.json`: what no agent may read or run, and which subagents Claude
   Code may not spawn, merged into each present agent's `permissions.deny`; for OpenCode
   it is translated into `policies`, never into `permissions` (ADR 0046). Which category
-  reaches which agent: the docstring of `~/dotfiles/agents/hooks/agent_config.py`.
+  reaches which agent: the docstring of `~/dotfiles/agents/hooks/agent_config.py`. pi has no
+  permission system to merge into: `pi/extensions/travas/` applies the file on each tool call.
 - `travas/`: one script per trava plus `travas.json` in Claude Code's `hooks` format
   (ADR 0028). A trava is for a rule whose breach is irreparable and cheap to detect;
   for a use the owner approves case by case it answers `ask` instead of `deny`.
@@ -65,7 +66,8 @@ the repo declares; whatever the machine added stays.
   its `.ts` by relative path, never a generated copy:
   `~/dotfiles/agents/tests/test_pi_pasta_comum.py`. `travas.py` runs `travas/` by `travas.json`
   and answers a denial and a question apart, for each harness to decide what a question becomes
-  (its docstring says how to load it): `~/dotfiles/agents/tests/test_comum_travas.py`.
+  (its docstring says how to load it): `~/dotfiles/agents/tests/test_comum_travas.py`. `caminhos.ts`
+  matches a path against a glob, symlinks included, and reads `permissions/deny.json`.
 - `opencode/`: only what OpenCode reads (ADR 0046). `config.json` is the fragment merged
   into its `opencode.json` (`share`, `experimental`, `agent`, `permissions`, `policies`; each key
   merges only what the file declares; `agent` closes OpenCode's built-in `General` subagent, which
@@ -120,9 +122,11 @@ the repo declares; whatever the machine added stays.
   `apelidos.ts`, free of the pi package: `~/dotfiles/agents/tests/test_pi_apelidos.py`.
   The servers of `mcp/` are merged into pi's `mcp.json` (a server with a Claude-only key stays out):
   only the keys the repo declares are compared and replaced, so what `/mcp` saves in an entry stays.
-  `extensions/travas/` runs `travas/` in pi (its header says on which events): `index.ts` is glue and
-  `adaptador.py` translates the pi event into Claude Code's hook JSON and hands it to `comum/travas.py`:
-  `~/dotfiles/agents/tests/test_pi_travas.py`.
+  `extensions/travas/` is pi's permissions and travas (its header says on which events): `regras.ts`
+  decides what bars and what asks, from `permissions/deny.json` and the `permissions.ask` of
+  `settings/claude.json`, never from a second list; `index.ts` is glue; `adaptador.py` reads a shell
+  command through `travas/comando.py`, translates the pi event into Claude Code's hook JSON and hands it
+  to `comum/travas.py`: `~/dotfiles/agents/tests/test_pi_travas.py`.
 - `bateria/`: the cross-CLI cohesion battery, run by hand against real models (it spends quota).
   `~/dotfiles/agents/bateria/bateria --help` has the syntax and where it writes; `normaliza.py` turns
   each CLI's stream into common events and `cenarios.py` holds the scenarios. Never in `precommit.sh`

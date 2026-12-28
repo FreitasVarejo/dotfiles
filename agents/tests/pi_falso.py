@@ -151,6 +151,22 @@ class Rpc:
             antes.append(data)
         raise AssertionError("o pi saiu sem responder a %s: %s" % (tipo, antes[-3:]))
 
+    def conversa(self, message, responde):
+        """Manda o prompt e lê até o `pi` assentar, respondendo cada diálogo com `responde(pedido)` (a chave
+        `confirmed`, `value` ou `cancelled` do protocolo). Devolve os diálogos que apareceram."""
+        self.manda("prompt", message=message)
+        dialogos = []
+        for line in self.proc.stdout:
+            data = json.loads(line)
+            if data.get("type") == "extension_ui_request" and data.get("method") in ("confirm", "select", "input"):
+                dialogos.append(data)
+                answer = {"type": "extension_ui_response", "id": data["id"], **responde(data)}
+                self.proc.stdin.write(json.dumps(answer) + "\n")
+                self.proc.stdin.flush()
+            elif data.get("type") == "agent_settled":
+                return dialogos
+        raise AssertionError("o pi saiu no meio da conversa, depois de %s" % dialogos)
+
     def fecha(self):
         self.prazo.cancel()
         self.proc.kill()

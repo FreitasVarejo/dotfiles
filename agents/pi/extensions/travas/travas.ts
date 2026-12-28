@@ -4,6 +4,7 @@ import { spawn } from "node:child_process"
 import { realpathSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import type { Command } from "./regras.ts"
 
 /** O pedido ao `adaptador.py`; o que cada campo quer dizer está no docstring dele. */
 export type Request = {
@@ -54,6 +55,13 @@ export function adapter(args: string[], request: unknown, timeout: number, signa
     })
     child.stdin?.end(JSON.stringify(request))
   })
+}
+
+/** Os comandos simples de um Bash, para as regras de permissão; rejeita quando não dá para ler. */
+export async function commands(command: string, cwd: string, signal?: AbortSignal): Promise<Command[]> {
+  const answer = (await adapter(["comandos"], { command, cwd }, 30_000, signal)) as { comandos?: unknown }
+  if (!Array.isArray(answer.comandos)) throw new Error("o adaptador das travas não leu o comando")
+  return answer.comandos as Command[]
 }
 
 /** Pergunta às travas. Falha do adaptador vira resposta vazia: a trava que falha não barra (ADR 0027). */
