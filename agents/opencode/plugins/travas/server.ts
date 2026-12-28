@@ -1,7 +1,7 @@
 // Plugin de servidor `travas`: leva ao OpenCode as travas de `agents/travas/` (ADR 0028).
-// Só cola: a tradução do evento do OpenCode para o JSON de hook do Claude Code e o despacho pelo
-// `travas.json` estão em `adaptador.py`, que `travas.ts` chama. Aqui ficam os ganchos e o que é
-// estado de sessão.
+// Só cola: a tradução do evento do OpenCode para o JSON de hook do Claude Code está em `adaptador.py`, que
+// `travas.ts` chama, e o despacho pelo `travas.json` no miolo comum, `agents/comum/travas.py`. Aqui ficam os
+// ganchos e o que é estado de sessão.
 //
 // - `execute.before`: a trava que recusa (`tasks-so-pelo-freitask`) faz a chamada falhar com o motivo
 //   dela como erro da ferramenta, que é o texto que o modelo lê; as que só anotam (a verificação)

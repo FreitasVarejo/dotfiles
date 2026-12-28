@@ -57,11 +57,13 @@ the repo declares; whatever the machine added stays.
   gets the same two files through `instructions` in its `opencode.json`, by absolute path.
 - `subagents/<nome>.md` → `~/.claude/agents/<nome>.md`, one symlink per file. Overriding
   a built-in by `name`: the Claude Code docs, sub-agents page.
-- `comum/`: the logic OpenCode and pi both load, each harness keeping a thin layer of its own
-  over it. Nothing there depends on a harness package, and Claude Code reads none of it. It stays
-  out of `opencode/plugins/`, where the setup links every directory as a plugin. A pi extension
-  imports its `.ts` by relative path, never a generated copy:
-  `~/dotfiles/agents/tests/test_pi_pasta_comum.py`.
+- `comum/`: what OpenCode and pi load alike, each keeping a thin layer of its own over it.
+  Nothing there depends on a harness package, and Claude Code reads none of it. It stays out of
+  `opencode/plugins/`, where the setup links every directory as a plugin. A pi extension imports
+  its `.ts` by relative path, never a generated copy:
+  `~/dotfiles/agents/tests/test_pi_pasta_comum.py`. `travas.py` runs `travas/` by `travas.json`
+  and answers a denial and a question apart, for each harness to decide what a question becomes
+  (its docstring says how to load it): `~/dotfiles/agents/tests/test_comum_travas.py`.
 - `opencode/`: only what OpenCode reads (ADR 0046). `config.json` is the fragment merged
   into its `opencode.json` (`share`, `experimental`, `agent`, `permissions`, `policies`; each key
   merges only what the file declares; `agent` closes OpenCode's built-in `General` subagent, which
@@ -78,9 +80,9 @@ the repo declares; whatever the machine added stays.
   holds only what is OpenCode's, free of the OpenCode package so
   `~/dotfiles/agents/tests/test_opencode_contexto.py` runs it under Node.
   `plugins/travas/` is the server plugin that runs `travas/` in OpenCode: `server.ts` is only
-  glue and `adaptador.py` translates the OpenCode event into Claude Code's hook JSON and
-  dispatches by `travas.json` (its docstring says how); the tests are
-  `~/dotfiles/agents/tests/test_opencode_travas.py`. It also turns `${CLAUDE_SESSION_ID}`
+  glue and `adaptador.py` translates the OpenCode event into Claude Code's hook JSON, hands it
+  to `comum/travas.py` and turns a question into a refusal (its docstring says how); the tests
+  are `~/dotfiles/agents/tests/test_opencode_travas.py`. It also turns `${CLAUDE_SESSION_ID}`
   in skills into the shell variable OpenCode sets, so a skill keeps one text for both
   agents. `plugins/claude-ui/` is the TUI plugin with the footer (the trava strip),
   the line above the prompt with the time the last answer ended, `/permissions` and `ctrl+r`
