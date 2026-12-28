@@ -7,8 +7,9 @@
 # ~/.claude/skills), espelho das skills `web` no claude.ai, MCP servers de mcp/, o deny de
 # permissions/deny.json em cada agente presente, o settings/claude.json, as
 # travas de travas/, as instruções de usuário de instructions/ e os subagentes
-# de subagents/ no Claude Code, o `excalidraw` no PATH (aviso), e o alvo opencode
-# (opencode.json, arquivos gerados, comandos e plugins linkados) onde há OpenCode 2.x.
+# de subagents/ no Claude Code, o `excalidraw` no PATH (aviso), o alvo opencode
+# (opencode.json, arquivos gerados, comandos e plugins linkados) onde há OpenCode 2.x, e o
+# alvo pi (extensões linkadas, settings.json, mcp.json e a versão testada) onde há pi.
 
 DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=../../lib/common.sh
@@ -36,6 +37,28 @@ elif [[ -n "$OC_VER" ]]; then
 else
   log_optional "OpenCode não encontrado: o alvo opencode se omite."
 fi
+PI_VER=$(pi_version)
+if [[ -n "$PI_VER" ]]; then
+  log_success "pi encontrado: $PI_VER ($(command -v pi))"
+else
+  log_optional "pi não encontrado: o alvo pi se omite."
+fi
+
+# report_link <fonte> <destino> — o symlink que o setup.sh cria para um agente: faltar é
+# vermelho, arquivo real no lugar é aviso.
+report_link() {
+  local src="$1" dest="$2"
+  if [[ -L "$dest" && "$(readlink -f "$dest")" == "$src" ]]; then
+    log_success "${dest/#$HOME/\~} -> ${src/#$HOME/\~}"
+  elif [[ -e "$dest" && ! -L "$dest" ]]; then
+    log_warn "${dest/#$HOME/\~} é arquivo real; ${src/#$HOME/\~} não chega ao agente"
+    echo "    -> Juntar o conteúdo ao arquivo do repo, apagar o real e rodar ./setup.sh"
+  else
+    log_missing "${dest/#$HOME/\~} não aponta para ${src/#$HOME/\~}"
+    echo "    -> Rodar: ./setup.sh"
+    fail_check
+  fi
+}
 
 # 1. Skills linkadas ----------------------------------------------------------
 # Verde aqui significa "toda skill do pacote está visível em cada diretório de
@@ -384,22 +407,65 @@ else
   mapfile -t OC_LINKS < <(opencode_command_links; opencode_plugin_links)
   for pair in "${OC_LINKS[@]}"; do
     IFS=$'\t' read -r src dest <<<"$pair"
-    if [[ -L "$dest" && "$(readlink -f "$dest")" == "$src" ]]; then
-      log_success "${dest/#$HOME/\~} -> ${src/#$HOME/\~}"
-    elif [[ -e "$dest" && ! -L "$dest" ]]; then
-      log_warn "${dest/#$HOME/\~} é arquivo real; ${src/#$HOME/\~} não chega ao agente"
-      echo "    -> Juntar o conteúdo ao arquivo do repo, apagar o real e rodar ./setup.sh"
-    else
-      log_missing "${dest/#$HOME/\~} não aponta para ${src/#$HOME/\~}"
-      echo "    -> Rodar: ./setup.sh"
-      fail_check
-    fi
+    report_link "$src" "$dest"
   done
   if [[ -e "$OPENCODE_MODELS_FILE" ]]; then
     log_success "opencode: mapa de modelos presente (${OPENCODE_MODELS_FILE/#$HOME/\~})"
   else
     log_warn "opencode: sem ${OPENCODE_MODELS_FILE/#$HOME/\~}; os subagentes herdam o modelo da sessão"
     echo "    -> {\"opus\": \"github-copilot/<id>\", \"sonnet\": \"...\", \"haiku\": \"...\"}; ids em: opencode models"
+  fi
+fi
+
+# 9. pi ----------------------------------------------------------------------------
+# Só onde há pi (ADR 0054). Versão diferente da testada é aviso, para não travar a
+# atualização; extensão ou skills que faltam são vermelhas. Modelo fora do mapa é aviso: o
+# padrão que o dono salva no pi vai para o mesmo settings.json. MCP também é aviso, como o dos
+# outros agentes.
+echo ""
+log_info "--- pi (agents/pi/) ---"
+if [[ -z "$PI_VER" ]]; then
+  log_optional "Sem pi: alvo pi não verificado."
+else
+  if [[ "$PI_VER" != "$PI_TESTED_VERSION" ]]; then
+    log_warn "pi $PI_VER: o alvo pi foi testado na $PI_TESTED_VERSION; confira o que as extensões fazem"
+  fi
+  mapfile -t PI_LINKS < <(pi_extension_links)
+  for pair in "${PI_LINKS[@]}"; do
+    [[ -n "$pair" ]] || continue
+    IFS=$'\t' read -r src dest <<<"$pair"
+    report_link "$src" "$dest"
+  done
+  if ! command -v python3 &>/dev/null; then
+    log_optional "Sem python3: config do pi não comparada com o repo."
+  else
+    diff=$(agent_config pi-plan "$PI_AGENT_DIR" "$AGENTS_PKG_DIR" "$OPENCODE_CONFIG_DIR")
+    plan_status=$?
+    if ((plan_status != 0)); then
+      config_failed "pi"
+    elif [[ -z "$diff" ]]; then
+      log_success "pi: config em dia (${PI_AGENT_DIR/#$HOME/\~})"
+    else
+      while IFS=$'\t' read -r key verdict; do
+        case "$key" in
+          settings.json:default* | settings.json:enabledModels)
+            log_warn "pi: $key diferente do mapa de modelos ($verdict)"
+            echo "    -> Aplicar: ./setup.sh"
+            ;;
+          mcp.json:*)
+            log_warn "pi: MCP '${key##*.}' fora do repo ($verdict). Execute ./setup.sh para registrar."
+            ;;
+          *)
+            log_missing "pi: $key fora do repo ($verdict)"
+            echo "    -> Aplicar: ./setup.sh"
+            fail_check
+            ;;
+        esac
+      done <<<"$diff"
+    fi
+    if [[ ! -e "$OPENCODE_MODELS_FILE" ]]; then
+      log_warn "pi: sem ${OPENCODE_MODELS_FILE/#$HOME/\~}; o modelo da sessão fica o que o pi tiver"
+    fi
   fi
 fi
 

@@ -5,10 +5,11 @@ paths:
 
 # The `agents/` package
 
-Serves Claude Code (personal machines), Cursor CLI (work WSL) and OpenCode (work WSL, notebook); Claude Code
-comes first (ADRs 0027 and 0046 in `~/ObsidianVault/projects/workflow-ia/decisoes/`, ADR 0024
-in its `supersedidas/`). OpenCode is served only by files the setup generates or merges from
-the same sources, and no file Claude Code or Cursor read changes for it. Not stowed: every
+Serves Claude Code (personal machines), Cursor CLI (work WSL), OpenCode (work WSL, notebook) and
+pi (notebook); Claude Code comes first (ADRs 0027, 0046 and 0054 in
+`~/ObsidianVault/projects/workflow-ia/decisoes/`, ADR 0024 in its `supersedidas/`). OpenCode and pi
+are served only by files the setup generates, merges or links from the same sources, and no file
+Claude Code or Cursor read changes for them. Not stowed: every
 target is a file the agents also write, so the setup hook links or merges instead
 (`agents/hooks/lib.sh` says where each agent reads from). Merges only add or update what
 the repo declares; whatever the machine added stays.
@@ -98,6 +99,26 @@ the repo declares; whatever the machine added stays.
   marker line; one without it is never touched. A tool name, `color` or `model` the
   translation does not know is a repo error: extend its map, never drop the entry.
   `modelos.json` is per machine and never enters the repo.
+- `pi/`: only what pi reads (ADR 0054). The setup and the check act only where `pi` is installed.
+  `extensions/<nome>/` are pi extensions (`index.ts`), one symlink per directory under
+  `<pi config>/extensions/`. The tested version is `PI_TESTED_VERSION` in
+  `~/dotfiles/agents/hooks/lib.sh`: another one warns and never blocks. Take every pi API from the
+  docs shipped with the installed version, never from memory. Tests run with a temporary
+  `PI_CODING_AGENT_DIR` and never touch `~/.pi`: `~/dotfiles/agents/tests/test_pi_setup.py`.
+  The models are the ones of OpenCode's per-machine `modelos.json` (never a second map): the setup
+  merges `opus` as pi's default and adds the three aliases to its model cycle, which it never
+  shrinks (the pi section of `~/dotfiles/agents/hooks/agent_config.py`).
+  `extensions/contexto/` brings Claude Code's context to pi (its header says what): the logic is in
+  `comum/contexto.ts` and its `contexto.ts` holds only what is pi's, free of the pi package, so it
+  runs under Node. `instructions.md` is the instructions file only pi reads, with the rules for writing
+  the memory shared with Claude Code. A test that needs a model gets the fake provider of
+  `~/dotfiles/agents/tests/pi_falso.py`, never a real one: `~/dotfiles/agents/tests/test_pi_contexto.py`.
+  pi does not read `~/.claude`: the setup merges this package's `skills/` directory into its `skills`
+  setting. `extensions/apelidos/` turns a skill's `/nome` into pi's `/skill:nome` and adds the
+  commands the owner types in Claude Code that pi lacks (its header says which); the logic is in its
+  `apelidos.ts`, free of the pi package: `~/dotfiles/agents/tests/test_pi_apelidos.py`.
+  The servers of `mcp/` are merged into pi's `mcp.json` (a server with a Claude-only key stays out):
+  only the keys the repo declares are compared and replaced, so what `/mcp` saves in an entry stays.
 - `bateria/`: the cross-CLI cohesion battery, run by hand against real models (it spends quota).
   `~/dotfiles/agents/bateria/bateria --help` has the syntax and where it writes; `normaliza.py` turns
   each CLI's stream into common events and `cenarios.py` holds the scenarios. Never in `precommit.sh`

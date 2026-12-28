@@ -1,0 +1,243 @@
+"""A extensão `contexto` do pi (agents/pi/extensions/contexto/): o pi recebe o que o Claude Code carrega.
+
+A lógica (`contexto.ts`) roda no Node, num HOME temporário. Os ganchos (`index.ts`) rodam no `pi` de verdade
+contra o provedor falso de `pi_falso.py`: o que se confere é o que ele mandaria ao modelo."""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+from pi_falso import PiFalso, textos
+
+PKG = Path(__file__).resolve().parents[1]
+MODULO = PKG / "pi" / "extensions" / "contexto" / "contexto.ts"
+NODE = shutil.which("node")
+
+
+def projeto(t):
+    """Um HOME com tudo o que o Claude Code carrega num repo, e uma regra com `paths:` que só entra depois."""
+    t.grava(".claude/CLAUDE.md", "# Do usuário\n\nUSUARIO-TEXTO\n\n@extra.md\n")
+    t.grava(".claude/extra.md", "USUARIO-IMPORTADO\n")
+    t.grava(".claude/rules/maquina.md", "REGRA-DA-MAQUINA\n")
+    t.grava(".claude/rules/do-usuario-py.md", '---\npaths: ["**/*.py"]\n---\nREGRA-PY-DO-USUARIO\n')
+    t.grava("proj/AGENTS.md", "AGENTS-TEXTO\n")
+    t.grava("proj/CLAUDE.md", "@AGENTS.md\n\nCLAUDE-PROPRIO\n\n@docs/a.md\n")
+    t.grava("proj/docs/a.md", "DOC-IMPORTADO\n")
+    t.grava("proj/CLAUDE.local.md", "LOCAL-TEXTO\n")
+    t.grava("proj/.claude/CLAUDE.md", "DOT-CLAUDE-TEXTO\n")
+    t.grava("proj/.claude/rules/sempre.md", "---\ndescription: sem paths\n---\nREGRA-SEMPRE\n")
+    t.grava("proj/.claude/rules/bash.md", '---\npaths:\n  - "bash/**"\n---\nREGRA-DO-BASH\n')
+    t.grava("proj/bash/x.sh", "echo x\n")
+    t.grava("proj/bash/y.sh", "echo y\n")
+
+
+NA_PARTIDA = ("USUARIO-TEXTO", "USUARIO-IMPORTADO", "REGRA-DA-MAQUINA", "AGENTS-TEXTO", "CLAUDE-PROPRIO",
+              "DOC-IMPORTADO", "LOCAL-TEXTO", "DOT-CLAUDE-TEXTO", "REGRA-SEMPRE")
+
+
+class ComProjeto(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="pi-contexto-")).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.home = self.tmp / "home"
+        self.home.mkdir()
+        projeto(self)
+        self.proj = self.home / "proj"
+
+    def grava(self, rel, text):
+        path = self.home / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(textwrap.dedent(text).lstrip("\n"), encoding="utf-8")
+
+
+
+@unittest.skipUnless(NODE, "node não encontrado: a lógica só se testa com ele")
+class Logica(ComProjeto):
+    def js(self, expr):
+        script = 'import * as m from "%s"\nconst home = %s, proj = %s\nconsole.log(JSON.stringify(%s))' % (
+            MODULO.as_uri(), json.dumps(str(self.home)), json.dumps(str(self.proj)), expr)
+        done = subprocess.run([NODE, "--no-warnings", "--input-type=module", "-e", script], capture_output=True,
+                              text=True, env=dict(os.environ, HOME=str(self.home)), timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)
+
+    def arquivos(self, native):
+        lista = [{"path": str(self.home / rel), "content": (self.home / rel).read_text()} for rel in native]
+        return self.js("m.contextFiles(proj, home, %s)" % json.dumps(lista))
+
+    def test_o_que_o_claude_code_carrega_uma_vez_cada_na_ordem(self):
+        files = self.arquivos(["proj/AGENTS.md"])
+        tudo = "\n".join(f["content"] for f in files)
+        for trecho in NA_PARTIDA:
+            self.assertEqual(tudo.count(trecho), 1, trecho)
+        self.assertNotIn("REGRA-DO-BASH", tudo)
+        self.assertNotIn("REGRA-PY-DO-USUARIO", tudo)
+        self.assertNotIn("description: sem paths", tudo)
+        caminhos = [f["path"].replace(str(self.home) + "/", "") for f in files]
+        self.assertEqual(caminhos, [".claude/CLAUDE.md", ".claude/rules/maquina.md", "proj/AGENTS.md",
+                                    "proj/CLAUDE.md", "proj/.claude/CLAUDE.md", "proj/CLAUDE.local.md",
+                                    "proj/.claude/rules/sempre.md"])
+
+    def test_o_claude_md_que_o_pi_leu_cru_volta_com_os_imports(self):
+        (self.proj / "AGENTS.md").unlink()
+        (self.proj / "CLAUDE.md").write_text("CLAUDE-PROPRIO\n\n@docs/a.md\n")
+        files = self.arquivos(["proj/CLAUDE.md"])
+        do_projeto = [f for f in files if f["path"] == str(self.proj / "CLAUDE.md")]
+        self.assertEqual(len(do_projeto), 1)
+        self.assertIn("DOC-IMPORTADO", do_projeto[0]["content"])
+
+    def test_o_que_o_pi_leu_e_o_resto_nao_cobre_fica(self):
+        self.grava("acima/CLAUDE.md", "DE-FORA\n")
+        files = self.arquivos(["acima/CLAUDE.md"])
+        self.assertIn("DE-FORA\n", [f["content"] for f in files])
+
+    def test_sessao_na_home_nao_repete_o_do_usuario(self):
+        files = self.js("m.contextFiles(home, home, [])")
+        tudo = "\n".join(f["content"] for f in files)
+        self.assertEqual((tudo.count("USUARIO-TEXTO"), tudo.count("REGRA-DA-MAQUINA")), (1, 1))
+
+    def test_a_memoria_e_a_do_repo_principal_tambem_num_worktree(self):
+        slug = str(self.proj).replace("/", "-").replace(".", "-").replace("_", "-")
+        self.grava(".claude/projects/%s/memory/MEMORY.md" % slug, "- [Fato](fato.md) — MEMORIA-DO-REPO\n")
+        self.grava("wt/.git", "gitdir: %s/.git/worktrees/wt\n" % self.proj)
+        for cwd in (self.proj, self.home / "wt"):
+            self.assertIn("MEMORIA-DO-REPO", self.js("m.memory(%s, home)" % json.dumps(str(cwd))), cwd)
+
+    def regras(self, tool, path):
+        return [r["text"] for r in self.js("m.pathRules(proj, home, %s, %s)" % (json.dumps(tool), json.dumps({"path": path})))]
+
+    def test_a_regra_com_paths_casa_com_o_arquivo_tocado(self):
+        for path in ("bash/x.sh", str(self.proj / "bash/x.sh"), "~/proj/bash/x.sh", (self.proj / "bash/x.sh").as_uri()):
+            with self.subTest(path=path):
+                achadas = self.regras("read", path)
+                self.assertEqual(len(achadas), 1)
+                self.assertIn("REGRA-DO-BASH", achadas[0])
+        self.grava("proj/a.py", "x\n")
+        do_usuario = self.regras("edit", "a.py")[0]
+        self.assertIn("Regra do usuário (.claude/rules/do-usuario-py.md)", do_usuario)
+        self.assertIn("REGRA-PY-DO-USUARIO", do_usuario)
+        self.assertIn("Regra do projeto (.claude/rules/bash.md)", self.regras("read", "bash/x.sh")[0])
+        self.assertEqual(self.regras("read", "docs/a.md"), [])
+        self.assertEqual(self.regras("bash", "bash/x.sh"), [])
+
+
+GANCHOS = """
+const hooks = {}, avisos = []
+m.default({ on: (nome, fn) => (hooks[nome] = fn) })
+const ctx = { cwd: proj, hasUI: true, ui: { notify: (texto) => avisos.push(texto) } }
+const turno = () => {
+  const options = { contextFiles: [], sections: {} }
+  hooks.before_agent_start({ systemPromptOptions: options }, ctx)
+  return options.sections.memoria
+}
+const le = (path, extra) => hooks.tool_result(
+  { toolName: "read", toolCallId: "c", input: { path }, content: [], isError: false, ...extra }, ctx)
+const fora = (id) => hooks.tool_result({ toolName: "codemode", toolCallId: id, input: {}, content: [] }, ctx)
+"""
+
+
+@unittest.skipUnless(NODE, "node não encontrado: os ganchos só se testam com ele")
+class Ganchos(ComProjeto):
+    """`index.ts` no Node, com um `pi` falso que só guarda os ganchos."""
+
+    INDEX = MODULO.with_name("index.ts")
+
+    def roda(self, corpo):
+        script = 'import * as m from "%s"\nimport { writeFileSync, mkdirSync } from "node:fs"\n' % self.INDEX.as_uri()
+        script += "const home = %s, proj = %s\n" % (json.dumps(str(self.home)), json.dumps(str(self.proj)))
+        script += GANCHOS + corpo
+        done = subprocess.run([NODE, "--no-warnings", "--input-type=module", "-e", script], capture_output=True,
+                              text=True, env=dict(os.environ, HOME=str(self.home)), timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)
+
+    def test_compactar_refaz_a_memoria_e_reentrega_a_regra_e_o_tree_reentrega(self):
+        slug = str(self.proj).replace("/", "-").replace(".", "-").replace("_", "-")
+        indice = self.home / ".claude" / "projects" / slug / "memory" / "MEMORY.md"
+        self.grava(str(indice.relative_to(self.home)), "PRIMEIRA\n")
+        out = self.roda("""
+const memorias = [turno()], regras = []
+writeFileSync(%s, "SEGUNDA\\n")
+memorias.push(turno())
+regras.push(!!le("bash/x.sh"), !!le("bash/y.sh"))
+hooks.session_compact()
+memorias.push(turno())
+regras.push(!!le("bash/y.sh"), !!le("bash/x.sh"))
+hooks.session_tree()
+regras.push(!!le("bash/x.sh"))
+console.log(JSON.stringify({ memorias: memorias.map((t) => t.split("MEMORY.md:\\n")[1]), regras, avisos }))
+""" % json.dumps(str(indice)))
+        self.assertEqual(out["memorias"], ["PRIMEIRA", "PRIMEIRA", "SEGUNDA"])
+        self.assertEqual(out["regras"], [True, False, True, False, True])
+        self.assertEqual(out["avisos"], ["Regra carregada: .claude/rules/bash.md"] * 3)
+
+    def test_a_regra_de_uma_chamada_aninhada_sobe_para_a_de_fora(self):
+        out = self.roda("""
+const dentro = le("bash/x.sh", { parentToolCallId: "script" })
+const outra = fora("outra")
+const saida = fora("script")
+console.log(JSON.stringify([dentro ?? null, outra ?? null, saida.content[0].text]))
+""")
+        self.assertEqual(out[:2], [None, None])
+        self.assertIn("REGRA-DO-BASH", out[2])
+
+
+class NoPi(PiFalso):
+    extensoes = ("contexto",)
+
+    def setUp(self):
+        super().setUp()
+        projeto(self)
+
+    def sistema(self, pedido=0):
+        return textos(self.provedor.pedidos[pedido]["messages"], "system", "developer")
+
+    def resultados(self, pedido):
+        return textos(self.provedor.pedidos[pedido]["messages"], "tool")
+
+    def test_o_prompt_de_sistema_leva_o_contexto_a_memoria_e_as_instrucoes(self):
+        slug = str(self.proj).replace("/", "-").replace(".", "-").replace("_", "-")
+        self.grava(".claude/projects/%s/memory/MEMORY.md" % slug, "- [Fato](fato.md) — MEMORIA-DO-REPO\n")
+        self.pi("-p", "--no-session", "oi")
+        sistema = self.sistema()
+        for trecho in NA_PARTIDA:
+            self.assertEqual(sistema.count(trecho), 1, trecho)
+        self.assertNotIn("REGRA-DO-BASH", sistema)
+        self.assertIn("<memoria>", sistema)
+        self.assertIn("MEMORIA-DO-REPO", sistema)
+        self.assertIn("<instrucoes_do_pi>\n# Instruções só do pi", sistema)
+
+    def test_com_nc_nem_instrucao_nem_regra_so_a_memoria(self):
+        self.provedor.respostas = [("read", {"path": "bash/x.sh"})]
+        self.pi("-p", "--no-session", "-nc", "leia")
+        sistema = self.sistema()
+        for trecho in NA_PARTIDA:
+            self.assertNotIn(trecho, sistema)
+        self.assertIn("<memoria>", sistema)
+        self.assertNotIn("REGRA-DO-BASH", self.resultados(1))
+
+    def test_a_regra_vai_no_resultado_da_leitura_e_uma_vez_so(self):
+        self.provedor.respostas = [("read", {"path": "bash/x.sh"}), ("read", {"path": "bash/y.sh"})]
+        self.pi("-p", "--no-session", "leia")
+        self.assertIn("echo x", self.resultados(1))
+        self.assertIn("REGRA-DO-BASH", self.resultados(1))
+        self.assertEqual(self.resultados(2).count("REGRA-DO-BASH"), 1)
+        self.assertNotIn("REGRA-DO-BASH", self.sistema(2))
+
+    def test_leitura_de_dentro_do_codemode_traz_a_regra_no_resultado_dele(self):
+        self.grava(self.agent / "settings.json", json.dumps({"defaultTools": ["+codemode"]}))
+        self.provedor.respostas = [("codemode", {"code": 'await tools.read({ path: "bash/x.sh" })\ntext("FEITO")'})]
+        self.pi("-p", "--no-session", "leia")
+        self.assertIn("FEITO", self.resultados(1))
+        self.assertIn("REGRA-DO-BASH", self.resultados(1))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -8,7 +8,10 @@
 #   - mescla permissions/deny.json no deny do Claude Code e do Cursor;
 #   - mescla settings/claude.json e as travas de travas/ no settings.json do Claude Code;
 #   - onde há OpenCode 2.x: mescla o opencode.json, gera agents/ e commands/ no diretório
-#     de config dele, linka os comandos de opencode/commands/ e os plugins de opencode/plugins/.
+#     de config dele, linka os comandos de opencode/commands/ e os plugins de opencode/plugins/;
+#   - onde há pi: linka as extensões de pi/extensions/ no diretório de config dele e mescla
+#     o settings.json (o diretório das skills do repo e os modelos do modelos.json da máquina)
+#     e o mcp.json (os servidores de mcp/).
 
 DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=../../lib/common.sh
@@ -305,6 +308,45 @@ apply_opencode() {
   fi
 }
 
+# apply_pi — o alvo pi (ADR 0054), só onde o pi está instalado.
+apply_pi() {
+  local version src dest entry out key verdict
+  version=$(pi_version)
+  if [[ -z "$version" ]]; then
+    log_optional "pi não encontrado, pulando o alvo pi"
+    return
+  elif [[ "$version" != "$PI_TESTED_VERSION" ]]; then
+    log_warn "pi $version: o alvo pi foi testado na $PI_TESTED_VERSION; aplicando assim mesmo"
+  fi
+
+  # As extensões: um symlink por diretório, como os plugins do OpenCode.
+  while IFS=$'\t' read -r src dest; do
+    [[ -n "$src" ]] && link_file "$src" "$dest" points_into_pi_extensions
+  done < <(pi_extension_links)
+  for entry in "$PI_AGENT_DIR"/extensions/*; do
+    if [[ -L "$entry" && ! -e "$entry" ]] && points_into_pi_extensions "$entry"; then
+      rm "$entry"
+      log_info "Link pendurado removido: ${entry/#$HOME/\~}"
+    fi
+  done
+
+  if ! out=$(agent_config pi-apply "$PI_AGENT_DIR" "$AGENTS_PKG_DIR" "$OPENCODE_CONFIG_DIR"); then
+    log_warn "pi $version: config não mesclada em ${PI_AGENT_DIR/#$HOME/\~} (erro acima)"
+    return
+  fi
+  if [[ -z "$out" ]]; then
+    log_success "pi $version: extensões e config em dia (${PI_AGENT_DIR/#$HOME/\~})"
+  else
+    while IFS=$'\t' read -r key verdict; do
+      log_success "pi: $key ($verdict)"
+    done <<<"$out"
+  fi
+  if [[ ! -e "$OPENCODE_MODELS_FILE" ]]; then
+    log_warn "pi: sem ${OPENCODE_MODELS_FILE/#$HOME/\~}; o modelo da sessão fica o que o pi tiver"
+    echo "    -> {\"opus\": \"opencode/<id>\", \"sonnet\": \"...\", \"haiku\": \"...\"}; ids em: pi --list-models"
+  fi
+}
+
 log_info "Linkando as skills..."
 link_skills
 
@@ -351,3 +393,7 @@ fi
 echo ""
 log_info "Aplicando o alvo opencode..."
 apply_opencode
+
+echo ""
+log_info "Aplicando o alvo pi..."
+apply_pi
