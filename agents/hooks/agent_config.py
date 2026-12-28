@@ -49,7 +49,8 @@ quem decide é o lib.sh, não este script.
 
 O alvo `pi` (ADR 0054) mescla no settings.json do diretório de config dele o diretório das skills deste
 pacote, o modelo padrão (o apelido `opus`) e os modelos do ciclo (`opus`, `sonnet`, `haiku`), tirados do
-modelos.json da máquina, o mesmo do OpenCode. Só age onde há pi: quem decide é o lib.sh.
+modelos.json da máquina, o mesmo do OpenCode; e no mcp.json dele os servidores de mcp/. Só age onde há pi:
+quem decide é o lib.sh.
 """
 
 import copy
@@ -1101,7 +1102,7 @@ def opencode_apply(config_dir, pkg_dir, machine):
 # --- pi ------------------------------------------------------------------------
 # Terceiro harness (ADR 0054), só onde há pi (a detecção é do lib.sh). Nada do que o
 # Claude Code, o Cursor ou o OpenCode leem muda por causa dele: o alvo mescla no
-# settings.json do diretório de config do pi, e o que a máquina pôs lá fica.
+# settings.json e no mcp.json do diretório de config do pi, e o que a máquina pôs lá fica.
 #
 # O mapa de modelos é o modelos.json do diretório de config do OpenCode: um por máquina,
 # para os dois. O pi não entende apelido, então o mapa vira o modelo padrão (`opus`, como o
@@ -1122,35 +1123,62 @@ def pi_settings_want(models):
     return want
 
 
-def pi_state(pi_dir, pkg_dir, opencode_dir):
-    """[(caminho, dados, desejado, diffs)] de cada arquivo do pi, lido e validado antes de escrever."""
-    state = []
-    path = os.path.join(pi_dir, "settings.json")
+def pi_settings(path, pkg_dir, opencode_dir):
+    """(dados já mesclados, [(chave, add|update)]) do settings.json do pi."""
     # As skills saem do repo: o pi não lê ~/.claude.
     want = {"skills": [os.path.join(pkg_dir, "skills")], **pi_settings_want(load_models(opencode_dir))}
     data = load_agent(path)
-    state.append((path, data, want, settings_diff(want, data)))
-    return state
+    diffs = settings_diff(want, data)
+    settings_merge(want, data)
+    return data, diffs
+
+
+def pi_mcp(path, mcp_dir):
+    """O mesmo para o mcp.json dele, na forma de mcp/*.json, que o pi aceita como está.
+
+    Só as chaves que o repo declara são comparadas e trocadas inteiras (os `args` não se somam): o
+    `enabled` e o `exposure` que o /mcp do pi grava na entrada ficam.
+    """
+    data = load_agent(path)
+    servers = child(data, "mcpServers", dict, path)
+    diffs = []
+    for name, spec in repo_servers(mcp_dir).items():
+        if CLAUDE_ONLY_KEYS & spec.keys():
+            continue
+        have = child(servers, name, dict, path)
+        if any(have.get(key) != value for key, value in spec.items()):
+            diffs.append(("mcpServers." + name, "update" if have else "add"))
+            have.update(spec)
+    return data, diffs
+
+
+def pi_state(pi_dir, pkg_dir, opencode_dir):
+    """[(caminho, dados, diffs)] de cada arquivo do pi: tudo é lido e validado antes de qualquer escrita."""
+    settings = os.path.join(pi_dir, "settings.json")
+    mcp = os.path.join(pi_dir, "mcp.json")
+    return [
+        (settings, *pi_settings(settings, pkg_dir, opencode_dir)),
+        (mcp, *pi_mcp(mcp, os.path.join(pkg_dir, "mcp"))),
+    ]
 
 
 def pi_lines(state):
-    return [("%s:%s" % (os.path.basename(path), key), v) for path, _, _, diffs in state for key, v in diffs]
+    return ["%s:%s\t%s" % (os.path.basename(path), key, v) for path, _, diffs in state for key, v in diffs]
 
 
 def pi_plan(pi_dir, pkg_dir, opencode_dir):
-    for key, v in pi_lines(pi_state(pi_dir, pkg_dir, opencode_dir)):
-        print("%s\t%s" % (key, v))
+    for line in pi_lines(pi_state(pi_dir, pkg_dir, opencode_dir)):
+        print(line)
 
 
 def pi_apply(pi_dir, pkg_dir, opencode_dir):
     state = pi_state(pi_dir, pkg_dir, opencode_dir)
-    lines = pi_lines(state)
-    for path, data, want, diffs in state:
+    for path, data, diffs in state:
         if diffs:
-            settings_merge(want, data)
             save(path, data)
-    for key, v in lines:
-        print("%s\t%s" % (key, v))
+    # Grava antes de imprimir: quem lê a linha pode confiar que está no disco.
+    for line in pi_lines(state):
+        print(line)
 
 
 def main(argv):

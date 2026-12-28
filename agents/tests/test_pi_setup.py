@@ -169,6 +169,62 @@ class Skills(Base):
         self.assertIn("pi: config em dia", self.hook("check.sh").stdout)
 
 
+class Mcp(Base):
+    SERVIDOR = {"type": "stdio", "command": "/usr/bin/npx", "args": ["-y", "pacote@1", "--casa=${HOME}"]}
+
+    def setUp(self):
+        super().setUp()
+        self.fake_pi()
+        self.mcp = self.cfg / "mcp.json"
+        self.fontes = self.agents / "mcp"
+        shutil.rmtree(self.fontes)
+        self.fontes.mkdir()
+        self.declara("navegador", self.SERVIDOR)
+
+    def declara(self, name, spec):
+        (self.fontes / (name + ".json")).write_text(json.dumps(spec))
+
+    def servidores(self):
+        return json.loads(self.mcp.read_text())["mcpServers"]
+
+    def test_o_servidor_do_repo_entra_e_o_so_do_claude_nao(self):
+        self.declara("do-claude", {"type": "http", "url": "https://x.invalid", "headersHelper": "echo"})
+        out = self.hook("setup.sh")
+        self.assertIn("pi: mcp.json:mcpServers.navegador (add)", out.stdout)
+        servidores = self.servidores()
+        self.assertEqual(list(servidores), ["navegador"])
+        self.assertEqual(servidores["navegador"]["args"], ["-y", "pacote@1", "--casa=%s" % self.home])
+        before = self.arvore(self.cfg)
+        self.assertIn("extensões e config em dia", self.hook("setup.sh").stdout)
+        self.assertEqual(self.arvore(self.cfg), before)
+
+    def test_versao_nova_troca_os_args_e_o_que_a_maquina_pos_fica(self):
+        self.hook("setup.sh")
+        data = json.loads(self.mcp.read_text())
+        data["mcpServers"]["navegador"].update(enabled=False, exposure="direct")
+        data["mcpServers"]["meu"] = {"command": "meu"}
+        self.mcp.write_text(json.dumps(data))
+        self.assertIn("pi: config em dia", self.hook("check.sh").stdout)
+        self.declara("navegador", dict(self.SERVIDOR, args=["-y", "pacote@2"]))
+        out = self.hook("check.sh")
+        self.assertIn("pi: MCP 'navegador' fora do repo (update)", out.stdout)
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.hook("setup.sh")
+        servidores = self.servidores()
+        self.assertEqual(servidores["navegador"]["args"], ["-y", "pacote@2"])
+        self.assertEqual((servidores["navegador"]["enabled"], servidores["navegador"]["exposure"]), (False, "direct"))
+        self.assertEqual(servidores["meu"], {"command": "meu"})
+
+    def test_mcp_json_ilegivel_nao_deixa_gravar_nem_o_settings(self):
+        self.cfg.mkdir()
+        self.mcp.write_text("{ nao")
+        out = self.hook("setup.sh")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("config não mesclada", out.stdout)
+        self.assertEqual(self.mcp.read_text(), "{ nao")
+        self.assertFalse((self.cfg / "settings.json").exists())
+
+
 class Modelos(Base):
     def setUp(self):
         super().setUp()

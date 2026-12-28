@@ -116,6 +116,8 @@ the repo declares; whatever the machine added stays.
   setting. `extensions/apelidos/` turns a skill's `/nome` into pi's `/skill:nome` and adds the
   commands the owner types in Claude Code that pi lacks (its header says which); the logic is in its
   `apelidos.ts`, free of the pi package: `~/dotfiles/agents/tests/test_pi_apelidos.py`.
+  The servers of `mcp/` are merged into pi's `mcp.json` (a server with a Claude-only key stays out):
+  only the keys the repo declares are compared and replaced, so what `/mcp` saves in an entry stays.
 - `bateria/`: the cross-CLI cohesion battery, run by hand against real models (it spends quota).
   `~/dotfiles/agents/bateria/bateria --help` has the syntax and where it writes; `normaliza.py` turns
   each CLI's stream into common events and `cenarios.py` holds the scenarios. Never in `precommit.sh`

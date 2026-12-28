@@ -9,7 +9,7 @@
 # travas de travas/, as instruções de usuário de instructions/ e os subagentes
 # de subagents/ no Claude Code, o `excalidraw` no PATH (aviso), o alvo opencode
 # (opencode.json, arquivos gerados, comandos e plugins linkados) onde há OpenCode 2.x, e o
-# alvo pi (extensões linkadas, settings.json e a versão testada) onde há pi.
+# alvo pi (extensões linkadas, settings.json, mcp.json e a versão testada) onde há pi.
 
 DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=../../lib/common.sh
@@ -419,8 +419,9 @@ fi
 
 # 9. pi ----------------------------------------------------------------------------
 # Só onde há pi (ADR 0054). Versão diferente da testada é aviso, para não travar a
-# atualização; extensão que falta é vermelha. Modelo fora do mapa é aviso: o padrão que o
-# dono salva no pi vai para o mesmo settings.json.
+# atualização; extensão ou skills que faltam são vermelhas. Modelo fora do mapa é aviso: o
+# padrão que o dono salva no pi vai para o mesmo settings.json. MCP também é aviso, como o dos
+# outros agentes.
 echo ""
 log_info "--- pi (agents/pi/) ---"
 if [[ -z "$PI_VER" ]]; then
@@ -450,6 +451,9 @@ else
           settings.json:default* | settings.json:enabledModels)
             log_warn "pi: $key diferente do mapa de modelos ($verdict)"
             echo "    -> Aplicar: ./setup.sh"
+            ;;
+          mcp.json:*)
+            log_warn "pi: MCP '${key##*.}' fora do repo ($verdict). Execute ./setup.sh para registrar."
             ;;
           *)
             log_missing "pi: $key fora do repo ($verdict)"
