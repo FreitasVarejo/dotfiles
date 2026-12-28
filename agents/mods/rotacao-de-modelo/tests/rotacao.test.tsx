@@ -226,3 +226,48 @@ test('os hooks escutam só shift+→ e shift+← no prompt e tomam a tecla', asy
   expect(await e.avancar()).toEqual({})
   expect(await e.voltar()).toEqual({})
 })
+
+// Desenha o rodapé como o engine: o hook do teste mostra o `text` que chegou até ele.
+async function rodape($: Engine, on: On, text: string | null) {
+  on('ui.render', { component: 'StatusLine' }, (engine$, e) => {
+    const { Text } = engine$.ui.resolve(e)
+    return <Text>{e.props.text ?? '(vazio)'}</Text>
+  })
+  const ui = await $.ui.mount({
+    plugin: 'claude-code',
+    component: 'StatusLine',
+    requestId: 'site:status-line',
+    surface: 'terminal',
+    props: { text, isManaged: false, isWorking: false, maxRows: 1, columns: 120 },
+  })
+  const visto = (await ui.find({ type: 'Text' }))?.text
+  await ui.unmount()
+  return visto
+}
+
+const LINHA = 'Opus 5.6 · ctx 43.9k/1M 15% · 5h 8%'
+
+test('o rodapé diz o sonnet na posição 1 e mantém o resto da linha', async ($, on) => {
+  engine(on).posicionar(1)
+  expect(await rodape($, on, LINHA)).toBe('Sonnet 5.6 · ctx 43.9k/1M 15% · 5h 8%')
+})
+
+test('o rodapé diz o haiku na posição 2', async ($, on) => {
+  engine(on).posicionar(2)
+  expect(await rodape($, on, LINHA)).toBe('Haiku 5.5 · ctx 43.9k/1M 15% · 5h 8%')
+})
+
+test('na posição 0 o rodapé passa intacto', async ($, on) => {
+  engine(on)
+  expect(await rodape($, on, LINHA)).toBe(LINHA)
+})
+
+test('o aviso do script no rodapé passa intacto', async ($, on) => {
+  engine(on).posicionar(1)
+  expect(await rodape($, on, 'statusline: falta jq')).toBe('statusline: falta jq')
+})
+
+test('rodapé sem texto continua sem texto', async ($, on) => {
+  engine(on).posicionar(1)
+  expect(await rodape($, on, null)).toBe('(vazio)')
+})
