@@ -5,7 +5,6 @@ import type { EngineInterface, On, TurnStepInput } from 'claude-code'
 import { register } from '../hooks/register'
 
 const PROMPT = { component: 'Prompt', requestId: 'site:prompt' } as const
-const ALT_M = { ...PROMPT, key: 'm', meta: true } as const
 const SHIFT_DIREITA = { ...PROMPT, key: 'right', shift: true } as const
 const SHIFT_ESQUERDA = { ...PROMPT, key: 'left', shift: true } as const
 const STEP = { turnId: 't1', index: 0, model: 'opus', effort: 'high', messageCount: 3 } as const
@@ -76,7 +75,6 @@ function engine(on: On) {
     toasts,
     steps,
     posicionar: (n: unknown) => void (store.value = n),
-    altM: () => apertar(ALT_M),
     avancar: () => apertar(SHIFT_DIREITA),
     voltar: () => apertar(SHIFT_ESQUERDA),
   }
@@ -87,25 +85,6 @@ async function step($: Engine, extra: Partial<TurnStepInput> = {}) {
     // drena o stream
   }
 }
-
-test('alt+m avança 0, 1, 2 e volta a 0', async ($, on) => {
-  const e = engine(on)
-  const seen: string[] = []
-
-  for (let i = 0; i < 4; i++) {
-    await e.altM()
-    await step($)
-    seen.push(e.steps.at(-1)!.model)
-  }
-
-  expect(seen).toEqual(['claude-sonnet-5-6', 'claude-haiku-5-5', 'opus', 'claude-sonnet-5-6'])
-  expect(e.toasts).toEqual([
-    'modelo: sonnet',
-    'modelo: haiku',
-    'modelo: opus (o da sessão)',
-    'modelo: sonnet',
-  ])
-})
 
 // Aperta a tecla `vezes` vezes e devolve o modelo que cada turno seguinte mandou.
 async function girando($: Engine, e: ReturnType<typeof engine>, tecla: () => Promise<unknown>, vezes: number) {
@@ -126,6 +105,12 @@ test('shift+→ avança opus, sonnet, haiku e volta ao opus', async ($, on) => {
   const seen = await girando($, e, e.avancar, 4)
 
   expect(seen).toEqual(['claude-sonnet-5-6', 'claude-haiku-5-5', 'opus', 'claude-sonnet-5-6'])
+  expect(e.toasts).toEqual([
+    'modelo: sonnet',
+    'modelo: haiku',
+    'modelo: opus (o da sessão)',
+    'modelo: sonnet',
+  ])
 })
 
 test('shift+← volta opus, haiku, sonnet e volta ao opus', async ($, on) => {
@@ -143,11 +128,11 @@ test('shift+← volta opus, haiku, sonnet e volta ao opus', async ($, on) => {
   ])
 })
 
-test('as três teclas andam na mesma posição', async ($, on) => {
+test('as duas teclas andam na mesma posição', async ($, on) => {
   const e = engine(on)
 
   await e.avancar()
-  await e.altM()
+  await e.avancar()
   await e.voltar()
   await step($)
 
@@ -169,7 +154,7 @@ test('um valor fora da rotação volta a 0 antes de girar', async ($, on) => {
 test('o status mostra o modelo real fora da posição 0 e some nela', async ($, on) => {
   const e = engine(on)
 
-  for (let i = 0; i < 3; i++) await e.altM()
+  for (let i = 0; i < 3; i++) await e.avancar()
 
   expect(e.status).toEqual(['⟳ sonnet', '⟳ haiku', undefined])
 })
@@ -185,7 +170,7 @@ test('na posição 0 o turn.step passa intacto', async ($, on) => {
 test('na posição 1 reescreve só o modelo e mantém o nível da sessão', async ($, on) => {
   const e = engine(on)
 
-  await e.altM()
+  await e.avancar()
   await step($, { effort: 'low' })
   await step($, { effort: 'max' })
   await step($, { effort: undefined })
@@ -213,7 +198,7 @@ test('na posição 2 reescreve só o modelo e mantém o nível da sessão', asyn
 test('subagente não é reescrito', async ($, on) => {
   const e = engine(on)
 
-  await e.altM()
+  await e.avancar()
   await step($, { agentId: 'a1' })
 
   expect(e.steps).toEqual([{ model: 'opus', effort: 'high', agentId: 'a1' }])
@@ -226,20 +211,18 @@ test('o session.start reaplica o status da posição', async ($, on) => {
   await $.session.start(START)
   expect(e.status).toEqual([undefined])
 
-  await e.altM()
+  await e.avancar()
   await $.session.start(START)
   expect(e.status).toEqual([undefined, '⟳ sonnet', '⟳ sonnet'])
 })
 
-test('os hooks escutam só shift+→, shift+← e alt+m no prompt e tomam a tecla', async ($, on) => {
+test('os hooks escutam só shift+→ e shift+← no prompt e tomam a tecla', async ($, on) => {
   const e = engine(on)
 
   expect(keyHooks.map(k => k.matcher)).toEqual([
     { component: 'Prompt', key: 'right', shift: true },
     { component: 'Prompt', key: 'left', shift: true },
-    { component: 'Prompt', key: 'm', meta: true },
   ])
   expect(await e.avancar()).toEqual({})
   expect(await e.voltar()).toEqual({})
-  expect(await e.altM()).toEqual({})
 })

@@ -1,5 +1,5 @@
-// No prompt, shift+→ e alt+m giram o modelo da sessão principal para a frente numa rotação
-// fixa, e shift+← gira para trás.
+// No prompt, shift+→ gira o modelo da sessão principal para a frente numa rotação fixa, e
+// shift+← gira para trás.
 //
 // A posição 0 não reescreve nada: o modelo é o da sessão (o `settings.json` abre o chat
 // em `opus` + `effortLevel: high`, e um `/model` do dono vale). As outras reescrevem só o
@@ -53,7 +53,6 @@ export const register: Register = on => {
   // A tecla sem shift não casa: o evento só traz o modificador que está apertado.
   on('ui.key', { component: 'Prompt', key: 'right', shift: true }, ($, _e) => girar($, 1))
   on('ui.key', { component: 'Prompt', key: 'left', shift: true }, ($, _e) => girar($, -1))
-  on('ui.key', { component: 'Prompt', key: 'm', meta: true }, ($, _e) => girar($, 1))
 
   on('turn.step', async function* ($, e, next) {
     if (e.agentId !== undefined) return yield* next(e)
