@@ -6,6 +6,7 @@ O `pi` é um falso no PATH que só responde a versão, o PATH não tem `claude` 
 PI_CODING_AGENT_DIR são temporários: nada do $HOME real nem do ~/.pi entra na conta. O hook roda sobre uma
 cópia do pacote com uma extensão de teste, para não depender de quais extensões o repo tem hoje."""
 
+import json
 import os
 import shutil
 import subprocess
@@ -145,6 +146,71 @@ class Extensoes(Base):
         self.assertIn("Link pendurado removido", out.stdout)
         self.assertTrue((self.cfg / "extensions" / "alheio").is_symlink())
         self.assertEqual((self.cfg / "extensions" / "minha.ts").read_text(), "meu\n")
+
+
+MAPA = {"opus": "opencode/modelo-o", "sonnet": "opencode/modelo-s", "haiku": "opencode/fam/modelo-h"}
+
+
+class Modelos(Base):
+    def setUp(self):
+        super().setUp()
+        self.fake_pi()
+        self.oc = self.home / ".config" / "opencode"
+        self.oc.mkdir(parents=True)
+        self.settings = self.cfg / "settings.json"
+
+    def mapa(self, data):
+        (self.oc / "modelos.json").write_text(data if isinstance(data, str) else json.dumps(data))
+
+    def lido(self):
+        return json.loads(self.settings.read_text())
+
+    def test_o_mapa_vira_o_padrao_e_o_ciclo_e_o_resto_da_maquina_fica(self):
+        self.mapa(MAPA)
+        self.cfg.mkdir()
+        self.settings.write_text(json.dumps({"theme": "dark", "defaultProvider": "outro", "defaultModel": "x",
+                                             "enabledModels": ["outro/x"]}))
+        out = self.hook("setup.sh")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("pi: settings.json:defaultModel (update)", out.stdout)
+        data = self.lido()
+        self.assertEqual(data["theme"], "dark")
+        self.assertEqual((data["defaultProvider"], data["defaultModel"]), ("opencode", "modelo-o"))
+        self.assertEqual(data["enabledModels"], ["outro/x", "opencode/modelo-o", "opencode/modelo-s",
+                                                 "opencode/fam/modelo-h"])
+        before = self.arvore(self.cfg)
+        self.assertIn("extensões e config em dia", self.hook("setup.sh").stdout)
+        self.assertEqual(self.arvore(self.cfg), before)
+
+    def test_modelo_trocado_na_maquina_e_aviso_no_check_e_o_setup_volta_ao_opus(self):
+        self.mapa(MAPA)
+        self.hook("setup.sh")
+        data = self.lido()
+        data["defaultModel"] = "modelo-s"
+        self.settings.write_text(json.dumps(data))
+        out = self.hook("check.sh")
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertIn("pi: settings.json:defaultModel diferente do mapa de modelos", out.stdout)
+        self.assertEqual(self.lido()["defaultModel"], "modelo-s")  # o check só lê
+        self.hook("setup.sh")
+        self.assertEqual(self.lido()["defaultModel"], "modelo-o")
+
+    def test_sem_mapa_avisa_e_nao_escolhe_modelo(self):
+        out = self.hook("setup.sh")
+        self.assertIn("pi: sem ~/.config/opencode/modelos.json", out.stdout)
+        self.assertNotIn("defaultModel", self.lido() if self.settings.exists() else {})
+
+    def test_mapa_ou_settings_ilegivel_nao_grava_nada(self):
+        self.cfg.mkdir()
+        for mapa, settings in (({"opus": "sem-barra"}, "{}"), (MAPA, "{ nao")):
+            with self.subTest(mapa=mapa, settings=settings):
+                self.mapa(mapa)
+                self.settings.write_text(settings)
+                out = self.hook("setup.sh")
+                self.assertEqual(out.returncode, 0, out.stderr)
+                self.assertIn("config não mesclada", out.stdout)
+                self.assertEqual(self.settings.read_text(), settings)
+                self.assertIn("pi: não deu para comparar", self.hook("check.sh").stdout)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compara e mescla a config dos agentes (Claude Code, Cursor, OpenCode) com o repo.
+"""Compara e mescla a config dos agentes (Claude Code, Cursor, OpenCode, pi) com o repo.
 
 Chamado pelos hooks do pacote 'agents' (lib.sh). Regras que valem para tudo:
 
@@ -32,6 +32,8 @@ Uso:
   agent_config.py hooks-apply claude <arquivo> <travas.json>
   agent_config.py opencode-plan  <dir-de-config> <pacote-agents> <maquina>   (chave\\tadd|update|remove|skip|blocked)
   agent_config.py opencode-apply <dir-de-config> <pacote-agents> <maquina>
+  agent_config.py pi-plan  <dir-do-pi> <pacote-agents> <dir-do-opencode>    (arquivo:chave\tadd|update)
+  agent_config.py pi-apply <dir-do-pi> <pacote-agents> <dir-do-opencode>
 
 O deny.json tem as categorias read, shell, edit e agent. `agent` (nomes de subagente)
 só existe no Claude Code, onde vira `Agent(<nome>)`; no Cursor e no OpenCode é pulada. O
@@ -44,6 +46,10 @@ quando existe) no cli.json do TUI dele e GERA agents/*.md (de subagents/) e comm
 (das skills) nele. No frontmatter de um subagente, `opencode-sem` (nomes como em `tools`) é o
 que o OpenCode não recebe dele: a ação sai do que `tools` devolve ou, sem `tools`, entra negada. Só age onde há OpenCode 2.x:
 quem decide é o lib.sh, não este script.
+
+O alvo `pi` (ADR 0054) mescla no settings.json do diretório de config dele o modelo padrão (o apelido
+`opus`) e os modelos do ciclo (`opus`, `sonnet`, `haiku`), tirados do modelos.json da máquina, o mesmo do
+OpenCode. Só age onde há pi: quem decide é o lib.sh.
 """
 
 import copy
@@ -1092,10 +1098,68 @@ def opencode_apply(config_dir, pkg_dir, machine):
         print("%s\t%s" % (key, v))
 
 
+# --- pi ------------------------------------------------------------------------
+# Terceiro harness (ADR 0054), só onde há pi (a detecção é do lib.sh). Nada do que o
+# Claude Code, o Cursor ou o OpenCode leem muda por causa dele: o alvo mescla no
+# settings.json do diretório de config do pi, e o que a máquina pôs lá fica.
+#
+# O mapa de modelos é o modelos.json do diretório de config do OpenCode: um por máquina,
+# para os dois. O pi não entende apelido, então o mapa vira o modelo padrão (`opus`, como o
+# `model` de settings/claude.json) e a lista do ciclo de modelos. A lista só ganha item, como
+# as outras do pacote: trocar o mapa não tira dela o modelo antigo.
+
+
+def pi_settings_want(models):
+    want = {}
+    if "opus" in models:
+        want["defaultProvider"], want["defaultModel"] = models["opus"].split("/", 1)
+    enabled = []
+    for alias in MODEL_ALIASES:
+        if alias in models and models[alias] not in enabled:
+            enabled.append(models[alias])
+    if enabled:
+        want["enabledModels"] = enabled
+    return want
+
+
+def pi_state(pi_dir, pkg_dir, opencode_dir):
+    """[(caminho, dados, desejado, diffs)] de cada arquivo do pi, lido e validado antes de escrever."""
+    state = []
+    path = os.path.join(pi_dir, "settings.json")
+    want = pi_settings_want(load_models(opencode_dir))
+    data = load_agent(path)
+    state.append((path, data, want, settings_diff(want, data)))
+    return state
+
+
+def pi_lines(state):
+    return [("%s:%s" % (os.path.basename(path), key), v) for path, _, _, diffs in state for key, v in diffs]
+
+
+def pi_plan(pi_dir, pkg_dir, opencode_dir):
+    for key, v in pi_lines(pi_state(pi_dir, pkg_dir, opencode_dir)):
+        print("%s\t%s" % (key, v))
+
+
+def pi_apply(pi_dir, pkg_dir, opencode_dir):
+    state = pi_state(pi_dir, pkg_dir, opencode_dir)
+    lines = pi_lines(state)
+    for path, data, want, diffs in state:
+        if diffs:
+            settings_merge(want, data)
+            save(path, data)
+    for key, v in lines:
+        print("%s\t%s" % (key, v))
+
+
 def main(argv):
     cmd, args = (argv[0], argv[1:]) if argv else ("", [])
     if cmd == "mcp-servers" and len(args) == 1:
         return mcp_servers(*args)
+    if cmd == "pi-plan" and len(args) == 3:
+        return pi_plan(*args)
+    if cmd == "pi-apply" and len(args) == 3:
+        return pi_apply(*args)
     if cmd == "mcp-registered" and len(args) == 1:
         return mcp_registered(*args)
     if len(args) == 3 and cmd in ("opencode-plan", "opencode-apply"):

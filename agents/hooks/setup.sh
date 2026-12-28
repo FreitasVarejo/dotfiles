@@ -9,7 +9,8 @@
 #   - mescla settings/claude.json e as travas de travas/ no settings.json do Claude Code;
 #   - onde há OpenCode 2.x: mescla o opencode.json, gera agents/ e commands/ no diretório
 #     de config dele, linka os comandos de opencode/commands/ e os plugins de opencode/plugins/;
-#   - onde há pi: linka as extensões de pi/extensions/ no diretório de config dele.
+#   - onde há pi: linka as extensões de pi/extensions/ no diretório de config dele e mescla
+#     o settings.json (os modelos do modelos.json da máquina).
 
 DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=../../lib/common.sh
@@ -308,7 +309,7 @@ apply_opencode() {
 
 # apply_pi — o alvo pi (ADR 0054), só onde o pi está instalado.
 apply_pi() {
-  local version src dest entry
+  local version src dest entry out key verdict
   version=$(pi_version)
   if [[ -z "$version" ]]; then
     log_optional "pi não encontrado, pulando o alvo pi"
@@ -327,7 +328,22 @@ apply_pi() {
       log_info "Link pendurado removido: ${entry/#$HOME/\~}"
     fi
   done
-  log_success "pi $version: extensões processadas (${PI_AGENT_DIR/#$HOME/\~})"
+
+  if ! out=$(agent_config pi-apply "$PI_AGENT_DIR" "$AGENTS_PKG_DIR" "$OPENCODE_CONFIG_DIR"); then
+    log_warn "pi $version: config não mesclada em ${PI_AGENT_DIR/#$HOME/\~} (erro acima)"
+    return
+  fi
+  if [[ -z "$out" ]]; then
+    log_success "pi $version: extensões e config em dia (${PI_AGENT_DIR/#$HOME/\~})"
+  else
+    while IFS=$'\t' read -r key verdict; do
+      log_success "pi: $key ($verdict)"
+    done <<<"$out"
+  fi
+  if [[ ! -e "$OPENCODE_MODELS_FILE" ]]; then
+    log_warn "pi: sem ${OPENCODE_MODELS_FILE/#$HOME/\~}; o modelo da sessão fica o que o pi tiver"
+    echo "    -> {\"opus\": \"opencode/<id>\", \"sonnet\": \"...\", \"haiku\": \"...\"}; ids em: pi --list-models"
+  fi
 }
 
 log_info "Linkando as skills..."

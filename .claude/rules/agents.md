@@ -104,6 +104,9 @@ the repo declares; whatever the machine added stays.
   `~/dotfiles/agents/hooks/lib.sh`: another one warns and never blocks. Take every pi API from the
   docs shipped with the installed version, never from memory. Tests run with a temporary
   `PI_CODING_AGENT_DIR` and never touch `~/.pi`: `~/dotfiles/agents/tests/test_pi_setup.py`.
+  The models are the ones of OpenCode's per-machine `modelos.json` (never a second map): the setup
+  merges `opus` as pi's default and adds the three aliases to its model cycle, which it never
+  shrinks (the pi section of `~/dotfiles/agents/hooks/agent_config.py`).
 - `bateria/`: the cross-CLI cohesion battery, run by hand against real models (it spends quota).
   `~/dotfiles/agents/bateria/bateria --help` has the syntax and where it writes; `normaliza.py` turns
   each CLI's stream into common events and `cenarios.py` holds the scenarios. Never in `precommit.sh`

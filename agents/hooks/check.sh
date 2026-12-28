@@ -9,7 +9,7 @@
 # travas de travas/, as instruções de usuário de instructions/ e os subagentes
 # de subagents/ no Claude Code, o `excalidraw` no PATH (aviso), o alvo opencode
 # (opencode.json, arquivos gerados, comandos e plugins linkados) onde há OpenCode 2.x, e o
-# alvo pi (extensões linkadas e a versão testada) onde há pi.
+# alvo pi (extensões linkadas, settings.json e a versão testada) onde há pi.
 
 DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=../../lib/common.sh
@@ -419,7 +419,8 @@ fi
 
 # 9. pi ----------------------------------------------------------------------------
 # Só onde há pi (ADR 0054). Versão diferente da testada é aviso, para não travar a
-# atualização; extensão que falta é vermelha.
+# atualização; extensão que falta é vermelha. Modelo fora do mapa é aviso: o padrão que o
+# dono salva no pi vai para o mesmo settings.json.
 echo ""
 log_info "--- pi (agents/pi/) ---"
 if [[ -z "$PI_VER" ]]; then
@@ -434,6 +435,34 @@ else
     IFS=$'\t' read -r src dest <<<"$pair"
     report_link "$src" "$dest"
   done
+  if ! command -v python3 &>/dev/null; then
+    log_optional "Sem python3: config do pi não comparada com o repo."
+  else
+    diff=$(agent_config pi-plan "$PI_AGENT_DIR" "$AGENTS_PKG_DIR" "$OPENCODE_CONFIG_DIR")
+    plan_status=$?
+    if ((plan_status != 0)); then
+      config_failed "pi"
+    elif [[ -z "$diff" ]]; then
+      log_success "pi: config em dia (${PI_AGENT_DIR/#$HOME/\~})"
+    else
+      while IFS=$'\t' read -r key verdict; do
+        case "$key" in
+          settings.json:default* | settings.json:enabledModels)
+            log_warn "pi: $key diferente do mapa de modelos ($verdict)"
+            echo "    -> Aplicar: ./setup.sh"
+            ;;
+          *)
+            log_missing "pi: $key fora do repo ($verdict)"
+            echo "    -> Aplicar: ./setup.sh"
+            fail_check
+            ;;
+        esac
+      done <<<"$diff"
+    fi
+    if [[ ! -e "$OPENCODE_MODELS_FILE" ]]; then
+      log_warn "pi: sem ${OPENCODE_MODELS_FILE/#$HOME/\~}; o modelo da sessão fica o que o pi tiver"
+    fi
+  fi
 fi
 
 exit "$CHECK_FAILED"
