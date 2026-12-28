@@ -1,4 +1,5 @@
-// O histórico de prompts próprio, comum aos harnesses (hoje o plugin `claude-ui` do OpenCode): um arquivo com
+// O histórico de prompts próprio, comum aos harnesses (o plugin `claude-ui` do OpenCode e a extensão `historico`
+// do pi), e a lista da busca nele: um arquivo com
 // data, no formato do `~/.claude/history.jsonl` do Claude Code (uma linha JSON por prompt: texto, hora, diretório
 // do projeto).
 // O arquivo nativo do OpenCode (`prompt-history.jsonl`) guarda só os últimos 50 prompts, sem data, e o plugin
@@ -259,4 +260,50 @@ const dois = (n: number) => String(n).padStart(2, "0")
 export function dataHora(ms: number): string {
   const d = new Date(ms)
   return `${dois(d.getDate())}/${dois(d.getMonth() + 1)}/${d.getFullYear()} ${dois(d.getHours())}:${dois(d.getMinutes())}`
+}
+
+// --- a lista da busca ---------------------------------------------------------
+
+export type Opcao<V> = { title: string; value: V; description?: string; footer?: string; category?: string }
+
+function umaLinha(text: string, largura: number): string {
+  const linha = text.split("\n").find((l) => l.trim() !== "") ?? ""
+  const limpa = linha.trim().replace(/\s+/g, " ")
+  return limpa.length > largura ? limpa.slice(0, largura - 1) + "…" : limpa
+}
+
+/**
+ * As opções do diálogo: a mais nova primeiro, sem repetir texto (vale a data da mais nova); o valor é o texto
+ * inteiro, que a busca lê. O rodapé de cada uma traz a data e a hora, ou "importado" para as que vieram do
+ * arquivo nativo do OpenCode, que não tem data.
+ */
+export function opcoesDoHistorico(registros: readonly Registro[]): Opcao<string>[] {
+  const vistos = new Set<string>()
+  const opcoes: Opcao<string>[] = []
+  // `sort` é estável: sem data (importado) ficam no fim, na ordem em que o arquivo as tem, da mais nova para a mais antiga.
+  const quandoFoi = (r: Registro) => r.timestamp ?? -Infinity
+  const recentes = [...registros].reverse().sort((a, b) => (quandoFoi(a) === quandoFoi(b) ? 0 : quandoFoi(b) > quandoFoi(a) ? 1 : -1))
+  for (const registro of recentes) {
+    const text = registro.display
+    if (text.trim() === "" || vistos.has(text)) continue
+    vistos.add(text)
+    const linhas = text.split("\n").length
+    const quando = registro.timestamp !== undefined ? dataHora(registro.timestamp) : "importado"
+    opcoes.push({
+      title: (registro.mode === "shell" ? "! " : "") + umaLinha(text, 100),
+      value: text,
+      footer: linhas > 1 ? `${quando} · ${linhas} linhas` : quando,
+    })
+  }
+  return opcoes
+}
+
+/** Busca por palavras (todas, em qualquer ordem, sem distinguir caixa) no texto inteiro; a ordem é a da lista. */
+export function buscarNoHistorico<V extends string>(query: string, opcoes: readonly Opcao<V>[]): Opcao<V>[] {
+  const palavras = query.toLowerCase().split(/\s+/).filter(Boolean)
+  if (palavras.length === 0) return [...opcoes]
+  return opcoes.filter((opcao) => {
+    const texto = opcao.value.toLowerCase()
+    return palavras.every((palavra) => texto.includes(palavra))
+  })
 }

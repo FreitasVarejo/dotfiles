@@ -1,8 +1,8 @@
-// Lógica da linha da hora do plugin `claude-ui`: a hora em que a última resposta do agente terminou.
-// Não importa o pacote do OpenCode, para o teste de `agents/tests/` rodá-la no Node.
+// A linha da hora em que a última resposta do agente terminou: comum ao plugin `claude-ui` do OpenCode e à
+// extensão `avisos` do pi. Não depende de nenhum deles, para o teste de `agents/tests/` rodá-la no Node.
 // Escreva só sintaxe que o Node apaga (sem enum nem parameter property) e importe com `.ts`.
 
-/** O que se lê de uma mensagem da sessão (`SessionMessageInfo` do OpenCode): só o tipo e o fim, em ms de época. */
+/** O que se lê de uma mensagem da sessão: só o tipo e o fim, em ms de época (a forma do `SessionMessageInfo` do OpenCode). */
 export type Mensagem = { type: string; time?: { completed?: number } }
 
 /** A mensagem do agente mais recente que terminou: a que ainda corre (sem `time.completed`) não conta. */

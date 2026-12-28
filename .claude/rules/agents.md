@@ -89,7 +89,7 @@ the repo declares; whatever the machine added stays.
   the line above the prompt with the time the last answer ended, `shift+↑/↓` to step the
   model's thinking variant, `/permissions` and `ctrl+r`
   history search over its own dated history file (its header says what and why `ctrl+r` only
-  reaches it in INSERT); `rodape.ts`, `dialogos.ts`, `resposta.ts`, `nivel.ts` and `comum/historico.ts`
+  reaches it in INSERT); `rodape.ts`, `dialogos.ts`, `nivel.ts` and what it takes from `comum/`
   stay free of the OpenCode package,
   tests in `~/dotfiles/agents/tests/test_opencode_claude_ui.py`. The memory
   directory `~/.claude/projects/<slug>/memory/` is shared with Claude Code on purpose
@@ -117,6 +117,23 @@ the repo declares; whatever the machine added stays.
   setting. `extensions/apelidos/` turns a skill's `/nome` into pi's `/skill:nome` and adds the
   commands the owner types in Claude Code that pi lacks (its header says which); the logic is in its
   `apelidos.ts`, free of the pi package: `~/dotfiles/agents/tests/test_pi_apelidos.py`.
+  `extensions/vim/` is the vim mode of the prompt (its `vim.ts` says what is covered): the logic is
+  in `vim.ts`, free of the pi package, and `editor.ts` is the only file that reaches a private part
+  of pi's editor, each one in its `INTERNOS`: `~/dotfiles/agents/tests/test_pi_vim.py` checks them
+  against the installed pi. A test that needs pi's own code loads the installed one through
+  `~/dotfiles/agents/tests/pi_instalado.py`.
+  `keybindings.json` holds the keys of pi's own actions: each action declared there is replaced
+  whole in pi's `keybindings.json`, and the machine's other actions stay.
+  `~/dotfiles/agents/tests/test_pi_teclas.py` reads it with the installed pi. A key pi has no action
+  for is an extension: `extensions/teclas/`.
+  `extensions/historico/` records the prompts and searches them (its header says how it opens); the
+  file and the list are `comum/historico.ts`'s: `~/dotfiles/agents/tests/test_pi_historico.py`.
+  `extensions/rodape/` replaces pi's footer with the line of `statusline/claude-statusline`, fed the
+  JSON Claude Code would pipe it; what only pi knows is appended by the extension, never by the
+  script: `~/dotfiles/agents/tests/test_pi_rodape.py`.
+  `extensions/avisos/` shows above the prompt when the last answer ended and what the Stop still
+  charges, from `comum/resposta.ts` and `comum/pendentes.ts`, which `claude-ui` also loads:
+  `~/dotfiles/agents/tests/test_pi_avisos.py`.
   The servers of `mcp/` are merged into pi's `mcp.json` (a server with a Claude-only key stays out):
   only the keys the repo declares are compared and replaced, so what `/mcp` saves in an entry stays.
 - `bateria/`: the cross-CLI cohesion battery, run by hand against real models (it spends quota).

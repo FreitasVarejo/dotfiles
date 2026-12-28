@@ -15,7 +15,7 @@ Chamado pelos hooks do pacote 'agents' (lib.sh). Regras que valem para tudo:
 
 Saída 2 = arquivo do REPO inválido (mcp/*.json, deny.json, settings/*.json,
 travas/travas.json, opencode/config.json, opencode/cli.json, subagents/*.md,
-skills/*/SKILL.md);
+skills/*/SKILL.md, pi/keybindings.json);
 saída 3 = arquivo do AGENTE ilegível (opencode.json, cli.json, modelos.json, arquivo gerado).
 A mensagem vai para stderr.
 
@@ -49,8 +49,8 @@ quem decide é o lib.sh, não este script.
 
 O alvo `pi` (ADR 0054) mescla no settings.json do diretório de config dele o diretório das skills deste
 pacote, o modelo padrão (o apelido `opus`) e os modelos do ciclo (`opus`, `sonnet`, `haiku`), tirados do
-modelos.json da máquina, o mesmo do OpenCode; e no mcp.json dele os servidores de mcp/. Só age onde há pi:
-quem decide é o lib.sh.
+modelos.json da máquina, o mesmo do OpenCode; no mcp.json dele os servidores de mcp/; e no keybindings.json
+dele as teclas de pi/keybindings.json. Só age onde há pi: quem decide é o lib.sh.
 """
 
 import copy
@@ -1102,7 +1102,8 @@ def opencode_apply(config_dir, pkg_dir, machine):
 # --- pi ------------------------------------------------------------------------
 # Terceiro harness (ADR 0054), só onde há pi (a detecção é do lib.sh). Nada do que o
 # Claude Code, o Cursor ou o OpenCode leem muda por causa dele: o alvo mescla no
-# settings.json e no mcp.json do diretório de config do pi, e o que a máquina pôs lá fica.
+# settings.json, no mcp.json e no keybindings.json do diretório de config do pi, e o que a
+# máquina pôs lá fica.
 #
 # O mapa de modelos é o modelos.json do diretório de config do OpenCode: um por máquina,
 # para os dois. O pi não entende apelido, então o mapa vira o modelo padrão (`opus`, como o
@@ -1152,13 +1153,34 @@ def pi_mcp(path, mcp_dir):
     return data, diffs
 
 
+def pi_keybindings(path, repo_path):
+    """O mesmo para o keybindings.json dele: cada ação que o repo declara é trocada inteira.
+
+    Somar as listas deixaria a tecla antiga no lugar, e `[]` é como se desliga uma ação. O que a máquina pôs nas
+    outras ações fica.
+    """
+    try:
+        with open(repo_path, encoding="utf-8") as fh:
+            want = json.load(fh)
+    except (OSError, ValueError) as exc:
+        raise repo_error("%s inválido (%s)" % (repo_path, exc))
+    if not isinstance(want, dict) or not want:
+        raise repo_error("%s: esperado um objeto JSON não vazio" % repo_path)
+    data = load_agent(path)
+    diffs = [(action, "update" if action in data else "add") for action, keys in want.items() if data.get(action) != keys]
+    data.update(want)
+    return data, diffs
+
+
 def pi_state(pi_dir, pkg_dir, opencode_dir):
     """[(caminho, dados, diffs)] de cada arquivo do pi: tudo é lido e validado antes de qualquer escrita."""
     settings = os.path.join(pi_dir, "settings.json")
     mcp = os.path.join(pi_dir, "mcp.json")
+    keys = os.path.join(pi_dir, "keybindings.json")
     return [
         (settings, *pi_settings(settings, pkg_dir, opencode_dir)),
         (mcp, *pi_mcp(mcp, os.path.join(pkg_dir, "mcp"))),
+        (keys, *pi_keybindings(keys, os.path.join(pkg_dir, "pi", "keybindings.json"))),
     ]
 
 

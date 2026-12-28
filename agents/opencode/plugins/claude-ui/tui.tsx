@@ -21,19 +21,20 @@
 //   plugin, e não linha do cli.json, porque o nativo só tem `variant.cycle` (`ctrl+t`), que avança e dá a volta: não
 //   há comando para descer. Perde-se a seleção de texto do prompt por essas teclas.
 //
-// A lógica está em `rodape.ts`, `dialogos.ts`, `resposta.ts`, `nivel.ts` e `agents/comum/historico.ts`, que não
-// importam o OpenCode (testadas por `~/dotfiles/agents/tests/test_opencode_claude_ui.py`); aqui só a cola. A API vem
-// do código do OpenCode (anomalyco/opencode, tag v2.2.7): packages/plugin/src/tui/context.ts (slots, `ui.dialog`,
-// `ui.model`, `keymap`, `client`, `data`). Se uma versão nova mudar um slot, uma rota ou o nome de um evento, a peça
-// fica sem efeito: confira antes de subir a versão.
+// A lógica está em `rodape.ts`, `dialogos.ts`, `nivel.ts` e em `agents/comum/` (`historico.ts`, `pendentes.ts`,
+// `resposta.ts`), que não importam o OpenCode (testadas por `~/dotfiles/agents/tests/test_opencode_claude_ui.py`);
+// aqui só a cola. A API vem do código do OpenCode (anomalyco/opencode, tag v2.2.7):
+// packages/plugin/src/tui/context.ts (slots, `ui.dialog`, `ui.model`, `keymap`, `client`, `data`). Se uma versão nova
+// mudar um slot, uma rota ou o nome de um evento, a peça fica sem efeito: confira antes de subir a versão.
 import { Plugin } from "@opencode/plugin/tui"
 import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js"
-import { buscarNoHistorico, confirmacaoDeRemocao, opcoesDasSalvas, opcoesDoHistorico } from "./dialogos.ts"
+import { confirmacaoDeRemocao, opcoesDasSalvas } from "./dialogos.ts"
 import type { Salva } from "./dialogos.ts"
-import { lerRegistros, vigiar } from "../../../comum/historico.ts"
-import { faixa, pendentes, SEM_PENDENTES, semPendencia, usoDaAssinatura } from "./rodape.ts"
-import type { Pendentes } from "./rodape.ts"
-import { linhaDaResposta } from "./resposta.ts"
+import { buscarNoHistorico, lerRegistros, opcoesDoHistorico, vigiar } from "../../../comum/historico.ts"
+import { faixa, pendentes, SEM_PENDENTES, semPendencia } from "../../../comum/pendentes.ts"
+import type { Pendentes } from "../../../comum/pendentes.ts"
+import { linhaDaResposta } from "../../../comum/resposta.ts"
+import { usoDaAssinatura } from "./rodape.ts"
 import { passoDoNivel } from "./nivel.ts"
 
 const PRIORIDADE_DAS_TECLAS = 50
