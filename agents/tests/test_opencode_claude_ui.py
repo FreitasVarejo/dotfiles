@@ -1,5 +1,6 @@
 """O plugin `claude-ui` do OpenCode (agents/opencode/plugins/claude-ui/): a lógica do rodapé (`rodape.ts`), a dos
-diálogos (`dialogos.ts`), a da hora da resposta (`resposta.ts`) e a do nível de pensamento (`nivel.ts`).
+diálogos (`dialogos.ts`), a do nível de pensamento (`nivel.ts`) e a do que ele divide com o pi: a faixa das travas
+(`comum/pendentes.ts`) e a hora da resposta (`comum/resposta.ts`).
 
 O OpenCode só carrega o plugin de verdade na partida do TUI; aqui a lógica roda no Node, que apaga os tipos do
 TypeScript, contra as travas de verdade (`agents/travas/`) num repo, vault e runtime temporários. A cola
@@ -21,6 +22,8 @@ sys.dont_write_bytecode = True
 PKG = Path(__file__).resolve().parents[1]
 PLUGIN = PKG / "opencode" / "plugins" / "claude-ui"
 HISTORICO = PKG / "comum" / "historico.ts"
+PENDENTES = PKG / "comum" / "pendentes.ts"
+RESPOSTA = PKG / "comum" / "resposta.ts"
 TRAVAS = PKG / "travas"
 NODE = shutil.which("node")
 GIT_ENV = {
@@ -54,7 +57,7 @@ class Faixa(Base):
     """O texto é o do mod `agents/mods/travas-pendentes` do Claude Code."""
 
     def faixa(self, pendentes):
-        return self.js("rodape.ts", "console.log(JSON.stringify(m.faixa(%s, %s) ?? null))"
+        return self.js(PENDENTES, "console.log(JSON.stringify(m.faixa(%s, %s) ?? null))"
                        % (json.dumps(pendentes), json.dumps(str(self.home))))
 
     def test_nada_pendente_nao_tem_faixa(self):
@@ -78,7 +81,7 @@ class Faixa(Base):
         self.assertEqual(self.faixa({"verificar": [], "doctor": True}), "o Stop cobra: freitask doctor (vault tocado)")
 
     def test_parse_da_saida_de_pendente(self):
-        out = self.js("rodape.ts", 'console.log(JSON.stringify(m.parseVerificar("2\\t/r/a\\n\\n1\\t/r/b\\nlixo\\n")))')
+        out = self.js(PENDENTES, 'console.log(JSON.stringify(m.parseVerificar("2\\t/r/a\\n\\n1\\t/r/b\\nlixo\\n")))')
         self.assertEqual(out, [{"root": "/r/a", "files": 2}, {"root": "/r/b", "files": 1}])
 
 
@@ -162,7 +165,7 @@ class Ambiente(Base):
         caminho.write_text(text)
 
     def pendentes(self, sessao=SESSAO):
-        return self.js("rodape.ts", "console.log(JSON.stringify(await m.pendentes(%s, %s)))"
+        return self.js(PENDENTES, "console.log(JSON.stringify(await m.pendentes(%s, %s)))"
                        % (json.dumps(sessao), json.dumps(str(TRAVAS) + "/")))
 
 
@@ -190,15 +193,15 @@ class Pendentes(Ambiente):
         self.assertTrue(any(SESSAO in nome for nome in marcadores), marcadores)
 
     def test_trava_que_falha_vira_nada_pendente(self):
-        out = self.js("rodape.ts", "console.log(JSON.stringify(await m.pendentes(%s, %s)))"
+        out = self.js(PENDENTES, "console.log(JSON.stringify(await m.pendentes(%s, %s)))"
                       % (json.dumps(SESSAO), json.dumps(str(self.tmp / "nao-existe") + "/")))
         self.assertEqual(out, {"verificar": [], "doctor": False})
 
-    def test_o_diretorio_das_travas_sai_do_link_do_plugin(self):
-        link = self.tmp / "config" / "plugins" / "claude-ui"
+    def test_o_diretorio_das_travas_sai_do_caminho_real_e_nao_do_link(self):
+        link = self.tmp / "config" / "comum"
         link.parent.mkdir(parents=True)
-        link.symlink_to(PLUGIN)
-        out = self.js("rodape.ts", 'console.log(JSON.stringify(m.travasDir("%s")))' % (link / "rodape.ts").as_uri())
+        link.symlink_to(PENDENTES.parent)
+        out = self.js(PENDENTES, 'console.log(JSON.stringify(m.travasDir("%s")))' % (link / "pendentes.ts").as_uri())
         self.assertEqual(Path(out), TRAVAS)
 
 
@@ -393,7 +396,7 @@ class HoraDaResposta(Base):
     """A linha acima do prompt: `respondeu às HH:MM`, da última mensagem do agente que terminou."""
 
     def linha(self, mensagens, rodando=False):
-        return self.js("resposta.ts", "console.log(JSON.stringify(m.linhaDaResposta(%s, %s) ?? null))"
+        return self.js(RESPOSTA, "console.log(JSON.stringify(m.linhaDaResposta(%s, %s) ?? null))"
                        % (json.dumps(mensagens), json.dumps(rodando)), env={**self.env, "TZ": "UTC"})
 
     @staticmethod
@@ -423,10 +426,10 @@ class HoraDaResposta(Base):
         self.assertIsNone(self.linha([self.agente(14, 32)], rodando=True))
 
     def test_hora_local_com_dois_digitos(self):
-        out = self.js("resposta.ts", "console.log(JSON.stringify([m.horaDoFim(Date.UTC(2026, 10, 18, 0, 7)), m.horaDoFim(Date.UTC(2026, 10, 18, 23, 59))]))",
+        out = self.js(RESPOSTA, "console.log(JSON.stringify([m.horaDoFim(Date.UTC(2026, 10, 18, 0, 7)), m.horaDoFim(Date.UTC(2026, 10, 18, 23, 59))]))",
                       env={**self.env, "TZ": "UTC"})
         self.assertEqual(out, ["00:07", "23:59"])
-        fuso = self.js("resposta.ts", "console.log(JSON.stringify(m.horaDoFim(Date.UTC(2026, 10, 18, 14, 32))))", env={**self.env, "TZ": "America/Sao_Paulo"})
+        fuso = self.js(RESPOSTA, "console.log(JSON.stringify(m.horaDoFim(Date.UTC(2026, 10, 18, 14, 32))))", env={**self.env, "TZ": "America/Sao_Paulo"})
         self.assertEqual(fuso, "11:32")
 
 

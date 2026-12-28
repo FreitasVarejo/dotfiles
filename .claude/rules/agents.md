@@ -89,7 +89,7 @@ the repo declares; whatever the machine added stays.
   the line above the prompt with the time the last answer ended, `shift+↑/↓` to step the
   model's thinking variant, `/permissions` and `ctrl+r`
   history search over its own dated history file (its header says what and why `ctrl+r` only
-  reaches it in INSERT); `rodape.ts`, `dialogos.ts`, `resposta.ts`, `nivel.ts` and `comum/historico.ts`
+  reaches it in INSERT); `rodape.ts`, `dialogos.ts`, `nivel.ts` and what it takes from `comum/`
   stay free of the OpenCode package,
   tests in `~/dotfiles/agents/tests/test_opencode_claude_ui.py`. The memory
   directory `~/.claude/projects/<slug>/memory/` is shared with Claude Code on purpose
@@ -131,6 +131,9 @@ the repo declares; whatever the machine added stays.
   `extensions/rodape/` replaces pi's footer with the line of `statusline/claude-statusline`, fed the
   JSON Claude Code would pipe it; what only pi knows is appended by the extension, never by the
   script: `~/dotfiles/agents/tests/test_pi_rodape.py`.
+  `extensions/avisos/` shows above the prompt when the last answer ended and what the Stop still
+  charges, from `comum/resposta.ts` and `comum/pendentes.ts`, which `claude-ui` also loads:
+  `~/dotfiles/agents/tests/test_pi_avisos.py`.
   The servers of `mcp/` are merged into pi's `mcp.json` (a server with a Claude-only key stays out):
   only the keys the repo declares are compared and replaced, so what `/mcp` saves in an entry stays.
 - `bateria/`: the cross-CLI cohesion battery, run by hand against real models (it spends quota).
