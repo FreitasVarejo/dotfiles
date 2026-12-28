@@ -4,7 +4,10 @@ import type { EngineInterface, On, TurnStepInput } from 'claude-code'
 
 import { register } from '../hooks/register'
 
-const ALT_M = { component: 'Prompt', requestId: 'site:prompt', key: 'm', meta: true } as const
+const PROMPT = { component: 'Prompt', requestId: 'site:prompt' } as const
+const ALT_M = { ...PROMPT, key: 'm', meta: true } as const
+const SHIFT_DIREITA = { ...PROMPT, key: 'right', shift: true } as const
+const SHIFT_ESQUERDA = { ...PROMPT, key: 'left', shift: true } as const
 const STEP = { turnId: 't1', index: 0, model: 'opus', effort: 'high', messageCount: 3 } as const
 const START = { cwd: '/', surface: 'terminal', isInteractive: true } as const
 
@@ -62,11 +65,20 @@ function engine(on: On) {
     },
   } as unknown as EngineInterface
 
+  // Chama o hook cujo matcher nomeia a tecla apertada.
+  const apertar = (tecla: { key: string }) => {
+    const { hook } = keyHooks.find(k => (k.matcher as { key: string }).key === tecla.key)!
+    return hook($key, tecla, undefined as never)
+  }
+
   return {
     status,
     toasts,
     steps,
-    altM: () => keyHooks[0]!.hook($key, ALT_M, undefined as never),
+    posicionar: (n: unknown) => void (store.value = n),
+    altM: () => apertar(ALT_M),
+    avancar: () => apertar(SHIFT_DIREITA),
+    voltar: () => apertar(SHIFT_ESQUERDA),
   }
 }
 
@@ -93,6 +105,65 @@ test('alt+m avança 0, 1, 2 e volta a 0', async ($, on) => {
     'modelo: opus (o da sessão)',
     'modelo: sonnet high',
   ])
+})
+
+// Aperta a tecla `vezes` vezes e devolve o modelo que cada turno seguinte mandou.
+async function girando($: Engine, e: ReturnType<typeof engine>, tecla: () => Promise<unknown>, vezes: number) {
+  const seen: string[] = []
+
+  for (let i = 0; i < vezes; i++) {
+    await tecla()
+    await step($)
+    seen.push(e.steps.at(-1)!.model)
+  }
+
+  return seen
+}
+
+test('shift+→ avança opus, sonnet, haiku e volta ao opus', async ($, on) => {
+  const e = engine(on)
+
+  const seen = await girando($, e, e.avancar, 4)
+
+  expect(seen).toEqual(['claude-sonnet-5-6', 'claude-haiku-5-5', 'opus', 'claude-sonnet-5-6'])
+})
+
+test('shift+← volta opus, haiku, sonnet e volta ao opus', async ($, on) => {
+  const e = engine(on)
+
+  const seen = await girando($, e, e.voltar, 4)
+
+  expect(seen).toEqual(['claude-haiku-5-5', 'claude-sonnet-5-6', 'opus', 'claude-haiku-5-5'])
+  expect(e.status).toEqual(['⟳ haiku', '⟳ sonnet', undefined, '⟳ haiku'])
+  expect(e.toasts).toEqual([
+    'modelo: haiku high',
+    'modelo: sonnet high',
+    'modelo: opus (o da sessão)',
+    'modelo: haiku high',
+  ])
+})
+
+test('as três teclas andam na mesma posição', async ($, on) => {
+  const e = engine(on)
+
+  await e.avancar()
+  await e.altM()
+  await e.voltar()
+  await step($)
+
+  expect(e.status).toEqual(['⟳ sonnet', '⟳ haiku', '⟳ sonnet'])
+  expect(e.steps.at(-1)!.model).toBe('claude-sonnet-5-6')
+})
+
+test('um valor fora da rotação volta a 0 antes de girar', async ($, on) => {
+  const e = engine(on)
+
+  e.posicionar(7)
+  await e.avancar()
+  e.posicionar(-1)
+  await e.voltar()
+
+  expect(e.status).toEqual(['⟳ sonnet', '⟳ haiku'])
 })
 
 test('o status mostra o modelo real fora da posição 0 e some nela', async ($, on) => {
@@ -141,10 +212,15 @@ test('o session.start reaplica o status da posição', async ($, on) => {
   expect(e.status).toEqual([undefined, '⟳ sonnet', '⟳ sonnet'])
 })
 
-test('o hook escuta só alt+m no prompt e toma a tecla', async ($, on) => {
+test('os hooks escutam só shift+→, shift+← e alt+m no prompt e tomam a tecla', async ($, on) => {
   const e = engine(on)
 
-  expect(keyHooks.length).toBe(1)
-  expect(keyHooks[0]!.matcher).toEqual({ component: 'Prompt', key: 'm', meta: true })
+  expect(keyHooks.map(k => k.matcher)).toEqual([
+    { component: 'Prompt', key: 'right', shift: true },
+    { component: 'Prompt', key: 'left', shift: true },
+    { component: 'Prompt', key: 'm', meta: true },
+  ])
+  expect(await e.avancar()).toEqual({})
+  expect(await e.voltar()).toEqual({})
   expect(await e.altM()).toEqual({})
 })
