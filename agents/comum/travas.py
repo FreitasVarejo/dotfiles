@@ -27,6 +27,7 @@ bloqueio: a trava de que ninguém sente falta é a que não segurou (ADR 0027).
 import json
 import os
 import re
+import signal
 import subprocess
 
 TRAVAS_DIR = os.path.realpath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "travas"))
@@ -46,28 +47,47 @@ def load_spec(travas_dir=TRAVAS_DIR):
 def hooks_for(spec, event, tool_name, travas_dir):
     """(comando, timeout) de cada hook de `event` cujo matcher casa com `tool_name`, na ordem do arquivo."""
     found = []
-    for group in spec.get(event) or []:
+    groups = spec.get(event)
+    for group in groups if isinstance(groups, list) else []:
         if not isinstance(group, dict):
             continue
         matcher = group.get("matcher") or ""
-        if matcher not in ("", "*") and not re.fullmatch(matcher, tool_name or ""):
+        try:
+            if matcher not in ("", "*") and not re.fullmatch(matcher, tool_name or ""):
+                continue
+        except (re.error, TypeError):  # o grupo torto não derruba os outros
             continue
-        for hook in group.get("hooks") or []:
+        hooks = group.get("hooks")
+        for hook in hooks if isinstance(hooks, list) else []:
             if isinstance(hook, dict) and hook.get("type") == "command" and hook.get("command"):
                 found.append((hook["command"], hook.get("timeout") or DEFAULT_TIMEOUT))
     return found
 
 
+def execute(command, timeout, payload, env):
+    """(código de saída, stdout, stderr) do comando de um hook. Estourado o tempo, o grupo de processos dele é
+    morto: matar só o shell deixaria um filho segurando o pipe, e a leitura esperaria por ele."""
+    cwd = payload.get("cwd")
+    with subprocess.Popen(command, shell=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          text=True, env=env, cwd=cwd if cwd and os.path.isdir(cwd) else None,
+                          start_new_session=True) as proc:
+        try:
+            out, err = proc.communicate(json.dumps(payload), timeout=timeout)
+        except BaseException:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            raise
+        return proc.returncode, out, err
+
+
 def run_hook(command, payload, env):
     """A saída JSON do hook; None se ele falhou, estourou o tempo ou não disse JSON."""
-    cwd = payload.get("cwd")
     try:
-        done = subprocess.run(
-            command[0], shell=True, input=json.dumps(payload), capture_output=True, text=True,
-            timeout=command[1], env=env, cwd=cwd if cwd and os.path.isdir(cwd) else None,
-        )
-        out = json.loads(done.stdout) if done.returncode == 0 and done.stdout.strip() else None
-    except (OSError, ValueError, subprocess.SubprocessError):
+        code, stdout, _ = execute(command[0], command[1], payload, env)
+        out = json.loads(stdout) if code == 0 and stdout.strip() else None
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
         return None
     return out if isinstance(out, dict) else None
 
@@ -99,7 +119,8 @@ def dispatch(event, session, calls, spec=None, travas_dir=TRAVAS_DIR, call_id=""
             if out.get("systemMessage"):
                 notices.append(str(out["systemMessage"]))
             if event == "PreToolUse":
-                decision = out.get("hookSpecificOutput") or {}
+                decision = out.get("hookSpecificOutput")
+                decision = decision if isinstance(decision, dict) else {}
                 if decision.get("permissionDecision") == "deny":
                     return answer({"barra": str(decision.get("permissionDecisionReason") or "recusado por uma trava")})
                 if decision.get("permissionDecision") == "ask":

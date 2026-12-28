@@ -50,9 +50,7 @@ def load(name, *parts):
     return module
 
 
-miolo = load("travas_comum", "..", "..", "..", "comum", "travas.py")
 comando = load("comando", "..", "..", "..", "travas", "comando.py")
-TRAVAS_DIR = miolo.TRAVAS_DIR
 
 MAX_DEPTH = 4
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
@@ -206,6 +204,9 @@ def shell_script(args):
     i, inline = 0, False
     while i < len(args):
         word = args[i]
+        if word == "-":
+            i += 1
+            continue
         if len(word) < 2 or word[0] not in "-+":
             return word if inline else None
         if word.startswith("--"):
@@ -338,8 +339,8 @@ def hook_event(request):
     return {"antes": "PreToolUse", "parar": "Stop", "prompt": "UserPromptSubmit"}.get(event)
 
 
-def handle(request, spec=None, travas_dir=TRAVAS_DIR):
-    """O pedido da extensão → a resposta do miolo."""
+def handle(request, spec=None, travas_dir=None):
+    """O pedido da extensão → a resposta do miolo, carregado só aqui: ler um comando não depende dele."""
     event = hook_event(request)
     session = request.get("sessao")
     if not event or not isinstance(session, str) or not session:
@@ -347,8 +348,10 @@ def handle(request, spec=None, travas_dir=TRAVAS_DIR):
     cwd = request.get("cwd") or os.getcwd()
     calls = [(None, {}, cwd)] if event in ("Stop", "UserPromptSubmit") else claude_calls(request)
     extra = {"prompt": str(request.get("prompt") or "")} if event == "UserPromptSubmit" else None
-    return miolo.dispatch(event, session, calls, spec, travas_dir, call_id=str(request.get("chamada") or ""),
-                          stop_active=bool(request.get("parada_ativa")), extra=extra)
+    miolo = load("travas_comum", "..", "..", "..", "comum", "travas.py")
+    return miolo.dispatch(event, session, calls, spec, travas_dir or miolo.TRAVAS_DIR,
+                          call_id=str(request.get("chamada") or ""), stop_active=bool(request.get("parada_ativa")),
+                          extra=extra)
 
 
 def main():

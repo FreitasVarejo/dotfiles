@@ -193,7 +193,8 @@ class Regras(unittest.TestCase):
                      "echo $'it\\'s' && git push", "git \\\npush", "sh <<< 'git push'", "coproc git push",
                      "cat <<EOF\n$(git push)\nEOF", 'echo "a $(echo ")") b" && git push',
                      "function f { git push; }; f", "find . -okdir git push \\;", "bash -euo pipefail -c 'git push'",
-                     "bash -O extglob --rcfile x -c 'git push'", "bash -c -- 'git push'", "sh -c -e 'git push'")
+                     "bash -O extglob --rcfile x -c 'git push'", "bash -c -- 'git push'", "sh -c -e 'git push'",
+                     "bash -c - 'git push'")
         self.confere("barra", "git push && env", "env | sort", "X=1 env", 'echo "$(gh auth token)"',
                      "printenv HOME", "timeout 5 gh pr merge 3", "# tudo\nenv", "ls # x\ngh pr merge 3",
                      "time env", "nohup env", "exec env", "command env", "gh -R a/b pr merge 3",
@@ -356,6 +357,71 @@ class PermissoesNoPi(ComPi):
         dialogos, lido = self.dialogo(True, "git push && env")
         self.assertEqual(dialogos, [])
         self.assertIn("Barrado pela regra Bash(env)", lido)
+
+
+class FalhasNoPi(ComPi):
+    """Sobre uma cópia do pacote, para estragar uma peça de cada vez."""
+
+    def setUp(self):
+        super().setUp()
+        self.pkg = self.tmp / "pacote"
+        shutil.copytree(PKG, self.pkg,
+                        ignore=shutil.ignore_patterns("tests", "skills", "mods", "bateria", "__pycache__"))
+        for name in self.extensoes:
+            link = self.agent / "extensions" / name
+            link.unlink()
+            link.symlink_to(self.pkg / "pi" / "extensions" / name)
+        self.grava("proj/a.txt", "CONTEUDO-DO-A\n")
+
+    def estraga(self, rel, text):
+        (self.pkg / rel).write_text(text)
+
+    def tres(self):
+        return self.chamada(("bash", {"command": "echo RODOU-$((1+1))"}), ("read", {"path": "a.txt"}),
+                            ("write", {"path": "b.txt", "content": "x"}))
+
+    def test_o_deny_json_ilegivel_barra_shell_leitura_e_escrita(self):
+        for text in ("{", "[]", "{}", '{"read": "x"}'):
+            with self.subTest(text=text):
+                self.provedor.pedidos.clear()
+                self.estraga("permissions/deny.json", text)
+                lidos = self.tres()
+                for lido in lidos:
+                    self.assertIn("Não foi possível conferir o deny.json", lido)
+                self.assertFalse((self.proj / "b.txt").exists())
+
+    def test_sem_a_lista_do_que_pergunta_so_o_shell_para(self):
+        self.estraga("settings/claude.json", "{")
+        bash, read, _ = self.tres()
+        self.assertIn("Não foi possível conferir", bash)
+        self.assertIn("CONTEUDO-DO-A", read)
+        self.assertTrue((self.proj / "b.txt").exists())
+
+    def test_sem_ler_o_comando_o_shell_para(self):
+        self.estraga("travas/comando.py", "raise RuntimeError('quebrado')\n")
+        bash, read, _ = self.tres()
+        self.assertIn("Não foi possível conferir", bash)
+        self.assertIn("CONTEUDO-DO-A", read)
+
+    def test_as_travas_quebradas_nao_barram_nada(self):
+        quebras = {
+            "miolo": ("comum/travas.py", "raise RuntimeError('quebrado')\n"),
+            "travas.json": ("travas/travas.json", "{"),
+            "trava que estoura o tempo": ("travas/travas.json", json.dumps({"PreToolUse": [
+                {"hooks": [{"type": "command", "command": "sleep 30", "timeout": 1}]}]})),
+            "trava que devolve lixo": ("travas/travas.json", json.dumps({"PreToolUse": [
+                {"hooks": [{"type": "command", "command": "echo lixo; exit 1"}]}]})),
+        }
+        original = {rel: (self.pkg / rel).read_text() for rel, _ in quebras.values()}
+        for nome, (rel, text) in quebras.items():
+            with self.subTest(nome):
+                self.provedor.pedidos.clear()
+                for other, content in original.items():
+                    self.estraga(other, content)
+                self.estraga(rel, text)
+                bash, read, _ = self.tres()
+                self.assertIn("RODOU-2", bash)
+                self.assertIn("CONTEUDO-DO-A", read)
 
 
 if __name__ == "__main__":

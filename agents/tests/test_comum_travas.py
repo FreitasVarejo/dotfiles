@@ -11,6 +11,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -72,6 +73,52 @@ class PerguntaEBarra(Base):
         spec = self.spec("Stop", {"decision": "block", "reason": "falta isto"})
         self.assertEqual(miolo.dispatch("Stop", "s", [(None, {}, str(self.tmp))], spec), {"bloqueia": "falta isto"})
         self.assertEqual(self.antes({}), {})
+
+
+class TravaQueFalha(Base):
+    """A que falha não barra, não pergunta e não leva junto a que vem depois."""
+
+    NEGA = {"hookSpecificOutput": {"permissionDecision": "deny", "permissionDecisionReason": "não"}}
+
+    def hook(self, nome, corpo, timeout=20):
+        path = self.tmp / nome
+        path.write_text("#!/bin/sh\ncat >/dev/null\n" + corpo + "\n")
+        path.chmod(0o755)
+        return {"type": "command", "command": "'%s'" % path, "timeout": timeout}
+
+    def despacha(self, *grupos):
+        return miolo.dispatch("PreToolUse", "s", [("Bash", {"command": "x"}, str(self.tmp))],
+                              {"PreToolUse": list(grupos)})
+
+    def test_cada_falha_passa_e_a_trava_seguinte_ainda_barra(self):
+        falhas = {
+            "lixo": self.hook("lixo", "echo '{não é json'"),
+            "lista": self.hook("lista", "echo '[1]'"),
+            "forma": self.hook("forma", 'echo \'{"hookSpecificOutput": "deny"}\''),
+            "saida-2": self.hook("saida2", "echo '%s'; exit 2" % json.dumps(self.NEGA)),
+            "sumiu": {"type": "command", "command": "'%s/nao-existe'" % self.tmp},
+            "tempo-torto": dict(self.hook("torto", "true"), timeout="muito"),
+        }
+        boa = {"hooks": [self.hook("boa", "echo '%s'" % json.dumps(self.NEGA))]}
+        for nome, falha in falhas.items():
+            with self.subTest(nome):
+                self.assertEqual(self.despacha({"hooks": [falha]}), {})
+                self.assertEqual(self.despacha({"hooks": [falha]}, boa), {"barra": "não"})
+        for matcher in ("(", 3):
+            with self.subTest(matcher=matcher):
+                self.assertEqual(self.despacha({"matcher": matcher, "hooks": boa["hooks"]}), {})
+                self.assertEqual(self.despacha({"matcher": matcher, "hooks": boa["hooks"]}, boa), {"barra": "não"})
+        self.assertEqual(self.despacha({"hooks": 3}, boa), {"barra": "não"})
+        self.assertEqual(miolo.dispatch("PreToolUse", "s", [("Bash", {}, str(self.tmp))], {"PreToolUse": 3}), {})
+
+    def test_o_tempo_estourado_mata_o_grupo_e_nao_espera_o_filho(self):
+        marca = self.tmp / "sobreviveu"
+        lenta = self.hook("lenta", "(sleep 4; touch '%s') &\nsleep 30" % marca, timeout=1)
+        inicio = time.monotonic()
+        self.assertEqual(self.despacha({"hooks": [lenta]}), {})
+        self.assertLess(time.monotonic() - inicio, 4)
+        time.sleep(4.5)
+        self.assertFalse(marca.exists())
 
 
 class TravasDeVerdade(Base):
