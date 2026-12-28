@@ -41,4 +41,4 @@ Com o prompt vazio: `ctrl+↓` abre a lista (o `↓` só abre no modo NORMAL do 
 
 ## Teclas que os dotfiles mudaram
 
-`ctrl+↓` abre a lista de subagentes (o `↓` continua valendo); `ctrl+o` cicla a verbosidade da transcrição; `<leader>o` abre o menu de sessões e projetos; `ctrl+c` interrompe (dois toques com o modelo rodando) e, parado, limpa o prompt e depois sai; `shift+→` e `shift+←` giram os modelos favoritos (marque com `ctrl+f` no `/model`; a seleção de texto no prompt fica no visual do vim).
+`ctrl+↓` abre a lista de subagentes (o `↓` continua valendo); `ctrl+o` cicla a verbosidade da transcrição; `<leader>o` abre o menu de sessões e projetos; `ctrl+c` interrompe (dois toques com o modelo rodando) e, parado, limpa o prompt e depois sai; `shift+→` e `shift+←` giram os modelos favoritos (marque com `ctrl+f` no `/model`; a seleção de texto no prompt fica no visual do vim); `shift+↑` e `shift+↓` sobem e descem o nível de pensamento do modelo, parando nas pontas (o `ctrl+t` continua ciclando).
