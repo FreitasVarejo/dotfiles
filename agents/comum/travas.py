@@ -12,9 +12,13 @@ o `python3 -I` tira a pasta do script do `sys.path`.
   {"bloqueia": "<motivo>"}  (`Stop`: uma trava pede mais um turno)
   {}                        (nada a dizer)
 
+E junta a qualquer uma delas, quando um hook diz `systemMessage`, a chave "aviso": é para o dono, não para o
+modelo.
+
 O que cada evento dispara sai do `travas.json`, o mesmo arquivo que o setup registra no Claude Code. O hook
 recebe o JSON que o Claude Code lhe daria (`session_id`, `tool_name`, `tool_input`, `cwd`, `tool_use_id`,
-`stop_hook_active`); nenhuma trava lê o resto.
+`stop_hook_active`) e o que o harness passar em `extra` (o `prompt` do `UserPromptSubmit`); nenhuma trava lê o
+resto.
 
 Falha de uma trava (timeout, saída que não é JSON, comando que sumiu) nunca vira recusa, pergunta nem
 bloqueio: a trava de que ninguém sente falta é a que não segurou (ADR 0027).
@@ -68,7 +72,7 @@ def run_hook(command, payload, env):
     return out if isinstance(out, dict) else None
 
 
-def dispatch(event, session, calls, spec=None, travas_dir=TRAVAS_DIR, call_id="", stop_active=False):
+def dispatch(event, session, calls, spec=None, travas_dir=TRAVAS_DIR, call_id="", stop_active=False, extra=None):
     """Roda os hooks de `event` para cada (tool_name, tool_input, cwd) de `calls` e junta as respostas.
 
     `event` é o nome do evento do Claude Code. No `Stop`, que não tem ferramenta, `tool_name` é None.
@@ -76,25 +80,32 @@ def dispatch(event, session, calls, spec=None, travas_dir=TRAVAS_DIR, call_id=""
     """
     spec = load_spec(travas_dir) if spec is None else spec
     env = dict(os.environ)
-    reasons, questions = [], []
+    reasons, questions, notices = [], [], []
+
+    def answer(body):
+        return dict(body, aviso="\n\n".join(dict.fromkeys(notices))) if notices else body
+
     for tool_name, tool_input, cwd in calls:
         payload = {"session_id": session, "hook_event_name": event, "cwd": cwd}
         if tool_name:
             payload.update(tool_name=tool_name, tool_input=tool_input, tool_use_id=call_id)
         else:
             payload["stop_hook_active"] = stop_active
+        payload.update(extra or {})
         for command in hooks_for(spec, event, tool_name, travas_dir):
             out = run_hook(command, payload, env)
             if not out:
                 continue
+            if out.get("systemMessage"):
+                notices.append(str(out["systemMessage"]))
             if event == "PreToolUse":
                 decision = out.get("hookSpecificOutput") or {}
                 if decision.get("permissionDecision") == "deny":
-                    return {"barra": str(decision.get("permissionDecisionReason") or "recusado por uma trava")}
+                    return answer({"barra": str(decision.get("permissionDecisionReason") or "recusado por uma trava")})
                 if decision.get("permissionDecision") == "ask":
                     questions.append(str(decision.get("permissionDecisionReason") or "uma trava pede a aprovação do dono"))
             elif event == "Stop" and out.get("decision") == "block":
                 reasons.append(str(out.get("reason") or "uma trava pede mais um passo antes de encerrar"))
     if questions:
-        return {"pergunta": "\n\n".join(dict.fromkeys(questions))}
-    return {"bloqueia": "\n\n".join(reasons)} if reasons else {}
+        return answer({"pergunta": "\n\n".join(dict.fromkeys(questions))})
+    return answer({"bloqueia": "\n\n".join(reasons)} if reasons else {})

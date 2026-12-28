@@ -28,7 +28,8 @@ the repo declares; whatever the machine added stays.
   The rule's text stays where it lives (the vault's `AGENTS.md` is the floor for
   channels without hooks). A trava with no tool to call does nothing (ADR 0027).
   OpenCode runs the same scripts through `plugins/travas/` (see below): never a second copy
-  of a trava for it. There an `ask` is a refusal: that use is left to Claude Code.
+  of a trava for it. There an `ask` is a refusal: that use is left to Claude Code. pi runs the
+  same scripts through `pi/extensions/travas/` (see below).
   A trava that reads a Bash command's text takes the simple commands from
   `~/dotfiles/agents/travas/comando.py` (its docstring says how to load it): a shared reader,
   never a trava, so `travas.json` omits it.
@@ -119,6 +120,9 @@ the repo declares; whatever the machine added stays.
   `apelidos.ts`, free of the pi package: `~/dotfiles/agents/tests/test_pi_apelidos.py`.
   The servers of `mcp/` are merged into pi's `mcp.json` (a server with a Claude-only key stays out):
   only the keys the repo declares are compared and replaced, so what `/mcp` saves in an entry stays.
+  `extensions/travas/` runs `travas/` in pi (its header says on which events): `index.ts` is glue and
+  `adaptador.py` translates the pi event into Claude Code's hook JSON and hands it to `comum/travas.py`:
+  `~/dotfiles/agents/tests/test_pi_travas.py`.
 - `bateria/`: the cross-CLI cohesion battery, run by hand against real models (it spends quota).
   `~/dotfiles/agents/bateria/bateria --help` has the syntax and where it writes; `normaliza.py` turns
   each CLI's stream into common events and `cenarios.py` holds the scenarios. Never in `precommit.sh`
