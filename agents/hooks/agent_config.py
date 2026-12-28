@@ -47,9 +47,9 @@ quando existe) no cli.json do TUI dele e GERA agents/*.md (de subagents/) e comm
 que o OpenCode não recebe dele: a ação sai do que `tools` devolve ou, sem `tools`, entra negada. Só age onde há OpenCode 2.x:
 quem decide é o lib.sh, não este script.
 
-O alvo `pi` (ADR 0054) mescla no settings.json do diretório de config dele o modelo padrão (o apelido
-`opus`) e os modelos do ciclo (`opus`, `sonnet`, `haiku`), tirados do modelos.json da máquina, o mesmo do
-OpenCode. Só age onde há pi: quem decide é o lib.sh.
+O alvo `pi` (ADR 0054) mescla no settings.json do diretório de config dele o diretório das skills deste
+pacote, o modelo padrão (o apelido `opus`) e os modelos do ciclo (`opus`, `sonnet`, `haiku`), tirados do
+modelos.json da máquina, o mesmo do OpenCode. Só age onde há pi: quem decide é o lib.sh.
 """
 
 import copy
@@ -1126,7 +1126,8 @@ def pi_state(pi_dir, pkg_dir, opencode_dir):
     """[(caminho, dados, desejado, diffs)] de cada arquivo do pi, lido e validado antes de escrever."""
     state = []
     path = os.path.join(pi_dir, "settings.json")
-    want = pi_settings_want(load_models(opencode_dir))
+    # As skills saem do repo: o pi não lê ~/.claude.
+    want = {"skills": [os.path.join(pkg_dir, "skills")], **pi_settings_want(load_models(opencode_dir))}
     data = load_agent(path)
     state.append((path, data, want, settings_diff(want, data)))
     return state

@@ -151,6 +151,24 @@ class Extensoes(Base):
 MAPA = {"opus": "opencode/modelo-o", "sonnet": "opencode/modelo-s", "haiku": "opencode/fam/modelo-h"}
 
 
+class Skills(Base):
+    def setUp(self):
+        super().setUp()
+        self.fake_pi()
+        self.settings = self.cfg / "settings.json"
+
+    def test_o_diretorio_de_skills_do_repo_entra_e_o_da_maquina_fica(self):
+        self.cfg.mkdir()
+        self.settings.write_text(json.dumps({"skills": ["~/minhas"]}))
+        out = self.hook("check.sh")
+        self.assertIn("pi: settings.json:skills fora do repo (update)", out.stdout)
+        self.assertNotEqual(out.returncode, 0)
+        out = self.hook("setup.sh")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(json.loads(self.settings.read_text())["skills"], ["~/minhas", str(self.agents / "skills")])
+        self.assertIn("pi: config em dia", self.hook("check.sh").stdout)
+
+
 class Modelos(Base):
     def setUp(self):
         super().setUp()
@@ -175,6 +193,7 @@ class Modelos(Base):
         self.assertIn("pi: settings.json:defaultModel (update)", out.stdout)
         data = self.lido()
         self.assertEqual(data["theme"], "dark")
+        self.assertEqual(data["skills"], [str(self.agents / "skills")])
         self.assertEqual((data["defaultProvider"], data["defaultModel"]), ("opencode", "modelo-o"))
         self.assertEqual(data["enabledModels"], ["outro/x", "opencode/modelo-o", "opencode/modelo-s",
                                                  "opencode/fam/modelo-h"])

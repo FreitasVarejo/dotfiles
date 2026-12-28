@@ -112,6 +112,10 @@ the repo declares; whatever the machine added stays.
   runs under Node. `instructions.md` is the instructions file only pi reads, with the rules for writing
   the memory shared with Claude Code. A test that needs a model gets the fake provider of
   `~/dotfiles/agents/tests/pi_falso.py`, never a real one: `~/dotfiles/agents/tests/test_pi_contexto.py`.
+  pi does not read `~/.claude`: the setup merges this package's `skills/` directory into its `skills`
+  setting. `extensions/apelidos/` turns a skill's `/nome` into pi's `/skill:nome` and adds the
+  commands the owner types in Claude Code that pi lacks (its header says which); the logic is in its
+  `apelidos.ts`, free of the pi package: `~/dotfiles/agents/tests/test_pi_apelidos.py`.
 - `bateria/`: the cross-CLI cohesion battery, run by hand against real models (it spends quota).
   `~/dotfiles/agents/bateria/bateria --help` has the syntax and where it writes; `normaliza.py` turns
   each CLI's stream into common events and `cenarios.py` holds the scenarios. Never in `precommit.sh`

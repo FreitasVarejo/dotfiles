@@ -117,3 +117,41 @@ class PiFalso(unittest.TestCase):
                               env=self.env, cwd=str(cwd or self.proj), stdin=subprocess.DEVNULL, timeout=120)
         self.assertEqual(done.returncode, 0, done.stderr)
         return done
+
+    def rpc(self, cwd=None):
+        """O `pi` em modo RPC, para conversar um comando de cada vez: ele atende os pedidos em paralelo."""
+        rpc = Rpc(["pi", "--mode", "rpc", "--no-session", "--provider", "falso", "--model", "m"], self.env,
+                  str(cwd or self.proj))
+        self.addCleanup(rpc.fecha)
+        return rpc
+
+
+class Rpc:
+    def __init__(self, argv, env, cwd):
+        self.proc = subprocess.Popen(argv, env=env, cwd=cwd, text=True, stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        self.linhas, self.ids = [], 0
+        # Um `pi` que parou de responder é morto, e a leitura abaixo termina.
+        self.prazo = threading.Timer(90, self.proc.kill)
+        self.prazo.start()
+
+    def manda(self, tipo, **campos):
+        self.ids += 1
+        self.proc.stdin.write(json.dumps({"id": str(self.ids), "type": tipo, **campos}) + "\n")
+        self.proc.stdin.flush()
+
+    def pede(self, tipo, **campos):
+        """Manda o comando e lê até a resposta dele; devolve a resposta e o que veio antes dela."""
+        self.manda(tipo, **campos)
+        antes = []
+        for line in self.proc.stdout:
+            data = json.loads(line)
+            if data.get("type") == "response" and data.get("id") == str(self.ids):
+                return data, antes
+            antes.append(data)
+        raise AssertionError("o pi saiu sem responder a %s: %s" % (tipo, antes[-3:]))
+
+    def fecha(self):
+        self.prazo.cancel()
+        self.proc.kill()
+        self.proc.communicate()

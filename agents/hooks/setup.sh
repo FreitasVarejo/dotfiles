@@ -10,7 +10,7 @@
 #   - onde há OpenCode 2.x: mescla o opencode.json, gera agents/ e commands/ no diretório
 #     de config dele, linka os comandos de opencode/commands/ e os plugins de opencode/plugins/;
 #   - onde há pi: linka as extensões de pi/extensions/ no diretório de config dele e mescla
-#     o settings.json (os modelos do modelos.json da máquina).
+#     o settings.json (o diretório das skills do repo e os modelos do modelos.json da máquina).
 
 DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=../../lib/common.sh
