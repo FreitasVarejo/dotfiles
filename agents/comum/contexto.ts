@@ -169,10 +169,10 @@ export function parseRule(file: string, name: string, text: string): Rule | unde
   return { file, name, paths, body: match[2].trim() }
 }
 
-/** Lê `.claude/rules/**.md` do projeto; só entram as regras com `paths:`. */
-export function loadRules(root: string): Rule[] {
+/** Os `.md` de `<root>/.claude/rules/`, subpastas inclusive, em ordem de nome. */
+function ruleFiles(root: string): { file: string; name: string; text: string }[] {
   const base = join(root, ".claude", "rules")
-  const rules: Rule[] = []
+  const found: { file: string; name: string; text: string }[] = []
   const walk = (dir: string) => {
     let names: string[]
     try {
@@ -185,13 +185,25 @@ export function loadRules(root: string): Rule[] {
       if (isDir(path)) walk(path)
       else if (name.endsWith(".md")) {
         const text = readText(path)
-        const rule = text === undefined ? undefined : parseRule(path, relative(base, path), text)
-        if (rule) rules.push(rule)
+        if (text !== undefined) found.push({ file: path, name: relative(base, path), text })
       }
     }
   }
   walk(base)
-  return rules
+  return found
+}
+
+/** Lê `.claude/rules/**.md` do projeto; só entram as regras com `paths:`. */
+export function loadRules(root: string): Rule[] {
+  return ruleFiles(root).flatMap(({ file, name, text }) => parseRule(file, name, text) ?? [])
+}
+
+/** As outras, sem `paths:`, que o Claude Code carrega na partida: o arquivo e o texto sem o frontmatter. */
+export function loadAlwaysRules(root: string): { file: string; body: string }[] {
+  return ruleFiles(root)
+    .filter(({ file, name, text }) => !parseRule(file, name, text))
+    .map(({ file, text }) => ({ file, body: text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "").trim() }))
+    .filter((rule) => rule.body !== "")
 }
 
 /** Glob no estilo do `paths:` do Claude Code: `**`, `*`, `?`, `{a,b}` e `[abc]`, relativo à raiz do projeto. */
@@ -238,22 +250,26 @@ export function ruleMatches(rule: Rule, relPath: string): boolean {
 }
 
 /** A entrada de uma regra que casou com o arquivo: chave `regra-<nome>`, texto sem o frontmatter. */
-export function ruleEntry(rule: Rule, root: string): Entry {
+export function ruleEntry(rule: Rule, root: string, owner: string = "do projeto"): Entry {
   const shown = relative(root, rule.file)
   const text =
-    "Regra do projeto (" + shown + "), vale para arquivos que casam com: " + rule.paths.join(", ") + "\n\n" + rule.body
+    "Regra " + owner + " (" + shown + "), vale para arquivos que casam com: " + rule.paths.join(", ") + "\n\n" + rule.body
   return { key: keyOf("regra", rule.name.replace(/\.md$/, "")), value: capBytes(text, "regra cortada") }
 }
 
-/** As regras do projeto que casam com os caminhos tocados (absolutos ou relativos à `cwd`). */
-export function rulesFor(project: Project, cwd: string, touched: string[]): Entry[] {
-  const rules = loadRules(project.root)
+/** Das `rules`, as que casam com os caminhos tocados (absolutos ou relativos à `cwd`) dentro do projeto. */
+export function matchRules(rules: Rule[], project: Project, cwd: string, touched: string[]): Rule[] {
   if (rules.length === 0) return []
   const rels = touched
     .map((p) => resolve(cwd, p))
     .filter((abs) => inside(project.root, abs) && !isDir(abs))
     .map((abs) => relative(project.root, abs).split(sep).join("/"))
-  return rules.filter((rule) => rels.some((rel) => ruleMatches(rule, rel))).map((rule) => ruleEntry(rule, project.root))
+  return rules.filter((rule) => rels.some((rel) => ruleMatches(rule, rel)))
+}
+
+/** As regras do projeto que casam com os caminhos tocados. */
+export function rulesFor(project: Project, cwd: string, touched: string[]): Entry[] {
+  return matchRules(loadRules(project.root), project, cwd, touched).map((rule) => ruleEntry(rule, project.root))
 }
 
 /** Os caminhos que uma ferramenta de arquivo tocou: `path` em read/edit/write; os cabeçalhos do `patch`. */
@@ -354,7 +370,7 @@ function onlyNativeImports(text: string, file: string, home: string, native: Rea
 }
 
 /** Os arquivos de instrução por pasta, na ordem do Claude Code: o `CLAUDE.local.md` vem depois do `CLAUDE.md`. */
-const CLAUDE_FILES = [
+export const CLAUDE_FILES = [
   { name: "CLAUDE.md", prefix: "claude-md" },
   { name: "CLAUDE.local.md", prefix: "claude-local-md" },
 ]
@@ -366,6 +382,16 @@ const CLAUDE_FILES = [
  * de um `AGENTS.md` em `native` é pulado. Um arquivo que só tem esse import fica de fora.
  */
 export function claudeMdEntries(cwd: string, home: string, native: ReadonlySet<string> = new Set()): Entry[] {
+  return claudeMdFiles(cwd, home, native).map(({ key, value }) => ({ key, value }))
+}
+
+/** O mesmo que `claudeMdEntries`, com o arquivo de cada entrada; `names` diz o que se procura em cada pasta. */
+export function claudeMdFiles(
+  cwd: string,
+  home: string,
+  native: ReadonlySet<string> = new Set(),
+  names: typeof CLAUDE_FILES = CLAUDE_FILES,
+): (Entry & { file: string })[] {
   const start = resolve(cwd)
   const base = resolve(home)
   const chain: string[] = []
@@ -374,14 +400,14 @@ export function claudeMdEntries(cwd: string, home: string, native: ReadonlySet<s
     if (current === base || dirname(current) === current) break
   }
   const dirs = inside(base, start) ? chain : [start]
-  const entries: Entry[] = []
+  const entries: (Entry & { file: string })[] = []
   for (const dir of dirs) {
-    for (const { name, prefix } of CLAUDE_FILES) {
+    for (const { name, prefix } of names) {
       const file = join(dir, name)
       const text = readText(file)
       if (text === undefined || onlyNativeImports(text, file, home, native)) continue
       const where = inside(base, dir) ? relative(base, dir) : dir
-      entries.push({ key: keyOf(prefix, where === "" ? "home" : where), value: expandClaudeMd(file, home, native) })
+      entries.push({ file, key: keyOf(prefix, where === "" ? "home" : where), value: expandClaudeMd(file, home, native) })
     }
   }
   return entries

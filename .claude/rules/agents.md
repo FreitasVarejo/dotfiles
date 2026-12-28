@@ -107,6 +107,11 @@ the repo declares; whatever the machine added stays.
   The models are the ones of OpenCode's per-machine `modelos.json` (never a second map): the setup
   merges `opus` as pi's default and adds the three aliases to its model cycle, which it never
   shrinks (the pi section of `~/dotfiles/agents/hooks/agent_config.py`).
+  `extensions/contexto/` brings Claude Code's context to pi (its header says what): the logic is in
+  `comum/contexto.ts` and its `contexto.ts` holds only what is pi's, free of the pi package, so it
+  runs under Node. `instructions.md` is the instructions file only pi reads, with the rules for writing
+  the memory shared with Claude Code. A test that needs a model gets the fake provider of
+  `~/dotfiles/agents/tests/pi_falso.py`, never a real one: `~/dotfiles/agents/tests/test_pi_contexto.py`.
 - `bateria/`: the cross-CLI cohesion battery, run by hand against real models (it spends quota).
   `~/dotfiles/agents/bateria/bateria --help` has the syntax and where it writes; `normaliza.py` turns
   each CLI's stream into common events and `cenarios.py` holds the scenarios. Never in `precommit.sh`
