@@ -1,5 +1,5 @@
 """O plugin `claude-ui` do OpenCode (agents/opencode/plugins/claude-ui/): a lógica do rodapé (`rodape.ts`), a dos
-diálogos (`dialogos.ts`) e a da hora da resposta (`resposta.ts`).
+diálogos (`dialogos.ts`), a da hora da resposta (`resposta.ts`) e a do nível de pensamento (`nivel.ts`).
 
 O OpenCode só carrega o plugin de verdade na partida do TUI; aqui a lógica roda no Node, que apaga os tipos do
 TypeScript, contra as travas de verdade (`agents/travas/`) num repo, vault e runtime temporários. A cola
@@ -428,6 +428,60 @@ class HoraDaResposta(Base):
         self.assertEqual(out, ["00:07", "23:59"])
         fuso = self.js("resposta.ts", "console.log(JSON.stringify(m.horaDoFim(Date.UTC(2026, 10, 18, 14, 32))))", env={**self.env, "TZ": "America/Sao_Paulo"})
         self.assertEqual(fuso, "11:32")
+
+
+class NivelDePensamento(Base):
+    """`shift+↑/↓`: a sequência é padrão → níveis do modelo (`none`, quando há, abaixo do padrão), sem volta; `null`
+    aqui é o padrão do modelo."""
+
+    NIVEIS = ["low", "medium", "high"]
+
+    def passo(self, atual, sentido, niveis=NIVEIS):
+        return self.js("nivel.ts", "console.log(JSON.stringify(m.passoDoNivel(%s, %s ?? undefined, %d), "
+                       "(k, v) => v === undefined ? null : v))" % (json.dumps(niveis), json.dumps(atual), sentido))
+
+    @staticmethod
+    def muda_para(nivel):
+        return {"definir": {"nivel": nivel}, "aviso": "nível: %s" % (nivel or "padrão do modelo")}
+
+    def test_subir_anda_um_na_ordem_da_lista(self):
+        self.assertEqual(self.passo(None, 1), self.muda_para("low"))
+        self.assertEqual(self.passo("low", 1), self.muda_para("medium"))
+        self.assertEqual(self.passo("medium", 1), self.muda_para("high"))
+
+    def test_descer_anda_um_de_volta_ate_o_padrao(self):
+        self.assertEqual(self.passo("high", -1), self.muda_para("medium"))
+        self.assertEqual(self.passo("low", -1), self.muda_para(None))
+
+    def test_nas_pontas_para_e_so_avisa(self):
+        self.assertEqual(self.passo("high", 1), {"aviso": "nível: high"})
+        self.assertEqual(self.passo(None, -1), {"aviso": "nível: padrão do modelo"})
+
+    def test_modelo_sem_niveis_nao_muda_nada(self):
+        for sentido in (1, -1):
+            self.assertEqual(self.passo(None, sentido, []), {"aviso": "este modelo não tem níveis de pensamento"})
+
+    def test_nivel_atual_fora_da_lista_conta_como_padrao(self):
+        self.assertEqual(self.passo("default", 1), self.muda_para("low"))
+        self.assertEqual(self.passo("max", -1), {"aviso": "nível: padrão do modelo"})
+
+    def test_default_no_meio_da_lista_nao_e_degrau(self):
+        niveis = ["low", "default", "high"]
+        self.assertEqual(self.passo("low", 1, niveis), self.muda_para("high"))
+        self.assertEqual(self.passo("high", -1, niveis), self.muda_para("low"))
+        self.assertEqual(self.passo(None, 1, ["default", "low", "high"]), self.muda_para("low"))
+
+    def test_so_default_conta_como_modelo_sem_niveis(self):
+        for sentido in (1, -1):
+            self.assertEqual(self.passo(None, sentido, ["default"]), {"aviso": "este modelo não tem níveis de pensamento"})
+
+    def test_none_fica_abaixo_do_padrao(self):
+        niveis = ["none", "low", "high"]
+        self.assertEqual(self.passo(None, 1, niveis), self.muda_para("low"))
+        self.assertEqual(self.passo(None, -1, niveis), self.muda_para("none"))
+        self.assertEqual(self.passo("none", -1, niveis), {"aviso": "nível: none"})
+        self.assertEqual(self.passo("none", 1, niveis), self.muda_para(None))
+        self.assertEqual(self.passo("low", -1, niveis), self.muda_para(None))
 
 
 class Cola(unittest.TestCase):
