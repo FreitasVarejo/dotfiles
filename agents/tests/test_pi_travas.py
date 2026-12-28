@@ -312,6 +312,20 @@ class Regras(unittest.TestCase):
         self.confere("passa", "cat ~/ObsidianVault/daily/a.md", "cp ~/ObsidianVault/daily/a.md /tmp/a",
                      "ls ~/.config/gh", "cat ~/.config/gh/config.yml")
 
+    def test_quem_copia_ou_liga_o_arquivo_tambem_o_le(self):
+        self.confere("barra", "rsync ~/.bashrc.local /tmp/a", "install ~/.bashrc.local /tmp/a",
+                     "ln -s ~/.bashrc.local a", "ln ~/.bashrc.local a", "bat ~/.bashrc.local", "batcat ~/.bashrc.local",
+                     "scp ~/.bashrc.local maquina:", "perl -pe 1 ~/.bashrc.local", "split ~/.bashrc.local parte",
+                     "csplit ~/.bashrc.local 2", "cpio -t -I ~/.bashrc.local", "pr ~/.bashrc.local")
+        self.confere("passa", "rsync -a a/ b/", "install -m 755 a /tmp/b", "ln -s a b", "bat README.md",
+                     "scp a maquina:", "perl -e 'print 1'", "split -l 10 a", "pr a")
+
+    def test_o_repo_do_gh_no_meio_dos_subcomandos(self):
+        self.confere("barra", "gh pr -R a/b merge 3", "gh pr --repo a/b merge 3", "gh pr --repo=a/b merge 3",
+                     "gh pr -Ra/b merge 3", "gh -R a/b pr merge 3")
+        self.confere("pergunta", "gh pr -R a/b create --fill", "gh pr --repo=a/b create")
+        self.confere("passa", "gh pr -R a/b view 3", "gh -R a/b pr list")
+
     def test_ler_pelas_ferramentas_o_barrado_e_o_link_para_ele(self):
         os.symlink(self.home / ".bashrc.local", self.proj / "link")
         calls = [("read", {"path": "link"}), ("read", {"path": (self.home / ".bashrc.local").as_uri()}),
@@ -414,6 +428,19 @@ class PermissoesNoPi(ComPi):
         self.assertIn("nota.md:1:", lido)
         self.assertIn("linhas de arquivo barrado", lido)
         self.assertNotIn(SEGREDO, self.tudo_que_o_modelo_leu())
+
+    def test_o_grep_truncado_nao_guarda_o_arquivo_barrado_na_sessao(self):
+        self.grava(self.agent / "settings.json", json.dumps({"defaultTools": ["+grep"]}))
+        # grande o bastante para o pi truncar, e sozinho: o trecho que sobra é dele
+        self.grava(".config/claude/x-api-key", "".join("%s %d %s\n" % (SEGREDO, n, "x" * 400) for n in range(300)))
+        self.provedor.respostas = [("grep", {"pattern": "SEGREDO", "path": str(self.home), "limit": 1000}), "pronto"]
+        saida = self.pi("--mode", "json", "-p", "busque").stdout
+        eventos = [json.loads(line) for line in saida.splitlines() if line.startswith("{")]
+        (fim,) = [e for e in eventos if e.get("type") == "tool_execution_end"]
+        self.assertIn("omitidas", fim["result"]["details"]["truncation"]["content"])
+        (sessao,) = self.agent.rglob("*.jsonl")
+        for texto in (saida, sessao.read_text(), self.tudo_que_o_modelo_leu()):
+            self.assertNotIn(SEGREDO + " ", texto)
 
     def dialogo(self, resposta, command):
         self.provedor.respostas = [("bash", {"command": command})]

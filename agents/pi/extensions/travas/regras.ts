@@ -10,6 +10,10 @@
 // redirecionamento e o argumento de um comando de arquivo conhecido (as listas abaixo). Passa, lá e aqui, o que
 // lê o arquivo sem o nomear: um script, um `grep -r` ou `cp -r` sobre a pasta de cima. Aqui passam também o nome
 // feito por chaves (`{a,b}`) e o relativo depois de um `pushd`.
+//
+// Em `READERS` entra quem lê, copia ou liga um arquivo nomeado num argumento. Fica de fora o resto, porque
+// qualquer programa abre um arquivo e a lista não tem fim: o que o recebe num subcomando, numa opção própria ou
+// em código (`git`, `curl`, `python`, `node`) e os compressores (`gzip`, `xz`, `zstd`).
 import { readFileSync, realpathSync, statSync } from "node:fs"
 import { basename, dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -33,9 +37,9 @@ export type Verdict = { deny?: string; ask: string[] }
 
 const READERS = new Set(
   (
-    ". awk base32 base64 cat cmp column comm cp cut dd diff egrep fgrep gawk gpg grep head hexdump join jq less " +
-    "md5sum more mv nano nl nvim od openssl paste rev rg sed sha1sum sha256sum sort source strings tac tail tar " +
-    "tee uniq vi vim wc xxd yq zip"
+    ". awk base32 base64 bat batcat cat cmp column comm cp cpio csplit cut dd diff egrep fgrep gawk gpg grep head " +
+    "hexdump install join jq less ln md5sum more mv nano nl nvim od openssl paste perl pr rev rg rsync scp sed " +
+    "sha1sum sha256sum sort source split strings tac tail tar tee uniq vi vim wc xxd yq zip"
   ).split(" "),
 )
 /** Escrevem em todo argumento; os de `WRITE_LAST`, só no destino. */
@@ -111,7 +115,18 @@ function withoutGlobalOptions(words: string[]): string[] {
   if (!takesValue) return words
   let at = 1
   while (at < words.length && words[at].startsWith("-")) at += takesValue.has(words[at]) ? 2 : 1
-  return [words[0], ...words.slice(at)]
+  const rest = words.slice(at)
+  return [words[0], ...(words[0] === "gh" ? withoutRepo(rest) : rest)]
+}
+
+/** O `gh` aceita o `-R`/`--repo` também entre os subcomandos (`gh pr -R a/b merge`) e depois deles. */
+function withoutRepo(words: string[]): string[] {
+  const out: string[] = []
+  for (let at = 0; at < words.length; at++) {
+    if (words[at] === "-R" || words[at] === "--repo") at++
+    else if (!/^(-R.|--repo=)/.test(words[at])) out.push(words[at])
+  }
+  return out
 }
 
 /** As escritas com que uma regra `Bash(...)` pode reconhecer o comando: caminho do programa e opções globais saem. */

@@ -6,8 +6,8 @@
 // - `tool_call`: primeiro o que barra (`deny.json`), sem aprovação possível; depois a trava que recusa; por fim o
 //   que pergunta (`permissions.ask` do pacote e trava com `ask`), num diálogo só. Sem tela, o que perguntaria é
 //   recusado. Sem conseguir conferir o `deny.json`, a chamada é recusada; a trava que falha não barra.
-// - `tool_result`: tira do `grep` as linhas de arquivo barrado, e roda os toques (`PostToolUse` e
-//   `PostToolUseFailure`).
+// - `tool_result`: tira do `grep` as linhas de arquivo barrado, também da cópia que o `details.truncation` guarda
+//   na sessão, e roda os toques (`PostToolUse` e `PostToolUseFailure`).
 // - `input`: o `UserPromptSubmit`, a cada prompt do dono.
 // - `agent_before_settle`: o Stop. Cobra uma vez por prompt (`stop_hook_active` na segunda passada).
 //
@@ -187,18 +187,25 @@ export default function (pi: ExtensionAPI) {
     if (event.parentToolCallId) for (const note of notes.splice(0)) keep(event.parentToolCallId, note)
 
     let content = event.content
+    let details = event.details
     let changed = false
     if (event.toolName === "grep" && !event.isError) {
+      const clean = (text: string) => {
+        const cleaned = cleanGrep(ctx, event.input as Record<string, unknown>, text)
+        changed ||= cleaned !== text
+        return cleaned
+      }
       try {
-        content = content.map((part) => {
-          if (part.type !== "text") return part
-          const text = cleanGrep(ctx, event.input as Record<string, unknown>, part.text)
-          changed ||= text !== part.text
-          return { ...part, text }
-        })
+        content = content.map((part) => (part.type === "text" ? { ...part, text: clean(part.text) } : part))
+        // Com a saída truncada, o `grep` do pi guarda nos `details` o texto cru, que vai para o arquivo da sessão.
+        const cut = (details as { truncation?: { content?: unknown } } | undefined)?.truncation
+        if (typeof cut?.content === "string") {
+          details = { ...(details as object), truncation: { ...cut, content: clean(cut.content) } }
+        }
       } catch {
         return {
           content: [{ type: "text" as const, text: "Resultado omitido: não foi possível conferir o deny.json." }],
+          details: {},
           isError: true,
         }
       }
@@ -207,10 +214,11 @@ export default function (pi: ExtensionAPI) {
       const text = "Hook do projeto:\n" + notes.join("\n\n")
       return {
         content: [...content, { type: "text" as const, text }],
+        details,
         structuredContent: changed ? undefined : event.structuredContent,
       }
     }
-    if (changed) return { content }
+    if (changed) return { content, details }
   })
 
   pi.on("session_start", async (event, ctx) => {
