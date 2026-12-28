@@ -200,6 +200,90 @@ class Regras(unittest.TestCase):
                      "time env", "nohup env", "exec env", "command env", "gh -R a/b pr merge 3",
                      "bash -o pipefail -c 'gh auth token'")
 
+    def test_a_conta_nao_esconde_o_que_o_shell_executa(self):
+        self.confere("pergunta", "echo $(( $(git push) ))", "echo $(( `git push` ))", 'echo "$(( $(git push) ))"',
+                     "echo $(( $(( $(git push) + 1 )) * 2 ))", "echo $(( (1) + $(git push) ))",
+                     "echo $(( '$(git push)' ))", "(( $(git push) ))", "for ((i=$(git push); i<3; i++)); do ls; done",
+                     "cat <<EOF\n$(( $(git push) ))\nEOF")
+        self.confere("barra", "echo $(( $(gh auth token) + 1 ))", 'echo "$(( `gh auth token` + 1 ))"',
+                     "echo $(( $(cat ~/.bashrc.local | wc -l) + 1 ))", 'echo "$(( $(cat ~/.bashrc.local) ))"',
+                     "echo $(( `cat ~/.bashrc.local | wc -l` + 1 ))")
+
+    def test_o_que_parece_conta_e_e_comando_se_le(self):
+        self.confere("pergunta", "echo $((git push); (ls))", "((git push); (ls))", "cat <<EOF\n$((git push); ls)\nEOF",
+                     "echo $[1<<2]\ngit push", "let x=1<<2\ngit push")
+
+    def test_o_comando_nao_se_parte_em_volta_da_substituicao(self):
+        self.confere("pergunta", "git $(true) push", "git `true` push", "$(true) git push",
+                     'echo "$(case x in x) git push;; esac)"', "x=$(if true; then case a in (a) git push;; esac; fi)")
+        self.confere("barra", "cat $(true) ~/.bashrc.local", "cat $((0)) ~/.bashrc.local", "gh $(echo) auth token")
+
+    def test_a_substituicao_colada_na_palavra_nao_esconde_o_comando(self):
+        self.confere("barra", "gh auth token$(true)", "env$(true)", "printenv$(true) HOME", "gh auth token$((0))",
+                     "cat ~/.bashrc.local$(true)", "cat ~/.bashrc.local`true`", "cat < ~/.bashrc.local$(true)",
+                     'env"$(true)"')
+        self.confere("pergunta", "$(true)git push", "`true`git push", "git push$(true)", "bash -c 'git push'$(true)",
+                     "$(true) timeout $(echo 5) git push", "$(true) git -C $(pwd) push")
+
+    def test_a_substituicao_nao_tira_o_comando_da_pasta_nem_da_vez(self):
+        self.confere("barra", "cd $(true) && cat .bashrc.local", "cd $(echo ~) && rm ObsidianVault/daily/a.md",
+                     "cd ~/$(true) && cat .config/claude/x-api-key", "cd ~/ObsidianVault/$(true) && rm daily/a.md",
+                     "timeout $(echo 5) $(which sudo) cat ~/.bashrc.local", "xargs -n $(nproc) $(which sudo) gh auth token")
+        self.confere("pergunta", "timeout $(echo 5) $(echo) git push", "env -S sudo --user x git push",
+                     "git -C $(pwd) $(x) push")
+
+    def test_o_shell_aberto_por_su_e_sudo_le_o_que_recebe(self):
+        self.confere("pergunta", "su x <<'EOF'\ngit push\nEOF", "su - x <<< 'git push'", "sudo -s <<'EOF'\ngit push\nEOF",
+                     "sudo -i <<'EOF'\ngit push\nEOF", "sudo -u x -s <<< 'git push'", "runuser x <<'EOF'\ngit push\nEOF")
+
+    def test_as_outras_escritas_de_flock_su_env_coproc_e_case(self):
+        self.confere("pergunta", "flock -- /tmp/l git push", "flock -nw 5 /tmp/l git push",
+                     "flock --wait 5 /tmp/l git push", "flock /tmp/l -- git push", "runuser -ux git push",
+                     "runuser --user=x git push", "su -c'git push'", "env -a foo git push", "env --argv0 foo git push",
+                     "coproc X { git push; }", 'echo $(( $(true # "\ngit push # "\n) ))',
+                     'echo "$(case x in y) echo esac;; x) git push;; esac)"',
+                     'echo "$( (case a in a) ls;; esac); git push )"',
+                     'echo "$(case a in a) case b in b) ls;; esac;; c) git push;; esac)"')
+
+    def test_o_argumento_de_opcao_do_prefixo_nao_vira_o_programa(self):
+        self.confere("pergunta", "sudo -u x git push", "sudo -H -u x git push", "sudo -u x -H git push",
+                     "sudo -Hu x git push", "sudo -uroot git push", "sudo --user x -E git push", "doas -u x git push")
+        self.confere("barra", "sudo -u x -E env", "exec -a x env", "sudo -u x -E gh auth token")
+
+    def test_o_que_flock_su_runuser_e_trap_lancam_se_le(self):
+        self.confere("pergunta", "flock /tmp/l git push", "flock /tmp/l -c 'git push'", "flock -w 5 /tmp/l git push",
+                     "su -c 'git push'", "su x -c 'git push'", "su -lc 'git push' x", "su --command='git push'",
+                     "runuser -u x -- git push", "trap 'git push' EXIT", "trap -- 'git push' INT TERM")
+        self.confere("barra", "flock /tmp/l env", "trap 'gh auth token' EXIT")
+
+    def test_contas_e_comandos_comuns_continuam_passando(self):
+        self.confere("passa", "echo $((1+2))", "for ((i=0;i<3;i++)); do ls; done", "(( x > 1 )) && ls",
+                     "x=$(( (1+2)*3 ))", "echo $((16#ff + (1<<3)))\nls", "echo $(( $(wc -l < a) + 1 ))",
+                     'echo "$(date)"', "trap - EXIT", "trap '' INT", "flock /tmp/l ls", "su -c ls", "sudo -u x ls",
+                     "x=$(case a in a) echo b;; esac)", "x=$(grep -c 'a|case b' f)", 'echo "$(cat <<EOF\nx\nEOF)"',
+                     "git commit -m \"$(cat <<'EOF'\nfoo ) bar (\nEOF\n)\"", "find . \\( -name a -o -name b \\)",
+                     'for f in $(ls *.py); do wc -l "$f"; done', 'echo "${#a} $((${#a} - 1))"', "echo a$(date)b",
+                     "sudo -s <<'EOF'\nls\nEOF", 'echo "$(case x in (a) echo esac;; *) (ls);; esac)"', "flock -n /tmp/l ls",
+                     "coproc cat", "git log $(git merge-base main HEAD)..HEAD")
+
+    def test_a_substituicao_entre_aspas_entregue_a_um_shell_se_le(self):
+        self.confere("passa", 'eval "$(ssh-agent)"', 'eval set -- "$(getopt -o a -- "$@")"', 'bash -c "$(cat a)"',
+                     'sudo bash -c "$(cat a)"', 'timeout 5 sh -c "$(cat a)"', 'su -c "$(cat a)" x',
+                     'trap "$(cat a)" EXIT')
+        self.confere("pergunta", 'eval "$(git push)"', 'bash -c "$(git push)"', 'eval "$(cat a)" && git push')
+        self.confere("barra", 'eval "$(gh auth token)"')
+        self.confere("pergunta", "sudo -iu x <<'EOF'\ngit push\nEOF", "sudo -iu x <<< 'git push'",
+                     "sudo -i -u x <<'EOF'\ngit push\nEOF")
+
+    def test_o_texto_de_outro_nao_vira_comando(self):
+        self.confere("passa", "sudo docker exec -i db psql <<'SQL'\n-- don't\nSQL", "sudo mysql -s <<'SQL'\n-- it's\nSQL",
+                     "sudo sed -i s/a/b/ f <<'EOF'\ndon't\nEOF", "grep su <<'EOF'\nit's\nEOF",
+                     "cat >> notas/su <<'EOF'\ndon't\nEOF", 'flock -n /tmp/l grep -c "it\'s" f',
+                     'runuser -u x -- grep -c "it\'s" f', "(( env > 0 ))", "echo $((env))", "echo `ls # c`",
+                     "cat <<'EOF'\r\nit's\r\nEOF\r", "su postgres -c psql <<'SQL'\n-- it's\nSQL",
+                     "su - postgres -c 'psql -At' <<'SQL'\n-- it's\nSQL", "runuser -u x -- psql <<'SQL'\n-- it's\nSQL",
+                     "sudo -i -u x psql <<'SQL'\n-- it's\nSQL")
+
     def test_o_resto_passa(self):
         self.confere("passa", "ls", "git status", "echo git push", "echo 'git push'", "git commit -m 'push depois'",
                      "env FOO=1 ls", "cf zones list", "gh pr view", "grep env a.sh", "echo '$(env)'",
@@ -209,7 +293,8 @@ class Regras(unittest.TestCase):
                      "bash script.sh -c 'git push'")
 
     def test_o_comando_que_nao_se_le_e_erro(self):
-        for command in ("echo 'sem fechar", 'echo "$(git push"', 'echo "`git push'):
+        for command in ("echo 'sem fechar", 'echo "$(git push"', 'echo "`git push',
+                        "echo " + "$(" * 14 + "ls" + ")" * 14):
             done = subprocess.run([sys.executable, "-I", str(EXTENSAO / "adaptador.py"), "comandos"],
                                   input=json.dumps({"command": command, "cwd": str(self.proj)}), capture_output=True,
                                   text=True, timeout=60)
