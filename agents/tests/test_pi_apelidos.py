@@ -16,9 +16,6 @@ from pi_falso import PiFalso, textos
 PKG = Path(__file__).resolve().parents[1]
 MODULO = PKG / "pi" / "extensions" / "apelidos" / "apelidos.ts"
 SKILLS = sorted(p.parent.name for p in (PKG / "skills").glob("*/SKILL.md"))
-# A `description` dela tem `: ` sem aspas: o Claude Code aceita, o YAML do pi recusa e a skill não carrega.
-# Corrigida a skill, o teste abaixo falha até ela sair daqui.
-NAO_CARREGAM = {"research"}
 NODE = shutil.which("node")
 
 
@@ -80,7 +77,7 @@ class NoPi(PiFalso):
         resposta, _ = self.rpc().pede("get_commands")
         comandos = {c["name"]: c["source"] for c in resposta["data"]["commands"]}
         achadas = sorted(n[len("skill:"):] for n, s in comandos.items() if s == "skill")
-        self.assertEqual(achadas, [s for s in SKILLS if s not in NAO_CARREGAM])
+        self.assertEqual(achadas, SKILLS)
         for name in ("clear", "exit", "usage", "context"):
             self.assertEqual(comandos.get(name), "extension", name)
 

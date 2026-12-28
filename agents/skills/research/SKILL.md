@@ -1,6 +1,6 @@
 ---
 name: research
-description: Guarda e reaproveita pesquisa no vault do Obsidian. Antes de pesquisar um assunto (busca na web, deep research ou leitura do disco), consulta o que já foi respondido em ~/ObsidianVault/research/; ao terminar o assunto, grava o bruto e a nota com `triagem: pendente`, sem esperar OK, e a triagem roteia depois cada pergunta aberta (decidida, task ou descartada). Use sempre que a conversa for pesquisar algo ou acabar de pesquisar, quando o dono pedir uma pesquisa profunda (deep research), quando chegar um relatório de uma, quando o dono mandar triar uma pesquisa pendente ou fizer uma pergunta que cruza pesquisas, ou quando perguntar se já pesquisou um assunto — mesmo que ele não diga "skill" nem "research".
+description: 'Guarda e reaproveita pesquisa no vault do Obsidian. Antes de pesquisar um assunto (busca na web, deep research ou leitura do disco), consulta o que já foi respondido em ~/ObsidianVault/research/; ao terminar o assunto, grava o bruto e a nota com `triagem: pendente`, sem esperar OK, e a triagem roteia depois cada pergunta aberta (decidida, task ou descartada). Use sempre que a conversa for pesquisar algo ou acabar de pesquisar, quando o dono pedir uma pesquisa profunda (deep research), quando chegar um relatório de uma, quando o dono mandar triar uma pesquisa pendente ou fizer uma pergunta que cruza pesquisas, ou quando perguntar se já pesquisou um assunto — mesmo que ele não diga "skill" nem "research".'
 metadata:
   surfaces: "code,web"
 ---
