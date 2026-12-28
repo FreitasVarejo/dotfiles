@@ -50,11 +50,16 @@ export default function (pi: ExtensionAPI) {
     const blocks = pending.get(event.toolCallId) ?? []
     pending.delete(event.toolCallId)
     if (!event.isError && !off) {
+      const names: string[] = []
       for (const rule of pathRules(ctx.cwd, home, event.toolName, event.input)) {
         if (given.has(rule.file)) continue
         given.add(rule.file)
         blocks.push(rule.text)
-        if (ctx.hasUI) ctx.ui.notify("Regra carregada: " + shown(rule.file, ctx.cwd), "info")
+        names.push(shown(rule.file, ctx.cwd))
+      }
+      // Um aviso só: no pi, o seguinte toma o lugar do anterior na tela.
+      if (names.length > 0 && ctx.hasUI) {
+        ctx.ui.notify((names.length > 1 ? "Regras carregadas: " : "Regra carregada: ") + names.join(", "), "info")
       }
     }
     if (blocks.length === 0) return

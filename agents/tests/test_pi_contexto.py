@@ -178,6 +178,16 @@ console.log(JSON.stringify({ memorias: memorias.map((t) => t.split("MEMORY.md:\\
         self.assertEqual(out["regras"], [True, False, True, False, True])
         self.assertEqual(out["avisos"], ["Regra carregada: .claude/rules/bash.md"] * 3)
 
+    def test_duas_regras_do_mesmo_arquivo_saem_num_aviso_so(self):
+        self.grava("proj/.claude/rules/shell.md", '---\npaths: ["**/*.sh"]\n---\nREGRA-DO-SHELL\n')
+        out = self.roda("""
+const texto = le("bash/x.sh").content[0].text
+console.log(JSON.stringify({ texto, avisos }))
+""")
+        self.assertIn("REGRA-DO-BASH", out["texto"])
+        self.assertIn("REGRA-DO-SHELL", out["texto"])
+        self.assertEqual(out["avisos"], ["Regras carregadas: .claude/rules/bash.md, .claude/rules/shell.md"])
+
     def test_a_regra_de_uma_chamada_aninhada_sobe_para_a_de_fora(self):
         out = self.roda("""
 const dentro = le("bash/x.sh", { parentToolCallId: "script" })
