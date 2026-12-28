@@ -16,9 +16,13 @@ mudado (git diff HEAD mais os não rastreados, e com --desde também git diff
 REF...HEAD). Comando ausente (saída 127) conta
 como pulado, e aparece no relatório.
 
+O carimbo cobre o que estava sujo antes do primeiro portão. O que mudar durante
+eles fica fora, e o relatório o nomeia. Se a foto de antes falha, os portões
+rodam e nada é carimbado.
+
 O log inteiro de cada portão fica em <git-dir>/verificar/; aqui sai só o fim.
-Saída 0 = nenhum portão falhou (carimbo gravado); 1 = algum falhou; 2 = sem
-repo, sem adaptador ou com REF que não existe.
+Saída 0 = nenhum portão falhou (o relatório diz se o carimbo foi gravado);
+1 = algum falhou; 2 = sem repo, sem adaptador ou com REF que não existe.
 """
 
 import argparse
@@ -64,6 +68,47 @@ def changed(root, since=None):
     return sorted({n for n in names if n})
 
 
+def trava(*args, stdin=None):
+    """A execução da trava, ou o OSError de quando ela não está lá."""
+    try:
+        return subprocess.run([TRAVA, *args], input=stdin, capture_output=True)
+    except OSError as exc:
+        return exc
+
+
+def why(run):
+    return run.stderr.decode("utf-8", "replace").strip() or run.returncode
+
+
+def moved(before, after):
+    """Caminhos com impressão diferente entre duas fotos, ou presentes numa só."""
+    a, b = (dict(l.rsplit(b"\t", 1) for l in photo.split(b"\n") if b"\t" in l) for photo in (before, after))
+    return sorted(rel.decode("utf-8", "replace") for rel in a.keys() | b.keys() if a.get(rel) != b.get(rel))
+
+
+def stamp(root, before):
+    """Grava a foto de antes dos portões e diz no relatório o que ficou fora dela."""
+    if isinstance(before, OSError):
+        run = before
+    elif before.returncode != 0:
+        print("\nPortões verdes, mas o carimbo não foi gravado: a foto de antes deles falhou: %s" % why(before))
+        return
+    else:
+        after = trava("foto", root)
+        run = trava("carimba", root, "--foto", stdin=before.stdout)
+    if isinstance(run, OSError):
+        print("\nPortões verdes, mas a trava que grava o carimbo não está em %s (%s)." % (TRAVA, run))
+    elif run.returncode != 0:
+        print("\nPortões verdes, mas o carimbo falhou: %s" % why(run))
+    elif isinstance(after, OSError) or after.returncode != 0:
+        print("\nCarimbo gravado com a foto de antes dos portões; não deu para ver o que mudou durante eles.")
+    elif changes := moved(before.stdout, after.stdout):
+        print("\nCarimbo gravado, mas estes mudaram durante os portões e ficaram fora dele: %s" % ", ".join(changes))
+        print("Rodar de novo os cobre.")
+    else:
+        print("\nCarimbo gravado: este estado do repo está verificado.")
+
+
 def tail(text, n):
     lines = text.rstrip().split("\n")
     return "\n".join(lines[-n:])
@@ -106,6 +151,7 @@ def main(argv=None):
     if args.desde and sh("git", "rev-parse", "--verify", "--quiet", "%s^{commit}" % args.desde, cwd=root).returncode != 0:
         print("Ref desconhecido em --desde: %r não é um commit deste repo." % args.desde)
         return 2
+    before = trava("foto", root)
     paths = changed(root, args.desde)
     print("Repo: %s" % root)
     print(sh("git", "status", "-sb", cwd=root).stdout.split("\n")[0])
@@ -139,15 +185,7 @@ def main(argv=None):
     if failed:
         print("\nCarimbo NÃO gravado: há portão falhando.")
         return 1
-    try:
-        r = subprocess.run([TRAVA, "carimba", root], capture_output=True, text=True)
-    except OSError as exc:
-        print("\nPortões verdes, mas a trava que grava o carimbo não está em %s (%s)." % (TRAVA, exc))
-        return 0
-    if r.returncode == 0:
-        print("\nCarimbo gravado: este estado do repo está verificado.")
-    else:
-        print("\nPortões verdes, mas o carimbo falhou: %s" % (r.stderr.strip() or r.returncode))
+    stamp(root, before)
     return 0
 
 

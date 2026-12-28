@@ -6,8 +6,11 @@
   verificacao-no-stop pos-bash       PostToolUse(Failure) do Bash: o que ficou sujo
                                      durante o comando, ou já estava sujo e mudou,
                                      entra na lista.
-  verificacao-no-stop carimba <raiz> A skill `verificar`, com os portões verdes, grava
+  verificacao-no-stop foto <raiz>    Só lê: imprime o carimbo que o estado de agora daria.
+  verificacao-no-stop carimba <raiz> [--foto]
+                                     A skill `verificar`, com os portões verdes, grava
                                      a impressão de cada arquivo sujo como verificada.
+                                     Com `--foto`, grava a foto que recebe no stdin.
   verificacao-no-stop                Stop: caminho da lista ainda sujo e com impressão
                                      diferente da carimbada bloqueia o fim do turno.
   verificacao-no-stop pendente <sessão>
@@ -24,8 +27,10 @@ sujo antes da sessão só entra se ela tocar o arquivo, e aí ela responde por e
 inteiro. O Bash conta no repo do cwd e nos que a sessão já tocou.
 
 O carimbo não tem dono: a `verificar` lê o diff inteiro e roda os portões na
-árvore toda, então cobre todo arquivo sujo daquele momento. Impressão é o hash do
-conteúdo; arquivo grande é tamanho e mtime (há repo com mídia não rastreada).
+árvore toda, então cobre o que estava sujo antes do primeiro portão: o script dela
+tira a `foto` ali e a grava no fim, e o que mudou no meio segue cobrado. Impressão
+é o hash do conteúdo; arquivo grande é tamanho e mtime (há repo com mídia não
+rastreada).
 Mudança comitada sai da trava e da lista: a rede para ela é o pre-commit do repo.
 Bloqueia uma vez: com `stop_hook_active`, o turno já é a continuação pedida.
 """
@@ -265,14 +270,35 @@ def pos_bash(data):
     settle(data["session_id"], snapshot_path(data["session_id"], data.get("tool_use_id")))
 
 
-def carimba(root):
-    root = repo_root(root)
+def git_root(path):
+    root = repo_root(path)
     if root is None:
         sys.exit("verificacao-no-stop: não é um repo git")
-    now = dirty(root) or set()
-    lines = ["%s\t%s" % (rel, fingerprint(root, rel)) for rel in sorted(now)]
-    with open(stamp_path(root), "w", encoding="utf-8", errors="surrogateescape") as fh:
-        fh.write("\n".join([STAMP_TAG] + lines) + "\n")
+    return root
+
+
+def stamp_text(root, rels):
+    lines = ["%s\t%s" % (rel, fingerprint(root, rel)) for rel in sorted(rels)]
+    return ("\n".join([STAMP_TAG] + lines) + "\n").encode("utf-8", "surrogateescape")
+
+
+def foto(root):
+    root = git_root(root)
+    now = dirty(root)
+    if now is None:
+        # Foto vazia seria lida como "nada sujo".
+        sys.exit("verificacao-no-stop: o git status falhou")
+    sys.stdout.buffer.write(stamp_text(root, now))
+
+
+def carimba(root, photo=None):
+    root = git_root(root)
+    if photo is None:
+        photo = stamp_text(root, dirty(root) or set())
+    elif photo.split(b"\n", 1)[0] != STAMP_TAG.encode():
+        sys.exit("verificacao-no-stop: a entrada padrão não é uma foto")
+    with open(stamp_path(root), "wb") as fh:
+        fh.write(photo)
 
 
 def unverified(session_id, tidy):
@@ -328,6 +354,10 @@ def stop(data):
 def main():
     if sys.argv[1:2] == ["carimba"] and len(sys.argv) == 3:
         return carimba(sys.argv[2])
+    if sys.argv[1:2] == ["carimba"] and sys.argv[3:] == ["--foto"]:
+        return carimba(sys.argv[2], sys.stdin.buffer.read())
+    if sys.argv[1:2] == ["foto"] and len(sys.argv) == 3:
+        return foto(sys.argv[2])
     if sys.argv[1:2] == ["pendente"] and len(sys.argv) == 3:
         return pendente(sys.argv[2])
     try:
