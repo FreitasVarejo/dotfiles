@@ -1,6 +1,6 @@
 {
   "name": "rotacao-de-modelo",
   "version": "0.1.0",
-  "description": "shift+→ e alt+m giram para a frente, e shift+← para trás, o modelo da sessão principal numa rotação fixa (a sessão, sonnet, haiku), com o modelo real no status.",
+  "description": "shift+→ e alt+m giram para a frente, e shift+← para trás, o modelo da sessão principal numa rotação fixa (a sessão, sonnet, haiku), no nível de pensamento da sessão, com o modelo real no status.",
   "types": "./types/index.d.ts"
 }

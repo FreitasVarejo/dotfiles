@@ -2,10 +2,11 @@
 // fixa, e shift+← gira para trás.
 //
 // A posição 0 não reescreve nada: o modelo é o da sessão (o `settings.json` abre o chat
-// em `opus` + `effortLevel: high`, e um `/model` do dono vale). As outras reescrevem o
-// `turn.step` da sessão principal; nada vai para o settings, a posição é do `$.state`
-// (some com a sessão, sobrevive a reload). `/model` e a status line seguem dizendo o
-// modelo da sessão enquanto o mod reescreve, por isso o status mostra o modelo real.
+// em `opus` + `effortLevel: high`, e um `/model` do dono vale). As outras reescrevem só o
+// `model` do `turn.step` da sessão principal: o nível de pensamento é o da sessão em
+// qualquer posição. Nada vai para o settings, a posição é do `$.state` (some com a sessão,
+// sobrevive a reload). `/model` e a status line seguem dizendo o modelo da sessão enquanto
+// o mod reescreve, por isso o status mostra o modelo real.
 
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
@@ -16,7 +17,6 @@ const ROTACAO: readonly { nome: string; model: string | null }[] = [
   { nome: 'sonnet', model: 'claude-sonnet-5-6' },
   { nome: 'haiku', model: 'claude-haiku-5-5' },
 ]
-const EFFORT = 'high'
 
 const posicao = atom({ plugin: 'rotacao-de-modelo', key: 'posicao' } as const, 0)
 
@@ -39,7 +39,7 @@ async function girar($: EngineInterface, passo: 1 | -1): Promise<Record<string, 
   const n = await update($, posicao, p => (dentro(p) + passo + ROTACAO.length) % ROTACAO.length)
   const { nome, model } = ROTACAO[n]!
   mostrar($, n)
-  $.ui.toast(model === null ? `modelo: ${nome} (o da sessão)` : `modelo: ${nome} ${EFFORT}`)
+  $.ui.toast(model === null ? `modelo: ${nome} (o da sessão)` : `modelo: ${nome}`)
   return {}
 }
 
@@ -59,6 +59,6 @@ export const register: Register = on => {
     if (e.agentId !== undefined) return yield* next(e)
     const { model } = ROTACAO[await atual($)]!
     if (model === null) return yield* next(e)
-    return yield* next({ ...e, model, effort: EFFORT })
+    return yield* next({ ...e, model })
   })
 }

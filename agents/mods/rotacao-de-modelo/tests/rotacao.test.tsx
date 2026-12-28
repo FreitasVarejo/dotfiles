@@ -100,10 +100,10 @@ test('alt+m avança 0, 1, 2 e volta a 0', async ($, on) => {
 
   expect(seen).toEqual(['claude-sonnet-5-6', 'claude-haiku-5-5', 'opus', 'claude-sonnet-5-6'])
   expect(e.toasts).toEqual([
-    'modelo: sonnet high',
-    'modelo: haiku high',
+    'modelo: sonnet',
+    'modelo: haiku',
     'modelo: opus (o da sessão)',
-    'modelo: sonnet high',
+    'modelo: sonnet',
   ])
 })
 
@@ -136,10 +136,10 @@ test('shift+← volta opus, haiku, sonnet e volta ao opus', async ($, on) => {
   expect(seen).toEqual(['claude-haiku-5-5', 'claude-sonnet-5-6', 'opus', 'claude-haiku-5-5'])
   expect(e.status).toEqual(['⟳ haiku', '⟳ sonnet', undefined, '⟳ haiku'])
   expect(e.toasts).toEqual([
-    'modelo: haiku high',
-    'modelo: sonnet high',
+    'modelo: haiku',
+    'modelo: sonnet',
     'modelo: opus (o da sessão)',
-    'modelo: haiku high',
+    'modelo: haiku',
   ])
 })
 
@@ -182,13 +182,32 @@ test('na posição 0 o turn.step passa intacto', async ($, on) => {
   expect(e.steps).toEqual([{ model: 'fable', effort: 'max', agentId: undefined }])
 })
 
-test('na posição 1 reescreve para sonnet high', async ($, on) => {
+test('na posição 1 reescreve só o modelo e mantém o nível da sessão', async ($, on) => {
   const e = engine(on)
 
   await e.altM()
   await step($, { effort: 'low' })
+  await step($, { effort: 'max' })
+  await step($, { effort: undefined })
 
-  expect(e.steps).toEqual([{ model: 'claude-sonnet-5-6', effort: 'high', agentId: undefined }])
+  expect(e.steps).toEqual([
+    { model: 'claude-sonnet-5-6', effort: 'low', agentId: undefined },
+    { model: 'claude-sonnet-5-6', effort: 'max', agentId: undefined },
+    { model: 'claude-sonnet-5-6', effort: undefined, agentId: undefined },
+  ])
+})
+
+test('na posição 2 reescreve só o modelo e mantém o nível da sessão', async ($, on) => {
+  const e = engine(on)
+
+  await e.voltar()
+  await step($, { effort: 'low' })
+  await step($, { effort: undefined })
+
+  expect(e.steps).toEqual([
+    { model: 'claude-haiku-5-5', effort: 'low', agentId: undefined },
+    { model: 'claude-haiku-5-5', effort: undefined, agentId: undefined },
+  ])
 })
 
 test('subagente não é reescrito', async ($, on) => {
