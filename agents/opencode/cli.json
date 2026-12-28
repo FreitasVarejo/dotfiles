@@ -15,7 +15,9 @@
     "session.verbosity.cycle": "ctrl+o",
     "open.menu": "<leader>o",
     "session.interrupt": "ctrl+c",
-    "session.child.first": "down,ctrl+down"
+    "session.child.first": "down,ctrl+down",
+    "model.cycle_favorite": "shift+right",
+    "model.cycle_favorite_reverse": "shift+left"
   },
   "tabs": {
     "mode": "off"
