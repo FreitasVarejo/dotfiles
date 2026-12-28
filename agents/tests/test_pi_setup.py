@@ -225,6 +225,39 @@ class Mcp(Base):
         self.assertFalse((self.cfg / "settings.json").exists())
 
 
+class Teclas(Base):
+    def setUp(self):
+        super().setUp()
+        self.fake_pi()
+        self.teclas = self.cfg / "keybindings.json"
+        self.repo_teclas = json.loads((self.agents / "pi" / "keybindings.json").read_text())
+
+    def test_as_teclas_do_repo_entram_e_as_outras_da_maquina_ficam(self):
+        self.cfg.mkdir()
+        self.teclas.write_text(json.dumps({"app.thinking.cycle": "shift+tab", "app.tools.expand": "ctrl+x"}))
+        out = self.hook("check.sh")
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("pi: keybindings.json:app.thinking.cycle fora do repo (update)", out.stdout)
+        out = self.hook("setup.sh")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("pi: keybindings.json:app.model.select (add)", out.stdout)
+        data = json.loads(self.teclas.read_text())
+        self.assertEqual(data, dict(self.repo_teclas, **{"app.tools.expand": "ctrl+x"}))
+        self.assertEqual(data["app.thinking.cycle"], [])
+        self.assertIn("pi: config em dia", self.hook("check.sh").stdout)
+        before = self.arvore(self.cfg)
+        self.hook("setup.sh")
+        self.assertEqual(self.arvore(self.cfg), before)
+
+    def test_keybindings_ilegivel_nao_grava_nada(self):
+        self.cfg.mkdir()
+        self.teclas.write_text("{ nao")
+        out = self.hook("setup.sh")
+        self.assertIn("config não mesclada", out.stdout)
+        self.assertEqual(self.teclas.read_text(), "{ nao")
+        self.assertFalse((self.cfg / "settings.json").exists())
+
+
 class Modelos(Base):
     def setUp(self):
         super().setUp()

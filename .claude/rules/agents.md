@@ -122,6 +122,10 @@ the repo declares; whatever the machine added stays.
   of pi's editor, each one in its `INTERNOS`: `~/dotfiles/agents/tests/test_pi_vim.py` checks them
   against the installed pi. A test that needs pi's own code loads the installed one through
   `~/dotfiles/agents/tests/pi_instalado.py`.
+  `keybindings.json` holds the keys of pi's own actions: each action declared there is replaced
+  whole in pi's `keybindings.json`, and the machine's other actions stay.
+  `~/dotfiles/agents/tests/test_pi_teclas.py` reads it with the installed pi. A key pi has no action
+  for is an extension: `extensions/teclas/`.
   The servers of `mcp/` are merged into pi's `mcp.json` (a server with a Claude-only key stays out):
   only the keys the repo declares are compared and replaced, so what `/mcp` saves in an entry stays.
 - `bateria/`: the cross-CLI cohesion battery, run by hand against real models (it spends quota).
