@@ -249,6 +249,46 @@ class ClaudeMd(Base):
         self.assertIn("import ignorado, fora da home: @../../nao-existe.md", entry["value"])
         self.assertEqual(entry["value"].count("import ignorado"), 2)
 
+    def test_o_que_o_deny_json_barra_nao_entra_por_import_nem_por_link(self):
+        self.write(".config/gh/hosts.yml", "SEGREDO-DE-MENTIRA\n")
+        self.write("ObsidianVault/nota.md", "NOTA-DO-VAULT @~/.config/gh/hosts.yml\n")
+        self.write("proj/CLAUDE.md", "@~/.config/gh/hosts.yml e @atalho.md\n")
+        self.write("proj/CLAUDE.local.md", "@~/ObsidianVault/nota.md\n")
+        os.symlink(self.home / ".config/gh/hosts.yml", self.home / "proj/atalho.md")
+        self.write("proj/sub/x.md", "x\n")
+        os.symlink(self.home / ".config/gh/hosts.yml", self.home / "proj/sub/CLAUDE.md")
+        os.makedirs(self.home / "proj/.claude/rules")
+        os.symlink(self.home / ".config/gh/hosts.yml", self.home / "proj/.claude/rules/r.md")
+        entries = self.entries("proj/sub")
+        tudo = "\n".join(e["value"] for e in entries)
+        self.assertNotIn("SEGREDO-DE-MENTIRA", tudo)
+        # sem a regra de confiança: o resto da home continua entrando
+        self.assertIn("NOTA-DO-VAULT", tudo)
+        self.assertNotIn("sem confiança", tudo)
+        self.assertEqual(tudo.count("[import barrado pelo deny.json: "), 3)
+        self.assertIn("[arquivo barrado pelo deny.json: ", tudo)
+        regras = self.js("console.log(JSON.stringify(m.loadAlwaysRules(%s, home)))" % json.dumps(str(self.home / "proj")))
+        self.assertEqual(regras, [])
+
+    def test_sem_conferir_o_deny_json_o_import_fica_de_fora(self):
+        pacote = self.tmp / "pacote"
+        for rel in ("comum", "opencode/plugins/contexto"):
+            shutil.copytree(PLUGIN.parents[2] / rel, pacote / rel)
+        (pacote / "permissions").mkdir()
+        (pacote / "permissions" / "deny.json").write_text("{")
+        self.write("proj/CLAUDE.md", "TEXTO-DO-PROJETO @a.md\n")
+        self.write("proj/a.md", "IMPORTADO\n")
+        script = 'import * as m from "%s"\nconsole.log(JSON.stringify(m.claudeMdEntries(%s, %s)))' % (
+            (pacote / "opencode/plugins/contexto/contexto.ts").as_uri(), json.dumps(str(self.home / "proj")),
+            json.dumps(str(self.home)))
+        done = subprocess.run([NODE, "--no-warnings", "--input-type=module", "-e", script], capture_output=True,
+                              text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        (entry,) = json.loads(done.stdout)
+        self.assertIn("TEXTO-DO-PROJETO", entry["value"])
+        self.assertNotIn("IMPORTADO\n", entry["value"])
+        self.assertIn("o deny.json não pôde ser conferido: @a.md", entry["value"])
+
     def test_cadeia_de_ate_5_niveis(self):
         for n in range(0, 8):
             self.write("proj/n%d.md" % n, "NIVEL%d @n%d.md\n" % (n, n + 1))
