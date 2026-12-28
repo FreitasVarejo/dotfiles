@@ -117,6 +117,11 @@ the repo declares; whatever the machine added stays.
   setting. `extensions/apelidos/` turns a skill's `/nome` into pi's `/skill:nome` and adds the
   commands the owner types in Claude Code that pi lacks (its header says which); the logic is in its
   `apelidos.ts`, free of the pi package: `~/dotfiles/agents/tests/test_pi_apelidos.py`.
+  `extensions/vim/` is the vim mode of the prompt (its `vim.ts` says what is covered): the logic is
+  in `vim.ts`, free of the pi package, and `editor.ts` is the only file that reaches a private part
+  of pi's editor, each one in its `INTERNOS`: `~/dotfiles/agents/tests/test_pi_vim.py` checks them
+  against the installed pi. A test that needs pi's own code loads the installed one through
+  `~/dotfiles/agents/tests/pi_instalado.py`.
   The servers of `mcp/` are merged into pi's `mcp.json` (a server with a Claude-only key stays out):
   only the keys the repo declares are compared and replaced, so what `/mcp` saves in an entry stays.
 - `bateria/`: the cross-CLI cohesion battery, run by hand against real models (it spends quota).
