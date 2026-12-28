@@ -20,6 +20,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 PKG = Path(__file__).resolve().parents[1]
 PLUGIN = PKG / "opencode" / "plugins" / "claude-ui"
+HISTORICO = PKG / "comum" / "historico.ts"
 TRAVAS = PKG / "travas"
 NODE = shutil.which("node")
 GIT_ENV = {
@@ -202,7 +203,7 @@ class Pendentes(Ambiente):
 
 
 class Historico(Base):
-    """O histórico próprio (`historico.ts`) e a lista da busca (`dialogos.ts`)."""
+    """O histórico próprio (`agents/comum/historico.ts`) e a lista da busca (`dialogos.ts`)."""
 
     def escreve(self, linhas, nome="prompt-history.jsonl"):
         estado = self.tmp / "state" / "opencode"
@@ -215,7 +216,7 @@ class Historico(Base):
         return {"text": texto, "files": [], "agents": [], "skills": [], "pasted": [], "mode": "normal", **extra}
 
     def historico(self, corpo, env=None):
-        return self.js("historico.ts", corpo, env={**self.env, "TZ": "UTC", **(env or {})})
+        return self.js(HISTORICO, corpo, env={**self.env, "TZ": "UTC", **(env or {})})
 
     def test_os_dois_arquivos_seguem_o_xdg_state_home_e_nao_se_misturam(self):
         out = self.historico("console.log(JSON.stringify([m.nativoPath({XDG_STATE_HOME: '/x/s'}, '/h'), m.proprioPath({XDG_STATE_HOME: '/x/s'}, '/h'),"
@@ -438,8 +439,9 @@ class Cola(unittest.TestCase):
 
     def test_tudo_que_a_cola_importa_dos_modulos_existe(self):
         cola = (PLUGIN / "tui.tsx").read_text(encoding="utf-8")
-        achados = re.findall(r'import (?:type )?\{([^}]*)\} from "\./(\w+)\.ts"', cola)
+        achados = re.findall(r'import (?:type )?\{([^}]*)\} from "((?:\./|\.\./\.\./\.\./comum/)\w+)\.ts"', cola)
         self.assertTrue(achados)
+        self.assertIn("../../../comum/historico", [modulo for _, modulo in achados])
         for nomes, modulo in achados:
             existentes = self.exportados(modulo + ".ts")
             for nome in (n.strip() for n in nomes.split(",") if n.strip()):

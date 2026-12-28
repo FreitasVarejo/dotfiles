@@ -9,7 +9,8 @@ vem do módulo importado. Nenhum modelo é chamado.
 O `pi` roda com HOME, `PI_CODING_AGENT_DIR`, TMPDIR e cwd temporários, `PI_OFFLINE` e sem credencial:
 config, credencial e sessões de verdade ficam de fora. O launcher da instalação gerenciada é o real (ele lê
 a versão em `~/.pi/agent/install`), e um preload tira o `PI_MANAGED_INSTALL_ROOT` que ele exporta: com ele o
-`pi` trava e limpa essa instalação a cada partida. Sem `pi` no PATH os testes da CLI são pulados, não falham."""
+`pi` trava e limpa essa instalação a cada partida. Sem um `pi` no PATH que responda a versão os testes da CLI
+são pulados, não falham."""
 
 import json
 import os
@@ -22,12 +23,21 @@ import unittest
 from pathlib import Path
 
 sys.dont_write_bytecode = True
+PKG = Path(__file__).resolve().parents[1]
 
 COMANDO = "prova-comum"
 EXTENSAO = """\
 import { marca } from "../../../comum/marca.ts"
 export default function (pi: any) {
   pi.registerCommand("%s", { description: marca("pi"), handler: async () => {} })
+}
+""" % COMANDO
+EXTENSAO_REAL = """\
+import { claudeMdEntries, projectSlug } from "../../../comum/contexto.ts"
+import { proprioPath } from "../../../comum/historico.ts"
+export default function (pi: any) {
+  const saida = [projectSlug("/h/p"), typeof claudeMdEntries, proprioPath({ XDG_STATE_HOME: "/s" }, "/h")].join(" ")
+  pi.registerCommand("%s", { description: saida, handler: async () => {} })
 }
 """ % COMANDO
 SEM_INSTALACAO = "delete process.env.PI_MANAGED_INSTALL_ROOT\n"
@@ -100,6 +110,11 @@ class Extensao(unittest.TestCase):
         # pelo caminho do link o import não existe: só resolve quem o segue até o repo
         self.assertFalse((self.link.parents[2] / "comum").exists())
         self.assertEqual(self.description(), "da-pasta-comum:pi")
+
+    def test_o_pi_carrega_os_modulos_da_pasta_comum_do_pacote(self):
+        shutil.copytree(PKG / "comum", self.agents / "comum", ignore=shutil.ignore_patterns("__pycache__"))
+        (self.source / "index.ts").write_text(EXTENSAO_REAL)
+        self.assertEqual(self.description(), "-h-p function /s/opencode/claude-ui-history.jsonl")
 
 
 class Pulo(unittest.TestCase):

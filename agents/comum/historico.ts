@@ -1,8 +1,10 @@
-// O histórico de prompts do plugin `claude-ui`: um arquivo próprio, com data, no formato do
-// `~/.claude/history.jsonl` do Claude Code (uma linha JSON por prompt: texto, hora, diretório do projeto).
+// O histórico de prompts próprio, comum aos harnesses (hoje o plugin `claude-ui` do OpenCode): um arquivo com
+// data, no formato do `~/.claude/history.jsonl` do Claude Code (uma linha JSON por prompt: texto, hora, diretório
+// do projeto).
 // O arquivo nativo do OpenCode (`prompt-history.jsonl`) guarda só os últimos 50 prompts, sem data, e o plugin
 // nunca o escreve: só o lê, para importá-lo na primeira vez e para saber o que o TUI acaba de gravar.
-// Não importa o pacote do OpenCode (só `node:`), para o teste de `agents/tests/` rodá-lo no Node.
+// Os caminhos padrão e o formato do arquivo nativo são os do OpenCode: outro harness passa os dele em `nativo` e
+// `proprio`. Não depende de nenhum deles (só `node:`), e o teste de `agents/tests/` o roda no Node.
 // Escreva só sintaxe que o Node apaga (sem enum nem parameter property) e importe com `.ts`.
 import { watch } from "node:fs"
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises"

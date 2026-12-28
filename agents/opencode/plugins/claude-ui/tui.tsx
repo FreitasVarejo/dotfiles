@@ -10,15 +10,15 @@
 // - `/permissions`: lista as aprovações "sempre" do projeto e remove a escolhida (rotas `permission.saved.*`).
 //   Só cobre o que o dono salvou como "sempre", não as regras da config.
 // - `ctrl+r` (e `/historico`): busca no histórico de prompts, do mais novo para o mais antigo e com a data de
-//   cada um, e cola o escolhido no prompt. O histórico é do plugin (`historico.ts`: um arquivo com data, sem
-//   limite, no formato do `history.jsonl` do Claude Code), não o `prompt-history.jsonl` do OpenCode, que guarda
-//   só 50 prompts sem data. O plugin de vim
+//   cada um, e cola o escolhido no prompt. O histórico é do plugin (`agents/comum/historico.ts`: um arquivo com
+//   data, sem limite, no formato do `history.jsonl` do Claude Code), não o `prompt-history.jsonl` do OpenCode,
+//   que guarda só 50 prompts sem data. O plugin de vim
 //   (cli.json) trata `ctrl+r` como refazer no modo NORMAL e, no INSERT, devolve a tecla (`run` devolve false):
 //   esta camada tem prioridade menor que a do vim e maior que a do `session.rename` (também `ctrl+r`),
 //   então a tecla só chega aqui no INSERT, que é onde se quer buscar.
 //
-// A lógica está em `rodape.ts`, `historico.ts`, `dialogos.ts` e `resposta.ts`, que não importam o OpenCode (testadas por
-// `~/dotfiles/agents/tests/test_opencode_claude_ui.py`); aqui só a cola. A API vem do código do OpenCode
+// A lógica está em `rodape.ts`, `dialogos.ts`, `resposta.ts` e `agents/comum/historico.ts`, que não importam o OpenCode
+// (testadas por `~/dotfiles/agents/tests/test_opencode_claude_ui.py`); aqui só a cola. A API vem do código do OpenCode
 // (anomalyco/opencode, tag v2.2.7): packages/plugin/src/tui/context.ts (slots, `ui.dialog`, `keymap`, `client`,
 // `data`). Se uma versão nova mudar um slot, uma rota ou o nome de um evento, a peça fica sem efeito: confira
 // antes de subir a versão.
@@ -26,7 +26,7 @@ import { Plugin } from "@opencode/plugin/tui"
 import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js"
 import { buscarNoHistorico, confirmacaoDeRemocao, opcoesDasSalvas, opcoesDoHistorico } from "./dialogos.ts"
 import type { Salva } from "./dialogos.ts"
-import { lerRegistros, vigiar } from "./historico.ts"
+import { lerRegistros, vigiar } from "../../../comum/historico.ts"
 import { faixa, pendentes, SEM_PENDENTES, semPendencia, usoDaAssinatura } from "./rodape.ts"
 import type { Pendentes } from "./rodape.ts"
 import { linhaDaResposta } from "./resposta.ts"

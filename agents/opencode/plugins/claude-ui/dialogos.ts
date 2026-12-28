@@ -1,8 +1,8 @@
 // Lógica dos dois diálogos do plugin `claude-ui`: a busca no histórico de prompts e as aprovações salvas.
 // Não importa o pacote do OpenCode (só `node:`), para o teste de `agents/tests/` rodá-la no Node.
 // Escreva só sintaxe que o Node apaga (sem enum nem parameter property) e importe com `.ts`.
-import { dataHora } from "./historico.ts"
-import type { Registro } from "./historico.ts"
+import { dataHora } from "../../../comum/historico.ts"
+import type { Registro } from "../../../comum/historico.ts"
 
 export type Opcao<V> = { title: string; value: V; description?: string; footer?: string; category?: string }
 

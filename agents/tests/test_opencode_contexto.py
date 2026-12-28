@@ -466,7 +466,7 @@ class Instrucoes(unittest.TestCase):
         # a entrada manda "as instruções de memória" e o texto delas está sob este título
         text = (PLUGIN.parents[1] / "instructions.md").read_text(encoding="utf-8")
         self.assertIn("## Memória do projeto", text)
-        self.assertIn("as instruções de memória", (PLUGIN / "contexto.ts").read_text(encoding="utf-8"))
+        self.assertIn("as instruções de memória", (PLUGIN.parents[2] / "comum" / "contexto.ts").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

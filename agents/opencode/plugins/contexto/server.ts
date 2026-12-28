@@ -1,7 +1,8 @@
 // Plugin de servidor `contexto`: leva ao OpenCode o contexto que o Claude Code carrega sozinho.
-// A lógica está em `contexto.ts`; aqui só os ganchos. Cada coisa entra na sessão como entrada de
-// instruções (`session.instructions.entry.put`), que o OpenCode anuncia ao modelo na próxima fronteira
-// de passo, sem gastar turno. Um `put` com o mesmo valor não muda nada, então repetir é seguro.
+// A lógica está em `agents/comum/contexto.ts`, e o que é só do OpenCode em `contexto.ts`; aqui só os
+// ganchos. Cada coisa entra na sessão como entrada de instruções (`session.instructions.entry.put`), que o
+// OpenCode anuncia ao modelo na próxima fronteira de passo, sem gastar turno. Um `put` com o mesmo valor não
+// muda nada, então repetir é seguro.
 //
 // A API vem do código do OpenCode (anomalyco/opencode, tag v2.2.7): packages/plugin/src/promise/
 // (tool.ts, session.ts) e packages/core/src/session/instruction-entry.ts. Se uma versão nova mudar
