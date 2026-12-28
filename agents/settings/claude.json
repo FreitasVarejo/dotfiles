@@ -42,6 +42,15 @@
     },
     "claude-haiku-5-5": {
       "effortLevel": "high"
+    },
+    "claude-fable-5-2": {
+      "effortLevel": "high"
+    },
+    "claude-opus-5-6": {
+      "effortLevel": "high"
+    },
+    "claude-sonnet-5-6": {
+      "effortLevel": "high"
     }
   },
   "permissions": {
@@ -71,6 +80,7 @@
     ]
   },
   "env": {
+    "CLAUDE_CODE_SUBAGENT_EFFORT": "high",
     "CLAUDE_CODE_PLUGIN_DIRS": "${HOME}/dotfiles/agents/mods/travas-pendentes:${HOME}/dotfiles/agents/mods/agent-flow:${HOME}/dotfiles/agents/mods/rotacao-de-modelo"
   }
 }

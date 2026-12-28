@@ -4,6 +4,7 @@ description: Verifica uma mudança de código antes de ela ser dada por pronta �
 context: fork
 background: false
 model: opus
+effort: high
 allowed-tools:
   - Bash(~/.claude/skills/verificar/scripts/portoes)
   - Bash(~/.claude/skills/verificar/scripts/portoes *)
