@@ -3,6 +3,9 @@
 // o teste de `agents/tests/` carregar este arquivo no Node: escreva só sintaxe que o Node apaga (sem enum nem
 // parameter property) e importe com `.ts`.
 //
+// O `@import` de fora do repo só entra em pasta confiável (`agents/pi/confianca.ts`), menos o do
+// `~/.claude/CLAUDE.md`, que é do dono; o que o `deny.json` barra não entra, nem o que o próprio pi leu.
+//
 // O pi lê sozinho, por pasta, só o primeiro entre `AGENTS.override.md`, `AGENTS.md` e `CLAUDE.md`, e não segue
 // `@import`. O que o Claude Code carrega na partida e entra aqui: o `~/.claude/CLAUDE.md` e as regras sem `paths:`
 // do usuário; o `CLAUDE.md`, o `.claude/CLAUDE.md` e o `CLAUDE.local.md` da home até a pasta, com os `@imports`; as
@@ -18,6 +21,7 @@ import {
   matchRules,
   memoryDir,
   memoryEntry,
+  readable,
   readText,
   realOr,
   ruleEntry,
@@ -38,9 +42,16 @@ const PER_FOLDER = [
 /**
  * A lista de arquivos de contexto da sessão em `cwd`, a partir da que o pi montou (`native`): as instruções do
  * usuário, depois o que o pi leu sozinho e não está no resto, depois o projeto. Um `CLAUDE.md` que o pi leu cru sai
- * e volta com os `@imports`; um `AGENTS.md` que ele leu não é importado de novo.
+ * e volta com os `@imports`; um `AGENTS.md` que ele leu não é importado de novo. `trusted` é a confiança na
+ * pasta da sessão.
  */
-export function contextFiles(cwd: string, home: string, native: readonly ContextFile[]): ContextFile[] {
+export function contextFiles(
+  cwd: string,
+  home: string,
+  loaded: readonly ContextFile[],
+  trusted: boolean = false,
+): ContextFile[] {
+  const native = loaded.filter((file) => readable(file.path, home))
   const read = new Set(native.filter((file) => !CLAUDE_NAME.test(basename(file.path))).map((file) => realOr(file.path)))
   const seen = new Set<string>()
   const user: ContextFile[] = []
@@ -54,12 +65,19 @@ export function contextFiles(cwd: string, home: string, native: readonly Context
 
   const userMd = join(home, ".claude", "CLAUDE.md")
   if (readText(userMd) !== undefined) add(user, userMd, expandClaudeMd(userMd, home, read))
-  for (const rule of loadAlwaysRules(home)) add(user, rule.file, rule.body)
+  for (const rule of loadAlwaysRules(home, home)) add(user, rule.file, rule.body)
 
-  for (const file of claudeMdFiles(cwd, home, read, PER_FOLDER)) add(project, file.file, file.value)
-  for (const rule of loadAlwaysRules(findProject(cwd).root)) add(project, rule.file, rule.body)
+  for (const file of claudeMdFiles(cwd, home, read, PER_FOLDER, { trusted })) add(project, file.file, file.value)
+  for (const rule of loadAlwaysRules(findProject(cwd).root, home)) add(project, rule.file, rule.body)
 
   return [...user, ...native.filter((file) => !seen.has(realOr(file.path))), ...project]
+}
+
+/** Os `@imports` de fora do repo na cadeia da sessão, os que dependem da confiança. */
+export function outsideImports(cwd: string, home: string): string[] {
+  const found = new Set<string>()
+  claudeMdFiles(cwd, home, new Set(), PER_FOLDER, { trusted: false, outside: (target) => found.add("@" + target) })
+  return [...found]
 }
 
 /** A memória do projeto, a mesma do Claude Code: o diretório e o `MEMORY.md`. */
@@ -84,7 +102,7 @@ export function pathRules(cwd: string, home: string, tool: string, input: unknow
   const found = new Map<string, string>()
   // O projeto por último: numa sessão aberta na própria home as duas são a mesma pasta.
   for (const [root, owner] of [[home, "do usuário"], [project.root, "do projeto"]]) {
-    for (const rule of matchRules(loadRules(root), project, cwd, touched)) {
+    for (const rule of matchRules(loadRules(root, home), project, cwd, touched)) {
       found.set(realOr(rule.file), ruleEntry(rule, root, owner).value)
     }
   }

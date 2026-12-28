@@ -651,14 +651,16 @@ class ProjetoNoPi(ComPi):
     def test_a_confianca_que_nao_se_le_e_avisada_e_nada_entra(self):
         self.agent.joinpath("confianca-claude.json").write_text("{")
         rpc = self.rpc()
-        rpc.manda("prompt", message="oi")
         avisos, dialogos = [], []
-        for line in rpc.proc.stdout:
-            data = json.loads(line)
-            if data.get("type") == "extension_ui_request":
-                (avisos if data["method"] == "notify" else dialogos).append(data)
-            elif data.get("type") == "agent_settled":
-                break
+        # dois prompts: o aviso é um por sessão
+        for _ in range(2):
+            rpc.manda("prompt", message="oi")
+            for line in rpc.proc.stdout:
+                data = json.loads(line)
+                if data.get("type") == "extension_ui_request":
+                    (avisos if data["method"] == "notify" else dialogos).append(data)
+                elif data.get("type") == "agent_settled":
+                    break
         self.assertEqual(dialogos, [])
         self.assertEqual(len([a for a in avisos if "confianca-claude.json não se lê" in a["message"]]), 1, avisos)
         self.assertEqual(self.marcas(), [])
@@ -710,6 +712,15 @@ class ProjetoNoPi(ComPi):
                 self.assertNotIn("Barrado", lido)
                 self.assertEqual(self.marcas(), [])
                 self.assertEqual(self.guardado(), guardado)
+
+    def test_o_import_de_fora_tambem_pergunta_e_o_sim_ja_vale(self):
+        shutil.rmtree(self.proj / ".claude")
+        self.grava("ObsidianVault/nota.md", "NOTA-DO-VAULT\n")
+        self.grava("proj/CLAUDE.local.md", "@~/ObsidianVault/nota.md\n")
+        self.provedor.respostas = ["pronto"]
+        (dialogo,) = [d for d in self.rpc().conversa("oi", lambda _: {"value": "Sim"}) if d["method"] == "select"]
+        self.assertIn("@~/ObsidianVault/nota.md", dialogo["title"])
+        self.assertIn("NOTA-DO-VAULT", self.enviado())
 
     def test_sem_nada_a_confiar_nao_ha_pergunta(self):
         shutil.rmtree(self.proj / ".claude")

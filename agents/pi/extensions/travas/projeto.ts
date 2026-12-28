@@ -1,11 +1,13 @@
-// O que o `.claude/` do projeto traz e só entra em pasta confiável (`agents/pi/confianca.ts`): as skills, o
-// `permissions.deny` e o `permissions.ask` e os hooks do `.claude/settings.json`. Lê-se da cópia de trabalho; o
-// `settings.local.json` não se lê. Não importa o pacote do pi, para o teste de `agents/tests/` carregar este
+// O que o projeto traz e só entra em pasta confiável (`agents/pi/confianca.ts`): do `.claude/`, as skills, o
+// `permissions.deny` e o `permissions.ask` e os hooks do `.claude/settings.json`, lidos aqui da cópia de
+// trabalho (o `settings.local.json` não se lê); e os `@imports` de fora do repo, que a extensão `contexto`
+// leva. Não importa o pacote do pi, para o teste de `agents/tests/` carregar este
 // arquivo no Node: escreva só sintaxe que o Node apaga (sem enum nem parameter property) e importe com `.ts`.
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { realOr } from "../../../comum/caminhos.ts"
 import { findProject } from "../../../comum/contexto.ts"
+import { outsideImports } from "../contexto/contexto.ts"
 import { denyRules, evaluate, settingsRules } from "./regras.ts"
 import type { RuleSet } from "./regras.ts"
 
@@ -83,5 +85,7 @@ export function needsTrust(cwd: string, home: string): string[] {
   }
   const skills = projectSkills(cwd, home).map((dir) => dir.slice(dir.lastIndexOf("/") + 1))
   if (skills.length > 0) found.push("skills (" + skills.join(", ") + ")")
+  const imports = outsideImports(cwd, home)
+  if (imports.length > 0) found.push("@import de arquivo de fora do repo (" + imports.join(", ") + ")")
   return found
 }

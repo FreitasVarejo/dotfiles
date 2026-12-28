@@ -127,3 +127,20 @@ export function readDeny(file: string = denyFile()): Deny {
   if (Object.values(deny).every((entries) => entries.length === 0)) throw new Error(file + " não nega nada")
   return deny
 }
+
+/**
+ * O `read` do `deny.json` sobre `path`, pelo caminho pedido ou pelo destino do link: "sim", nega; "nao";
+ * "erro", não deu para conferir, e quem chama decide pelo lado fechado.
+ */
+export function readDenied(path: string, home: string, file?: string): "sim" | "nao" | "erro" {
+  try {
+    const patterns = readDeny(file).read.map((spec) => {
+      if (spec.startsWith("~/")) return home + spec.slice(1)
+      if (spec.startsWith("//")) return spec.slice(1)
+      return spec.startsWith("/") ? spec : "/**/" + spec.replace(/^\.\//, "")
+    })
+    return patterns.some((pattern) => matches(pattern, path)) ? "sim" : "nao"
+  } catch {
+    return "erro"
+  }
+}

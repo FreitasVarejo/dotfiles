@@ -93,6 +93,50 @@ class Logica(ComProjeto):
         self.assertEqual(len(do_projeto), 1)
         self.assertIn("DOC-IMPORTADO", do_projeto[0]["content"])
 
+    def imports(self):
+        self.grava(".config/gh/hosts.yml", "SEGREDO-DE-MENTIRA\n")
+        self.grava("ObsidianVault/nota.md", "NOTA-DO-VAULT @~/ObsidianVault/filha.md\n")
+        self.grava("ObsidianVault/filha.md", "NOTA-FILHA\n")
+        self.grava(".claude/CLAUDE.md", "DO-DONO @~/ObsidianVault/filha.md @~/.config/gh/hosts.yml\n")
+        (self.proj / "CLAUDE.md").write_text("@docs/a.md @~/.config/gh/hosts.yml\n")
+        (self.proj / "CLAUDE.local.md").write_text("@~/ObsidianVault/nota.md\n")
+        os.symlink(self.home / "ObsidianVault/filha.md", self.proj / "atalho.md")
+        (self.proj / "docs/a.md").write_text("DOC-DO-REPO @../atalho.md\n")
+
+    def texto(self, trusted, native=()):
+        lista = [{"path": str(self.home / rel), "content": "CRU-DO-PI"} for rel in native]
+        files = self.js("m.contextFiles(proj, home, %s, %s)" % (json.dumps(lista), json.dumps(trusted)))
+        return "\n".join(f["content"] for f in files)
+
+    def test_o_import_de_fora_do_repo_so_entra_com_confianca(self):
+        self.imports()
+        tudo = self.texto(False)
+        self.assertIn("DOC-DO-REPO", tudo)
+        self.assertNotIn("NOTA-DO-VAULT", tudo)
+        self.assertIn("[import ignorado, pasta sem confiança: @~/ObsidianVault/nota.md em ", tudo)
+        # o link de dentro do repo que leva para fora, na cadeia
+        self.assertIn("[import ignorado, pasta sem confiança: @../atalho.md em ", tudo)
+        # o do usuário não depende da confiança
+        self.assertIn("DO-DONO", tudo)
+        self.assertEqual(tudo.count("NOTA-FILHA"), 1)
+        tudo = self.texto(True)
+        self.assertIn("NOTA-DO-VAULT", tudo)
+        self.assertNotIn("sem confiança", tudo)
+
+    def test_o_que_o_deny_json_barra_nao_entra_com_nem_sem_confianca(self):
+        self.imports()
+        os.symlink(self.home / ".config/gh/hosts.yml", self.proj / "AGENTS.override.md")
+        for trusted in (False, True):
+            tudo = self.texto(trusted, ["proj/AGENTS.override.md"])
+            self.assertNotIn("SEGREDO-DE-MENTIRA", tudo)
+            self.assertNotIn("CRU-DO-PI", tudo)
+            self.assertEqual(tudo.count("[import barrado pelo deny.json: @~/.config/gh/hosts.yml em "), 2)
+
+    def test_os_imports_de_fora_que_a_pergunta_cita(self):
+        self.imports()
+        achados = self.js("m.outsideImports(proj, home)")
+        self.assertEqual(sorted(achados), ["@../atalho.md", "@~/ObsidianVault/nota.md"])
+
     def test_o_que_o_pi_leu_e_o_resto_nao_cobre_fica(self):
         self.grava("acima/CLAUDE.md", "DE-FORA\n")
         files = self.arquivos(["acima/CLAUDE.md"])
@@ -232,6 +276,20 @@ class NoPi(PiFalso):
             self.assertNotIn(trecho, sistema)
         self.assertIn("<memoria>", sistema)
         self.assertNotIn("REGRA-DO-BASH", self.resultados(1))
+
+    def test_o_import_de_fora_entra_so_na_pasta_confiada_e_o_barrado_nunca(self):
+        self.grava(".config/gh/hosts.yml", "SEGREDO-DE-MENTIRA\n")
+        self.grava("ObsidianVault/nota.md", "NOTA-DO-VAULT\n")
+        (self.proj / "CLAUDE.md").write_text("@~/.config/gh/hosts.yml\n")
+        (self.proj / "CLAUDE.local.md").write_text("@~/ObsidianVault/nota.md\n")
+        for trusted in (False, True):
+            with self.subTest(trusted=trusted):
+                self.provedor.pedidos.clear()
+                self.grava(self.agent / "confianca-claude.json", json.dumps({str(self.proj): trusted}))
+                self.pi("-p", "--no-session", "oi")
+                self.assertNotIn("SEGREDO-DE-MENTIRA", json.dumps(self.provedor.pedidos))
+                self.assertIn("import barrado pelo deny.json", self.sistema())
+                self.assertEqual("NOTA-DO-VAULT" in self.sistema(), trusted)
 
     def test_a_regra_vai_no_resultado_da_leitura_e_uma_vez_so(self):
         self.provedor.respostas = [("read", {"path": "bash/x.sh"}), ("read", {"path": "bash/y.sh"})]

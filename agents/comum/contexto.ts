@@ -9,9 +9,13 @@
 // - o `CLAUDE.local.md` ao lado de cada `CLAUDE.md`, logo depois dele e com os mesmos `@imports`: é onde
 //   os ponteiros pessoais de um repo cujo `AGENTS.md` é do time moram, fora do git. Como no Claude Code,
 //   só o da pasta da cadeia: num worktree o arquivo não existe (está fora do git) e não se busca no clone principal.
+//
+// O que o `deny.json` barra em `read` não entra nunca: nem por `@import`, nem como `CLAUDE.md` ou regra que é
+// link para lá. No pi, o `@import` de fora do repo ainda depende da confiança na pasta (`ImportGate`).
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
+import { homedir } from "node:os"
 import { dirname, join, relative, resolve, sep } from "node:path"
-import { globToRegExp, inside, realOr } from "./caminhos.ts"
+import { globToRegExp, inside, readDenied, realOr } from "./caminhos.ts"
 
 export { globToRegExp, inside, realOr }
 
@@ -39,6 +43,21 @@ function isDir(path: string): boolean {
   } catch {
     return false
   }
+}
+
+/** Sem ler o conteúdo: o alvo de um import se confere antes de abrir. */
+function isFile(path: string): boolean {
+  try {
+    return statSync(path).isFile()
+  } catch {
+    return false
+  }
+}
+
+/** O arquivo de instrução pode ser lido: o `deny.json` não o nega e, sem conferir, só o que não é link. */
+export function readable(file: string, home: string): boolean {
+  const denied = readDenied(file, home)
+  return denied === "nao" || (denied === "erro" && realOr(file) === resolve(file))
 }
 
 export function capBytes(text: string, note: string): string {
@@ -160,7 +179,7 @@ export function parseRule(file: string, name: string, text: string): Rule | unde
 }
 
 /** Os `.md` de `<root>/.claude/rules/`, subpastas inclusive, em ordem de nome. */
-function ruleFiles(root: string): { file: string; name: string; text: string }[] {
+function ruleFiles(root: string, home: string): { file: string; name: string; text: string }[] {
   const base = join(root, ".claude", "rules")
   const found: { file: string; name: string; text: string }[] = []
   const walk = (dir: string) => {
@@ -173,7 +192,7 @@ function ruleFiles(root: string): { file: string; name: string; text: string }[]
     for (const name of names) {
       const path = join(dir, name)
       if (isDir(path)) walk(path)
-      else if (name.endsWith(".md")) {
+      else if (name.endsWith(".md") && readable(path, home)) {
         const text = readText(path)
         if (text !== undefined) found.push({ file: path, name: relative(base, path), text })
       }
@@ -184,13 +203,13 @@ function ruleFiles(root: string): { file: string; name: string; text: string }[]
 }
 
 /** Lê `.claude/rules/**.md` do projeto; só entram as regras com `paths:`. */
-export function loadRules(root: string): Rule[] {
-  return ruleFiles(root).flatMap(({ file, name, text }) => parseRule(file, name, text) ?? [])
+export function loadRules(root: string, home: string = homedir()): Rule[] {
+  return ruleFiles(root, home).flatMap(({ file, name, text }) => parseRule(file, name, text) ?? [])
 }
 
 /** As outras, sem `paths:`, que o Claude Code carrega na partida: o arquivo e o texto sem o frontmatter. */
-export function loadAlwaysRules(root: string): { file: string; body: string }[] {
-  return ruleFiles(root)
+export function loadAlwaysRules(root: string, home: string = homedir()): { file: string; body: string }[] {
+  return ruleFiles(root, home)
     .filter(({ file, name, text }) => !parseRule(file, name, text))
     .map(({ file, text }) => ({ file, body: text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "").trim() }))
     .filter((rule) => rule.body !== "")
@@ -276,15 +295,35 @@ function isNativeImport(target: string, from: string, home: string, native: Read
   return native.has(realOr(resolveImport(target, from, home)))
 }
 
+/** A regra de confiança do pi sobre o import; o OpenCode não a passa. */
+export type ImportGate = {
+  /** A pasta da sessão é confiável. */
+  trusted: boolean
+  /** A raiz da cópia de trabalho do `CLAUDE.md`: o que está nela entra com ou sem confiança. */
+  root: string
+  /** Chamada em cada import de fora dela, para quem pergunta saber o que está em jogo. */
+  outside?: (target: string) => void
+}
+
 /**
  * O `CLAUDE.md` com os `@imports` expandidos: cada arquivo vira um bloco "Contents of <caminho>",
- * o importado logo depois de quem o importou. Import que sai da home é ignorado, com aviso no texto;
- * além de 5 níveis também. Import de arquivo em `native` (caminho real do que o harness já lê) é pulado em silêncio.
+ * o importado logo depois de quem o importou. Import que sai da home é ignorado, com aviso no texto; assim
+ * também o que o `deny.json` barra, o que passa de 5 níveis e, com `gate` sem confiança, o que sai do repo (o
+ * caminho comparado é o real, também na cadeia). Import de arquivo em `native` (caminho real do que o harness
+ * já lê) é pulado em silêncio.
  */
-export function expandClaudeMd(file: string, home: string, native: ReadonlySet<string> = new Set()): string {
+export function expandClaudeMd(
+  file: string,
+  home: string,
+  native: ReadonlySet<string> = new Set(),
+  gate?: ImportGate,
+): string {
+  if (!readable(file, home)) return "[arquivo barrado pelo deny.json: " + file + "]"
   const parts: string[] = []
   const seen = new Set<string>()
   const homeReal = realOr(home)
+  const rootReal = gate && realOr(gate.root)
+  const skipped = (why: string, target: string, path: string) => parts.push("[" + why + ": @" + target + " em " + path + "]")
   const visit = (path: string, depth: number, parent?: string) => {
     const text = readText(path)
     if (text === undefined) return
@@ -293,17 +332,23 @@ export function expandClaudeMd(file: string, home: string, native: ReadonlySet<s
     for (const target of importTargets(text)) {
       if (isNativeImport(target, path, home, native)) continue
       const next = resolveImport(target, path, home)
-      const exists = readText(next) !== undefined
+      const exists = isFile(next)
       if (!inside(homeReal, realOr(next))) {
         // Fora da home nem o arquivo se lê; avisa se o alvo existe ou se tem cara de caminho (`@../x.md`).
-        if (exists || target.includes("/")) {
-          parts.push("[import ignorado, fora da home: @" + target + " em " + path + "]")
-        }
-      } else if (!exists || seen.has(realOr(next))) {
+        if (exists || target.includes("/")) skipped("import ignorado, fora da home", target, path)
         continue
-      } else if (depth >= MAX_IMPORT_DEPTH) {
-        parts.push("[import ignorado, passa de " + MAX_IMPORT_DEPTH + " níveis: @" + target + " em " + path + "]")
-      } else visit(next, depth + 1, path)
+      }
+      if (!exists || seen.has(realOr(next))) continue
+      const denied = readDenied(next, home)
+      if (denied === "sim") skipped("import barrado pelo deny.json", target, path)
+      else if (denied === "erro") skipped("import deixado de fora, o deny.json não pôde ser conferido", target, path)
+      else if (depth >= MAX_IMPORT_DEPTH) skipped("import ignorado, passa de " + MAX_IMPORT_DEPTH + " níveis", target, path)
+      else {
+        const leaves = rootReal !== undefined && !inside(rootReal, realOr(next))
+        if (leaves) gate?.outside?.(target)
+        if (leaves && !gate?.trusted) skipped("import ignorado, pasta sem confiança", target, path)
+        else visit(next, depth + 1, path)
+      }
     }
   }
   visit(file, 0)
@@ -336,12 +381,16 @@ export function claudeMdEntries(cwd: string, home: string, native: ReadonlySet<s
   return claudeMdFiles(cwd, home, native).map(({ key, value }) => ({ key, value }))
 }
 
-/** O mesmo que `claudeMdEntries`, com o arquivo de cada entrada; `names` diz o que se procura em cada pasta. */
+/**
+ * O mesmo que `claudeMdEntries`, com o arquivo de cada entrada; `names` diz o que se procura em cada pasta, e
+ * `gate`, quando há, vale com a raiz do repo de cada uma.
+ */
 export function claudeMdFiles(
   cwd: string,
   home: string,
   native: ReadonlySet<string> = new Set(),
   names: typeof CLAUDE_FILES = CLAUDE_FILES,
+  gate?: Omit<ImportGate, "root">,
 ): (Entry & { file: string })[] {
   const start = resolve(cwd)
   const base = resolve(home)
@@ -355,10 +404,12 @@ export function claudeMdFiles(
   for (const dir of dirs) {
     for (const { name, prefix } of names) {
       const file = join(dir, name)
-      const text = readText(file)
-      if (text === undefined || onlyNativeImports(text, file, home, native)) continue
+      if (!isFile(file)) continue
+      const text = readable(file, home) ? readText(file) : undefined
+      if (text !== undefined && onlyNativeImports(text, file, home, native)) continue
       const where = inside(base, dir) ? relative(base, dir) : dir
-      entries.push({ file, key: keyOf(prefix, where === "" ? "home" : where), value: expandClaudeMd(file, home, native) })
+      const value = expandClaudeMd(file, home, native, gate && { ...gate, root: findProject(dir).root })
+      entries.push({ file, key: keyOf(prefix, where === "" ? "home" : where), value })
     }
   }
   return entries
