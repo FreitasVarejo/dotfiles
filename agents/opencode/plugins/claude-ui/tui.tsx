@@ -28,9 +28,9 @@
 // fica sem efeito: confira antes de subir a versão.
 import { Plugin } from "@opencode/plugin/tui"
 import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js"
-import { buscarNoHistorico, confirmacaoDeRemocao, opcoesDasSalvas, opcoesDoHistorico } from "./dialogos.ts"
+import { confirmacaoDeRemocao, opcoesDasSalvas } from "./dialogos.ts"
 import type { Salva } from "./dialogos.ts"
-import { lerRegistros, vigiar } from "../../../comum/historico.ts"
+import { buscarNoHistorico, lerRegistros, opcoesDoHistorico, vigiar } from "../../../comum/historico.ts"
 import { faixa, pendentes, SEM_PENDENTES, semPendencia, usoDaAssinatura } from "./rodape.ts"
 import type { Pendentes } from "./rodape.ts"
 import { linhaDaResposta } from "./resposta.ts"

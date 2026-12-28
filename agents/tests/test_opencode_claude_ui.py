@@ -203,7 +203,7 @@ class Pendentes(Ambiente):
 
 
 class Historico(Base):
-    """O histórico próprio (`agents/comum/historico.ts`) e a lista da busca (`dialogos.ts`)."""
+    """O histórico próprio e a lista da busca (`agents/comum/historico.ts`)."""
 
     def escreve(self, linhas, nome="prompt-history.jsonl"):
         estado = self.tmp / "state" / "opencode"
@@ -331,7 +331,7 @@ console.log(JSON.stringify(readFileSync(proprio, "utf8").trim().split("\\n").map
         return {"display": texto, "pastedContents": {}, **({"timestamp": ts} if ts is not None else {}), **extra}
 
     def opcoes(self, registros):
-        return self.js("dialogos.ts", "console.log(JSON.stringify(m.opcoesDoHistorico(%s)))" % json.dumps(registros),
+        return self.js(HISTORICO, "console.log(JSON.stringify(m.opcoesDoHistorico(%s)))" % json.dumps(registros),
                        env={**self.env, "TZ": "UTC"})
 
     def test_a_mais_nova_vem_primeiro_com_a_data_e_sem_repetir_texto(self):
@@ -362,7 +362,7 @@ console.log(JSON.stringify(readFileSync(proprio, "utf8").trim().split("\\n").map
         opcoes = self.opcoes([self.registro("explica o Rebase\ncom exemplo", 1), self.registro("instala o ripgrep", 2),
                               self.registro("rebase do bjju", 3)])
         def busca(q):
-            return self.js("dialogos.ts", "console.log(JSON.stringify(m.buscarNoHistorico(%s, %s).map((o) => o.value)))"
+            return self.js(HISTORICO, "console.log(JSON.stringify(m.buscarNoHistorico(%s, %s).map((o) => o.value)))"
                            % (json.dumps(q), json.dumps(opcoes)))
         self.assertEqual(busca("REBASE"), ["rebase do bjju", "explica o Rebase\ncom exemplo"])
         self.assertEqual(busca("exemplo rebase"), ["explica o Rebase\ncom exemplo"])

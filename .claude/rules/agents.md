@@ -126,6 +126,8 @@ the repo declares; whatever the machine added stays.
   whole in pi's `keybindings.json`, and the machine's other actions stay.
   `~/dotfiles/agents/tests/test_pi_teclas.py` reads it with the installed pi. A key pi has no action
   for is an extension: `extensions/teclas/`.
+  `extensions/historico/` records the prompts and searches them (its header says how it opens); the
+  file and the list are `comum/historico.ts`'s: `~/dotfiles/agents/tests/test_pi_historico.py`.
   The servers of `mcp/` are merged into pi's `mcp.json` (a server with a Claude-only key stays out):
   only the keys the repo declares are compared and replaced, so what `/mcp` saves in an entry stays.
 - `bateria/`: the cross-CLI cohesion battery, run by hand against real models (it spends quota).
