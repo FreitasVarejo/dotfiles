@@ -126,7 +126,10 @@ the repo declares; whatever the machine added stays.
   decides what bars and what asks, from `permissions/deny.json` and the `permissions.ask` of
   `settings/claude.json`, never from a second list; `index.ts` is glue; `adaptador.py` reads a shell
   command through `travas/comando.py`, translates the pi event into Claude Code's hook JSON and hands it
-  to `comum/travas.py`: `~/dotfiles/agents/tests/test_pi_travas.py`.
+  to `comum/travas.py`: `~/dotfiles/agents/tests/test_pi_travas.py`. The same extension brings in a
+  project's `.claude/` skills, `deny`, `ask` and hooks (`projeto.ts`, `hooks_do_projeto.py`), only in a
+  folder the owner trusted: `pi/confianca.ts` is the one place that answers and stores that trust, and
+  anything else that needs it asks there.
 - `bateria/`: the cross-CLI cohesion battery, run by hand against real models (it spends quota).
   `~/dotfiles/agents/bateria/bateria --help` has the syntax and where it writes; `normaliza.py` turns
   each CLI's stream into common events and `cenarios.py` holds the scenarios. Never in `precommit.sh`

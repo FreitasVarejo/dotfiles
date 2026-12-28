@@ -8,6 +8,10 @@ A extensão (`index.ts`, por `travas.ts`) manda um pedido em JSON no stdin e lê
   {"evento": "depois", ..., "erro": <bool>}
   {"evento": "prompt", "sessao": <id>, "cwd": <pasta>, "prompt": <texto do dono>}
   {"evento": "parar",  "sessao": <id>, "cwd": <pasta>, "parada_ativa": <bool>}
+  {"evento": "inicio", "sessao": <id>, "cwd": <pasta>, "origem": "startup|resume|clear|compact"}
+
+Com `"projeto": {"raiz": <pasta>, "hooks": {...}}` rodam os hooks do projeto e não as travas, pelo
+`hooks_do_projeto.py` (o docstring dele diz o protocolo e a resposta); `inicio` só vale para eles.
 
 Com o argumento `comandos`, o pedido é {"command": <texto>, "cwd": <pasta>} e a resposta é
 {"comandos": [{"words", "raw", "cwd", "redirects", "globs"}, ...]}: cada comando simples que o texto roda,
@@ -336,7 +340,7 @@ def hook_event(request):
     event = request.get("evento")
     if event == "depois":
         return "PostToolUseFailure" if request.get("erro") else "PostToolUse"
-    return {"antes": "PreToolUse", "parar": "Stop", "prompt": "UserPromptSubmit"}.get(event)
+    return {"antes": "PreToolUse", "parar": "Stop", "prompt": "UserPromptSubmit", "inicio": "SessionStart"}.get(event)
 
 
 def handle(request, spec=None, travas_dir=None):
@@ -346,9 +350,20 @@ def handle(request, spec=None, travas_dir=None):
     if not event or not isinstance(session, str) or not session:
         return {}
     cwd = request.get("cwd") or os.getcwd()
-    calls = [(None, {}, cwd)] if event in ("Stop", "UserPromptSubmit") else claude_calls(request)
+    calls = [(None, {}, cwd)] if event in ("Stop", "UserPromptSubmit", "SessionStart") else claude_calls(request)
     extra = {"prompt": str(request.get("prompt") or "")} if event == "UserPromptSubmit" else None
     miolo = load("travas_comum", "..", "..", "..", "comum", "travas.py")
+    project = request.get("projeto")
+    if project is not None:
+        extra = dict(extra or {})
+        if event == "Stop":
+            extra["stop_hook_active"] = bool(request.get("parada_ativa"))
+        elif event == "SessionStart":
+            extra["source"] = str(request.get("origem") or "startup")
+        elif event != "UserPromptSubmit":
+            extra["tool_use_id"] = str(request.get("chamada") or "")
+        hooks = load("hooks_do_projeto", "hooks_do_projeto.py")
+        return hooks.dispatch(miolo, event, session, calls, project["hooks"], project["raiz"], extra)
     return miolo.dispatch(event, session, calls, spec, travas_dir or miolo.TRAVAS_DIR,
                           call_id=str(request.get("chamada") or ""), stop_active=bool(request.get("parada_ativa")),
                           extra=extra)

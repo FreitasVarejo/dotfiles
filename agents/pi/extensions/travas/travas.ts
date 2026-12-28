@@ -8,7 +8,7 @@ import type { Command } from "./regras.ts"
 
 /** O pedido ao `adaptador.py`; o que cada campo quer dizer está no docstring dele. */
 export type Request = {
-  evento: "antes" | "depois" | "prompt" | "parar"
+  evento: "antes" | "depois" | "prompt" | "parar" | "inicio"
   sessao: string
   cwd: string
   ferramenta?: string
@@ -17,10 +17,31 @@ export type Request = {
   erro?: boolean
   prompt?: string
   parada_ativa?: boolean
+  origem?: string
+  projeto?: { raiz: string; hooks: Record<string, unknown> }
 }
 
-/** As formas da resposta do miolo (`agents/comum/travas.py`); vazio é "nada a dizer". */
-export type Response = { barra?: string; pergunta?: string; bloqueia?: string; aviso?: string }
+/** As formas da resposta do miolo (`agents/comum/travas.py`) e dos hooks do projeto; vazio é "nada a dizer". */
+export type Response = { barra?: string; pergunta?: string; bloqueia?: string; aviso?: string; contexto?: string }
+
+const EVENTS = { antes: "PreToolUse", depois: "PostToolUse", prompt: "UserPromptSubmit", parar: "Stop", inicio: "SessionStart" }
+
+/** O projeto tem hook para este pedido: sem isto, não há por que chamar o adaptador. */
+export function hasHook(hooks: Record<string, unknown>, request: Pick<Request, "evento" | "erro">): boolean {
+  return (request.erro ? "PostToolUseFailure" : EVENTS[request.evento]) in hooks
+}
+
+/** A resposta das travas com a dos hooks do projeto: quem recusa vale, e o resto se junta. */
+export function merge(first: Response, second: Response): Response {
+  const both = (key: keyof Response) => [first[key], second[key]].filter(Boolean).join("\n\n") || undefined
+  return {
+    barra: first.barra ?? second.barra,
+    pergunta: both("pergunta"),
+    bloqueia: both("bloqueia"),
+    aviso: both("aviso"),
+    contexto: both("contexto"),
+  }
+}
 
 // Do caminho real deste arquivo: a extensão entra na config do pi por symlink.
 const ADAPTER = join(dirname(realpathSync(fileURLToPath(import.meta.url))), "adaptador.py")

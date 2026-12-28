@@ -424,5 +424,298 @@ class FalhasNoPi(ComPi):
                 self.assertIn("CONTEUDO-DO-A", read)
 
 
+CONFIANCA_JS = """
+import { readTrust, saveTrust, trustFile, trustKey } from "%s"
+const home = process.env.HOME, [passos] = [%s], out = []
+for (const [acao, cwd, valor] of passos) {
+  try {
+    if (acao === "chave") out.push(trustKey(cwd))
+    else if (acao === "le") out.push(readTrust(cwd, home) ?? null)
+    else if (acao === "grava") out.push(saveTrust(cwd, home, valor) ?? null)
+    else out.push(trustFile(home))
+  } catch (error) {
+    out.push("erro")
+  }
+}
+console.log(JSON.stringify(out))
+"""
+
+
+@unittest.skipUnless(NODE, "node não encontrado: a confiança só se testa com ele")
+class Confianca(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="pi-confianca-")).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.home, self.agent = self.tmp / "home", self.tmp / "agent"
+        self.repo = self.home / "repo"
+        (self.home / "solta" / "dentro").mkdir(parents=True)
+        self.repo.mkdir()
+        git(self.repo, "init", "-q")
+        git(self.repo, "commit", "-q", "--allow-empty", "-m", "c")
+
+    def roda(self, *passos):
+        script = CONFIANCA_JS % ((PKG / "pi" / "confianca.ts").as_uri(), json.dumps([list(p) for p in passos]))
+        done = subprocess.run([NODE, "--no-warnings", "--input-type=module", "-e", script], capture_output=True,
+                              text=True, timeout=60,
+                              env=dict(os.environ, HOME=str(self.home), PI_CODING_AGENT_DIR=str(self.agent)))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)
+
+    def test_o_worktree_herda_e_o_git_posto_a_mao_nao(self):
+        worktree = self.tmp / "wt"
+        git(self.repo, "worktree", "add", "-q", str(worktree))
+        falso = self.tmp / "falso"
+        falso.mkdir()
+        (falso / ".git").write_text("gitdir: %s/.git/worktrees/wt\n" % self.repo)
+        inventado = self.tmp / "inventado"
+        inventado.mkdir()
+        (inventado / ".git").write_text("gitdir: %s/.git/worktrees/nao-existe\n" % self.repo)
+        os.symlink(self.repo, self.tmp / "atalho")
+        lidos = self.roda(("grava", str(self.repo), True), ("le", str(worktree)), ("le", str(self.tmp / "atalho")),
+                          ("le", str(falso)), ("le", str(inventado)))
+        self.assertEqual(lidos, [None, True, True, None, None])
+
+    def test_fora_de_git_vale_a_pasta_e_o_nao_tambem_fica(self):
+        solta = self.home / "solta"
+        lidos = self.roda(("grava", str(solta), False), ("le", str(solta)), ("le", str(solta / "dentro")),
+                          ("arquivo", str(solta)))
+        self.assertEqual(lidos[1:3], [False, None])
+        self.assertEqual(json.loads(Path(lidos[3]).read_text()), {str(solta): False})
+        self.assertEqual(Path(lidos[3]).parent, self.agent)
+
+    def test_o_arquivo_que_nao_se_le_nao_vale_nem_se_sobrescreve(self):
+        self.agent.mkdir()
+        for texto in ("{", "[1]"):
+            (self.agent / "confianca-claude.json").write_text(texto)
+            lidos = self.roda(("le", str(self.repo)), ("grava", str(self.repo), True))
+            self.assertEqual(lidos, ["torta", "erro"])
+            self.assertEqual((self.agent / "confianca-claude.json").read_text(), texto)
+
+
+def hook(command, matcher=None, **extra):
+    group = {"hooks": [dict({"type": "command", "command": command}, **extra)]}
+    return group if matcher is None else dict(group, matcher=matcher)
+
+
+def diz(**specific):
+    return "cat >/dev/null; echo '%s'" % json.dumps({"hookSpecificOutput": specific})
+
+
+class HooksDoProjeto(unittest.TestCase):
+    """O protocolo do Claude Code, pelo `adaptador.py` como a extensão o chama."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="pi-hooks-")).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def pede(self, evento, hooks, **campos):
+        request = dict({"evento": evento, "sessao": "s", "cwd": str(self.tmp)}, **campos)
+        request["projeto"] = {"raiz": str(self.tmp), "hooks": hooks}
+        done = subprocess.run([sys.executable, "-I", str(EXTENSAO / "adaptador.py")], input=json.dumps(request),
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)
+
+    def antes(self, *grupos, ferramenta="bash", entrada=None):
+        return self.pede("antes", {"PreToolUse": list(grupos)}, ferramenta=ferramenta,
+                         entrada=entrada or {"command": "ls"})
+
+    def test_recusa_pelo_codigo_2_e_pelo_json_e_pergunta(self):
+        self.assertEqual(self.antes(hook('echo "raiz $CLAUDE_PROJECT_DIR" >&2; exit 2')),
+                         {"barra": "raiz %s" % self.tmp})
+        nega = diz(permissionDecision="deny", permissionDecisionReason="não")
+        self.assertEqual(self.antes(hook(nega)), {"barra": "não"})
+        pergunta = diz(permissionDecision="ask", permissionDecisionReason="posso?")
+        self.assertEqual(self.antes(hook(pergunta)), {"pergunta": "posso?"})
+
+    def test_o_matcher_e_o_do_claude_code(self):
+        barra = "exit 2"
+        casa = [("bash", "Bash"), ("bash", "Edit|Bash"), ("bash", "Bas."), ("bash", "*"), ("bash", None),
+                ("mcp__a__b", "mcp__a__.*")]
+        nao = [("bash", "Bas"), ("bash", "Edit, Write"), ("bash", "("), ("mcp__a__b", "mcp__a")]
+        for ferramenta, matcher in casa:
+            self.assertIn("barra", self.antes(hook(barra, matcher), ferramenta=ferramenta), matcher)
+        for ferramenta, matcher in nao:
+            self.assertEqual(self.antes(hook(barra, matcher), ferramenta=ferramenta), {}, matcher)
+
+    def test_o_hook_que_falha_nao_barra(self):
+        falhas = [hook("echo '{'"), hook("exit 1"), hook("/nao/existe"), hook("sleep 30", timeout=1),
+                  hook("printf '\\377'"), {"hooks": 3}, 7, {"hooks": [{"type": "prompt", "prompt": "x"}]}]
+        for falha in falhas:
+            self.assertEqual(self.antes(falha), {}, falha)
+            self.assertEqual(self.antes(falha, hook("exit 2")), {"barra": "recusado por um hook do projeto"}, falha)
+
+    def test_o_stop_o_prompt_e_o_toque(self):
+        stop = 'grep -q \'"stop_hook_active": false\' && { echo falta >&2; exit 2; }; true'
+        self.assertEqual(self.pede("parar", {"Stop": [hook(stop)]}, parada_ativa=False), {"bloqueia": "falta"})
+        self.assertEqual(self.pede("parar", {"Stop": [hook(stop)]}, parada_ativa=True), {})
+        eco = {"UserPromptSubmit": [hook("grep -o '\"prompt\": \"oi\"'", "ignorado")]}
+        self.assertEqual(self.pede("prompt", eco, prompt="oi"), {"contexto": '"prompt": "oi"'})
+        partida = {"SessionStart": [hook("echo partiu", "startup"), hook("echo compactou", "compact")]}
+        self.assertEqual(self.pede("inicio", partida, origem="compact"), {"contexto": "compactou"})
+        toque = {"PostToolUse": [hook(diz(additionalContext="nota"), "Write")],
+                 "PostToolUseFailure": [hook("echo falhou >&2; exit 2")]}
+        escrita = {"ferramenta": "write", "entrada": {"path": "a", "content": "x"}}
+        self.assertEqual(self.pede("depois", toque, **escrita), {"contexto": "nota"})
+        self.assertEqual(self.pede("depois", toque, erro=True, **escrita), {"contexto": "falhou"})
+
+
+class ProjetoNoPi(ComPi):
+    """O `.claude/` do projeto no `pi` de verdade."""
+
+    MARCA = 'cat >/dev/null; touch "$CLAUDE_PROJECT_DIR/rodou-%s"'
+
+    def setUp(self):
+        super().setUp()
+        shutil.rmtree(self.proj / ".git")
+        git(self.proj, "init", "-q")
+        self.projeto(self.proj)
+
+    def projeto(self, raiz, **hooks):
+        settings = {
+            "permissions": {"deny": ["Bash(git reset --hard*)"], "ask": ["Bash(echo pergunta*)"]},
+            "hooks": dict({
+                "SessionStart": [hook("echo CONTEXTO-DA-PARTIDA")],
+                "UserPromptSubmit": [hook("cat >/dev/null; echo CONTEXTO-DO-PROMPT")],
+                "PreToolUse": [hook(self.MARCA % "pre", "Bash")],
+                "PostToolUse": [hook(diz(additionalContext="NOTA-DO-TOQUE"), "Bash")],
+                "Stop": [hook(self.MARCA % "stop")],
+            }, **hooks),
+        }
+        (raiz / ".claude" / "skills" / "faz-do-projeto").mkdir(parents=True, exist_ok=True)
+        (raiz / ".claude" / "settings.json").write_text(json.dumps(settings))
+        (raiz / ".claude" / "skills" / "faz-do-projeto" / "SKILL.md").write_text(
+            "---\nname: faz-do-projeto\ndescription: DESCRICAO-DA-SKILL\n---\ncorpo\n")
+
+    def confia(self, resposta=True):
+        self.agent.joinpath("confianca-claude.json").write_text(json.dumps({str(self.proj): resposta}))
+
+    def guardado(self):
+        path = self.agent / "confianca-claude.json"
+        return json.loads(path.read_text()) if path.exists() else {}
+
+    def enviado(self):
+        return json.dumps(self.provedor.pedidos, ensure_ascii=False)
+
+    def marcas(self, raiz=None):
+        return sorted(p.name for p in (raiz or self.proj).glob("rodou-*"))
+
+    def passos(self):
+        return self.chamada(("bash", {"command": "git reset --hard"}), ("bash", {"command": "echo pergunta"}),
+                            ("bash", {"command": "echo livre-$((1+1))"}))
+
+    def test_sem_confianca_nada_do_projeto_entra(self):
+        for resposta in (None, False):
+            with self.subTest(resposta=resposta):
+                self.provedor.pedidos.clear()
+                if resposta is not None:
+                    self.confia(resposta)
+                reset, pergunta, livre = self.passos()
+                self.assertNotIn("Barrado", reset)
+                self.assertEqual(pergunta.strip(), "pergunta")
+                self.assertEqual(livre.strip(), "livre-2")
+                self.assertEqual(self.marcas(), [])
+                for texto in ("DESCRICAO-DA-SKILL", "CONTEXTO-DA-PARTIDA", "CONTEXTO-DO-PROMPT", "NOTA-DO-TOQUE"):
+                    self.assertNotIn(texto, self.enviado())
+                self.assertEqual(self.guardado(), {} if resposta is None else {str(self.proj): False})
+
+    def test_com_confianca_entram_as_regras_os_hooks_e_as_skills(self):
+        self.confia()
+        reset, pergunta, livre = self.passos()
+        self.assertIn("Barrado pela regra Bash(git reset --hard*) (.claude/settings.json do projeto)", reset)
+        self.assertIn("não há tela para perguntar", pergunta)
+        self.assertIn("livre-2", livre)
+        self.assertIn("NOTA-DO-TOQUE", livre)
+        self.assertEqual(self.marcas(), ["rodou-pre", "rodou-stop"])
+        for texto in ("DESCRICAO-DA-SKILL", "CONTEXTO-DA-PARTIDA", "CONTEXTO-DO-PROMPT"):
+            self.assertIn(texto, self.enviado())
+
+    def test_o_worktree_herda_e_le_o_proprio_claude(self):
+        git(self.proj, "commit", "-q", "--allow-empty", "-m", "c")
+        worktree = self.tmp / "wt"
+        git(self.proj, "worktree", "add", "-q", str(worktree))
+        self.projeto(worktree, Stop=[hook(self.MARCA % "do-worktree")])
+        self.confia()
+        self.provedor.respostas = ["pronto"]
+        self.pi("-p", "--no-session", "oi", cwd=worktree)
+        self.assertEqual(self.marcas(worktree), ["rodou-do-worktree"])
+
+    def test_a_partida_roda_antes_do_hook_de_prompt(self):
+        self.confia()
+        self.projeto(self.proj, SessionStart=[hook('touch "$CLAUDE_PROJECT_DIR/partiu"')],
+                     UserPromptSubmit=[hook('cat >/dev/null; [ -e "$CLAUDE_PROJECT_DIR/partiu" ] && echo NA-ORDEM')])
+        self.provedor.respostas = ["pronto"]
+        self.pi("-p", "--no-session", "oi")
+        self.assertIn("NA-ORDEM", self.enviado())
+
+    def test_a_confianca_que_nao_se_le_e_avisada_e_nada_entra(self):
+        self.agent.joinpath("confianca-claude.json").write_text("{")
+        rpc = self.rpc()
+        rpc.manda("prompt", message="oi")
+        avisos, dialogos = [], []
+        for line in rpc.proc.stdout:
+            data = json.loads(line)
+            if data.get("type") == "extension_ui_request":
+                (avisos if data["method"] == "notify" else dialogos).append(data)
+            elif data.get("type") == "agent_settled":
+                break
+        self.assertEqual(dialogos, [])
+        self.assertEqual(len([a for a in avisos if "confianca-claude.json não se lê" in a["message"]]), 1, avisos)
+        self.assertEqual(self.marcas(), [])
+
+    def test_o_hook_de_prompt_recusa_antes_do_modelo_e_o_stop_cobra(self):
+        self.confia()
+        self.projeto(self.proj, UserPromptSubmit=[hook("cat >/dev/null; echo recusado >&2; exit 2")])
+        self.pi("-p", "--no-session", "oi")
+        self.assertEqual(self.provedor.pedidos, [])
+        cobra = 'grep -q \'"stop_hook_active": false\' && { echo FALTA-O-PASSO >&2; exit 2; }; true'
+        self.projeto(self.proj, Stop=[hook(cobra)])
+        self.provedor.respostas = ["pronto", "de novo"]
+        self.pi("-p", "--no-session", "oi")
+        self.assertEqual(len(self.provedor.pedidos), 2)
+        self.assertIn("FALTA-O-PASSO", textos(self.provedor.pedidos[-1]["messages"], "user"))
+
+    def test_o_settings_quebrado_de_pasta_confiavel_nao_deixa_passar_calado(self):
+        self.confia()
+        (self.proj / ".claude" / "settings.json").write_text('{"SEGREDO-NO-ERRO": ')
+        (lido,) = self.chamada(("bash", {"command": "echo livre"}))
+        self.assertIn("não se lê como settings", lido)
+        self.assertNotIn("SEGREDO-NO-ERRO", lido)
+
+    def conversa(self, resposta):
+        self.provedor.respostas = [("bash", {"command": "git reset --hard"})]
+        dialogos = self.rpc().conversa("faça", lambda _: resposta)
+        return [d for d in dialogos if d["method"] == "select"], self.resultado(1)
+
+    def test_a_pergunta_vem_uma_vez_e_o_sim_vale_ja_no_primeiro_turno(self):
+        dialogos, lido = self.conversa({"value": "Sim"})
+        self.assertEqual(len(dialogos), 1)
+        self.assertEqual(dialogos[0]["options"], ["Sim", "Não"])
+        for parte in (str(self.proj), "hooks", "PreToolUse", "deny e ask", "faz-do-projeto"):
+            self.assertIn(parte, dialogos[0]["title"])
+        self.assertIn("Barrado pela regra", lido)
+        self.assertIn("CONTEXTO-DA-PARTIDA", json.dumps(self.provedor.pedidos[0], ensure_ascii=False))
+        self.assertEqual(self.guardado(), {str(self.proj): True})
+        self.provedor.pedidos.clear()
+        dialogos, lido = self.conversa({"value": "Sim"})
+        self.assertEqual(dialogos, [])
+        self.assertIn("Barrado pela regra", lido)
+
+    def test_o_nao_fica_guardado_e_o_fechar_nao(self):
+        for resposta, guardado in (({"cancelled": True}, {}), ({"value": "Não"}, {str(self.proj): False})):
+            with self.subTest(resposta=resposta):
+                self.provedor.pedidos.clear()
+                dialogos, lido = self.conversa(resposta)
+                self.assertEqual(len(dialogos), 1)
+                self.assertNotIn("Barrado", lido)
+                self.assertEqual(self.marcas(), [])
+                self.assertEqual(self.guardado(), guardado)
+
+    def test_sem_nada_a_confiar_nao_ha_pergunta(self):
+        shutil.rmtree(self.proj / ".claude")
+        dialogos, _ = self.conversa({"value": "Sim"})
+        self.assertEqual(dialogos, [])
+
+
 if __name__ == "__main__":
     unittest.main()

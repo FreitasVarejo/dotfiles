@@ -11,13 +11,26 @@
 // - `input`: o `UserPromptSubmit`, a cada prompt do dono.
 // - `agent_before_settle`: o Stop. Cobra uma vez por prompt (`stop_hook_active` na segunda passada).
 //
-// A API vem de docs/extensions.md do pi (`tool_call`, `tool_result`, `input`, `agent_before_settle`,
-// `agent_settled`, `ctx.hasUI`, `ctx.ui.confirm`); uma versão nova se confere lá.
+// O `.claude/` do projeto (`projeto.ts`) só entra em pasta confiável (`agents/pi/confianca.ts`). A pergunta é
+// feita uma vez, e só quando há o que confiar: na partida, com tela, e antes do primeiro prompt no modo RPC, onde
+// o pi só lê a resposta depois de partir (perguntar na partida o travaria, e as skills entram na sessão seguinte).
+// - `session_start` e `input`: a pergunta. `resources_discover`: as skills do projeto.
+// - O `SessionStart` do projeto roda antes do primeiro `UserPromptSubmit` (e de novo depois de compactar), e o que
+//   os dois dizem chega ao modelo pelo `before_agent_start`.
+// - As regras do projeto se somam às do `deny.json`, e os hooks dele rodam depois das travas. Sem conseguir ler
+//   o `.claude/settings.json` de uma pasta confiável, o que as regras alcançam passa a perguntar.
+//
+// A API vem de docs/extensions.md do pi (`tool_call`, `tool_result`, `input`, `session_start`,
+// `resources_discover`, `before_agent_start`, `agent_before_settle`, `agent_settled`, `ctx.hasUI`,
+// `ctx.ui.confirm`, `ctx.ui.select`); uma versão nova se confere lá.
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent"
 import { homedir } from "node:os"
+import { readTrust, saveTrust, trustFile, trustKey, trusted } from "../../confianca.ts"
+import { loadProject, needsTrust, projectSkills } from "./projeto.ts"
+import type { Project } from "./projeto.ts"
 import { askRules, denyRules, evaluate, filterGrep, onDisk } from "./regras.ts"
 import type { Call, RuleSet, Verdict } from "./regras.ts"
-import { ask, commands } from "./travas.ts"
+import { ask, commands, hasHook, merge } from "./travas.ts"
 import type { Request, Response } from "./travas.ts"
 
 /** As ferramentas que as regras alcançam, além das de MCP (`mcp__...`). */
@@ -27,18 +40,72 @@ export default function (pi: ExtensionAPI) {
   const home = homedir()
   // O Stop já pediu mais um turno neste prompt.
   let stopActive = false
+  // O `.claude/` do projeto confiado, lido uma vez por sessão: editá-lo no meio dela não muda o que vale.
+  let snapshot: Project | undefined
+  // Já perguntado, ou avisado, nesta sessão: quem fecha a pergunta sem responder só a ouve na próxima.
+  const asked = new Set<string>()
+  // O que os hooks do projeto têm a dizer ao modelo: na partida, no prompt e por chamada de ferramenta.
+  let origin = "startup"
+  let startContext: string | undefined
+  let promptContext: string | undefined
+  const pending = new Map<string, string[]>()
+
+  const current = (cwd: string): Project | undefined => {
+    if (snapshot) return snapshot
+    return trusted(cwd, home) ? (snapshot = loadProject(cwd, home)) : undefined
+  }
+
+  const askTrust = async (ctx: ExtensionContext) => {
+    if (!ctx.hasUI) return
+    const answer = readTrust(ctx.cwd, home)
+    if (answer === "torta" && !asked.has(answer)) {
+      asked.add(answer)
+      ctx.ui.notify(
+        trustFile(home) + " não se lê: nenhuma pasta vale como confiável até consertar ou apagar o arquivo.",
+        "warning",
+      )
+    }
+    if (answer !== undefined) return
+    const folder = trustKey(ctx.cwd)
+    if (asked.has(folder)) return
+    const found = needsTrust(ctx.cwd, home)
+    if (found.length === 0) return
+    asked.add(folder)
+    const title =
+      "Confiar em " + folder + "?\nO projeto traz:\n- " + found.join("\n- ") + "\nSem confiança, nada disso entra."
+    const choice = await ctx.ui.select(title, ["Sim", "Não"])
+    if (choice === undefined) return
+    try {
+      saveTrust(ctx.cwd, home, choice === "Sim")
+    } catch (error) {
+      ctx.ui.notify("Resposta não guardada: " + (error as Error).message, "warning")
+    }
+  }
 
   const run = async (ctx: ExtensionContext, request: Omit<Request, "sessao" | "cwd">): Promise<Response> => {
-    const answer = await ask(
-      { ...request, sessao: ctx.sessionManager.getSessionId(), cwd: ctx.cwd },
-      ctx.signal,
-    )
+    const full: Request = { ...request, sessao: ctx.sessionManager.getSessionId(), cwd: ctx.cwd }
+    // `inicio` é só dos hooks do projeto. Eles rodam em outra chamada: um deles preso não leva as travas junto.
+    let answer: Response = request.evento === "inicio" ? {} : await ask(full, ctx.signal)
+    const project = current(ctx.cwd)
+    if (!answer.barra && project?.hooks && hasHook(project.hooks, request)) {
+      const own = await ask({ ...full, projeto: { raiz: project.root, hooks: project.hooks } }, ctx.signal)
+      answer = merge(answer, own)
+    }
     if (answer.aviso && ctx.hasUI) ctx.ui.notify(answer.aviso, "warning")
     return answer
   }
 
+  /** O `SessionStart` do projeto, uma vez por sessão e depois de cada compactação. */
+  const start = async (ctx: ExtensionContext) => {
+    if (current(ctx.cwd) && startContext === undefined) {
+      startContext = (await run(ctx, { evento: "inicio", origem: origin })).contexto ?? ""
+    }
+  }
+
+  const keep = (call: string, text: string) => pending.set(call, [...(pending.get(call) ?? []), text])
+
   /** As regras em vigor: relidas a cada chamada, e lançam quando o `deny.json` não se confere. */
-  const rules = (tool: string): RuleSet[] => {
+  const rules = (tool: string, cwd: string): RuleSet[] => {
     const sets = [denyRules()]
     try {
       sets.push(askRules())
@@ -46,15 +113,20 @@ export default function (pi: ExtensionAPI) {
       // Sem a lista do que pergunta, só o shell fica sem resposta: é nele que ela pergunta.
       if (tool === "bash") throw error
     }
+    const own = current(cwd)?.rules
+    if (own) sets.push(own)
     return sets
   }
 
   const permission = async (ctx: ExtensionContext, tool: string, input: Record<string, unknown>): Promise<Verdict> => {
     if (!GATED.has(tool) && !tool.startsWith("mcp__")) return { ask: [] }
-    const sets = rules(tool)
+    const sets = rules(tool, ctx.cwd)
     const call: Call = { tool, input, cwd: ctx.cwd }
     if (tool === "bash") call.commands = await commands(String(input.command ?? ""), ctx.cwd, ctx.signal)
-    return evaluate(call, sets, home)
+    const verdict = evaluate(call, sets, home)
+    const broken = current(ctx.cwd)?.broken
+    if (broken) verdict.ask.push(broken + ": as regras dele não se conferem")
+    return verdict
   }
 
   pi.on("tool_call", async (event, ctx) => {
@@ -79,6 +151,7 @@ export default function (pi: ExtensionAPI) {
       chamada: event.toolCallId,
     })
     if (answer.barra) return { block: true, reason: answer.barra }
+    if (answer.contexto) keep(event.toolCallId, answer.contexto)
 
     const reasons = [...verdict.ask.map((rule) => "Regra de pergunta: " + rule), ...(answer.pergunta ? [answer.pergunta] : [])]
     if (reasons.length === 0) return
@@ -93,42 +166,99 @@ export default function (pi: ExtensionAPI) {
 
   /** O `grep` varre pastas: o que ele achou em arquivo barrado sai do resultado. */
   const cleanGrep = (ctx: ExtensionContext, input: Record<string, unknown>, text: string): string => {
-    const sets = rules("grep")
+    const sets = rules("grep", ctx.cwd)
     const denied = (path: string) => evaluate({ tool: "read", input: { path }, cwd: ctx.cwd }, sets, home).deny !== undefined
     const searched = onDisk(typeof input.path === "string" && input.path ? input.path : ".", ctx.cwd, home)
     return filterGrep(text, searched, denied)
   }
 
   pi.on("tool_result", async (event, ctx) => {
-    await run(ctx, {
+    const answer = await run(ctx, {
       evento: "depois",
       ferramenta: event.toolName,
       entrada: event.input,
       chamada: event.toolCallId,
       erro: event.isError,
     })
-    if (event.toolName !== "grep" || event.isError) return
-    try {
-      let changed = false
-      const content = event.content.map((part) => {
-        if (part.type !== "text") return part
-        const text = cleanGrep(ctx, event.input as Record<string, unknown>, part.text)
-        changed ||= text !== part.text
-        return { ...part, text }
-      })
-      if (changed) return { content }
-    } catch {
-      return {
-        content: [{ type: "text" as const, text: "Resultado omitido: não foi possível conferir o deny.json." }],
-        isError: true,
+    if (answer.contexto) keep(event.toolCallId, answer.contexto)
+    const notes = pending.get(event.toolCallId) ?? []
+    pending.delete(event.toolCallId)
+    // Chamada de dentro de um script do `codemode`: o texto do hook vai no resultado da ferramenta de fora.
+    if (event.parentToolCallId) for (const note of notes.splice(0)) keep(event.parentToolCallId, note)
+
+    let content = event.content
+    let changed = false
+    if (event.toolName === "grep" && !event.isError) {
+      try {
+        content = content.map((part) => {
+          if (part.type !== "text") return part
+          const text = cleanGrep(ctx, event.input as Record<string, unknown>, part.text)
+          changed ||= text !== part.text
+          return { ...part, text }
+        })
+      } catch {
+        return {
+          content: [{ type: "text" as const, text: "Resultado omitido: não foi possível conferir o deny.json." }],
+          isError: true,
+        }
       }
     }
+    if (notes.length > 0) {
+      const text = "Hook do projeto:\n" + notes.join("\n\n")
+      return {
+        content: [...content, { type: "text" as const, text }],
+        structuredContent: changed ? undefined : event.structuredContent,
+      }
+    }
+    if (changed) return { content }
+  })
+
+  pi.on("session_start", async (event, ctx) => {
+    snapshot = undefined
+    startContext = undefined
+    promptContext = undefined
+    pending.clear()
+    origin = event.reason === "new" ? "clear" : event.reason === "resume" || event.reason === "fork" ? "resume" : "startup"
+    // No RPC o pi ainda não lê o stdin: a pergunta espera o primeiro prompt.
+    if (ctx.mode !== "rpc") await askTrust(ctx)
+  })
+
+  pi.on("session_compact", () => {
+    startContext = undefined
+    origin = "compact"
+  })
+
+  pi.on("resources_discover", (_event, ctx) => {
+    if (trusted(ctx.cwd, home)) return { skillPaths: projectSkills(ctx.cwd, home) }
   })
 
   pi.on("input", async (event, ctx) => {
     // Mensagem que uma extensão injetou não é prompt do dono.
     if (event.source === "extension") return
-    await run(ctx, { evento: "prompt", prompt: event.text })
+    await askTrust(ctx)
+    await start(ctx)
+    const answer = await run(ctx, { evento: "prompt", prompt: event.text })
+    if (answer.barra) {
+      if (ctx.hasUI) ctx.ui.notify("Prompt recusado por um hook do projeto: " + answer.barra, "warning")
+      return { action: "handled" as const }
+    }
+    if (!answer.contexto) return
+    // No meio de um turno não há `before_agent_start`: o texto entra junto da mensagem na fila.
+    if (event.streamingBehavior) {
+      pi.sendMessage(
+        { customType: "travas-hooks", content: answer.contexto, display: false },
+        { deliverAs: event.streamingBehavior },
+      )
+    } else promptContext = answer.contexto
+  })
+
+  pi.on("before_agent_start", async (event, ctx) => {
+    await start(ctx)
+    if (startContext) event.systemPromptOptions.sections.hooks_do_projeto = startContext
+    if (!promptContext) return
+    const content = promptContext
+    promptContext = undefined
+    return { message: { customType: "travas-hooks", content, display: false } }
   })
 
   pi.on("agent_before_settle", async (event, ctx) => {
