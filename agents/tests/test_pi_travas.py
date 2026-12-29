@@ -171,6 +171,11 @@ class Regras(unittest.TestCase):
     def test_cada_entrada_de_shell_do_deny_json_barra(self):
         self.confere("barra", *[e[:-2] + " x" if e.endswith(":*") else e for e in DENY["shell"]])
 
+    def test_o_token_do_gh_e_barrado_com_e_sem_argumento(self):
+        self.confere("barra", "gh auth token", "gh auth token -h github.com", "gh auth token --hostname=github.com",
+                     "gh auth token -u x", 'echo "$(gh auth token -h github.com)"')
+        self.confere("passa", "gh auth status", "gh auth token-de-outro-comando")
+
     def test_cada_entrada_de_ask_do_pacote_pergunta(self):
         self.confere("pergunta", *[r[len("Bash("):-1].replace("*", " x") for r in ASK])
 

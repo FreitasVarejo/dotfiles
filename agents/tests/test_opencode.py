@@ -549,6 +549,11 @@ class DenyEmPolicies(Fixture):
         self.assertFalse(hit("read", "/home/x/outra-coisa"))
         self.assertFalse(hit("edit", "/home/x/Vault/nota.md"))
 
+    def test_o_deny_json_do_repo_nega_o_token_do_gh_com_e_sem_argumento(self):
+        write(self.pkg / "permissions" / "deny.json", (PKG / "permissions" / "deny.json").read_text(encoding="utf-8"))
+        # o ` *` no fim é opcional no Wildcard do OpenCode, como em `printenv *`
+        self.assertIn("shell:gh auth token *", self.policies())
+
     def test_o_deny_json_do_repo_fecha_a_pasta_das_chaves_de_api(self):
         import re
 

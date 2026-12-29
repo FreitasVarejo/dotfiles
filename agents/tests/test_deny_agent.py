@@ -88,6 +88,12 @@ class DenyAgent(unittest.TestCase):
         self.assertIn("Agent(claude)", plan)
         self.assertNotIn("Agent(fork)", plan)
 
+    def test_o_deny_json_do_repo_nega_o_token_do_gh_com_e_sem_argumento(self):
+        self.deny.write_text(REAL_DENY.read_text(encoding="utf-8"), encoding="utf-8")
+        # `:*` casa o comando sem argumento e com ele, no Claude Code; no Cursor o `*` cola no fim
+        self.assertIn("Bash(gh auth token:*)", self.plan("claude"))
+        self.assertIn("Shell(gh:auth token*)", self.plan("cursor"))
+
     def test_cursor_traduz_o_prefixo_de_varias_palavras_com_a_base_certa(self):
         plan = self.plan("cursor")
         self.assertIn("Shell(gh:pr merge*)", plan)
