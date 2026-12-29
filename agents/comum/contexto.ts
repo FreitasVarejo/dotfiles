@@ -91,6 +91,15 @@ export function findProject(dir: string): Project {
   }
 }
 
+/**
+ * A pasta que vale como o repo de `dir` para uma sessão em `cwd`: a raiz do git dela ou, sem git nenhum, a pasta
+ * da sessão quando `dir` está abaixo dela.
+ */
+export function repoOf(dir: string, cwd: string): string {
+  const { root } = findProject(dir)
+  return existsSync(join(root, ".git")) || !inside(resolve(cwd), resolve(dir)) ? root : resolve(cwd)
+}
+
 function canonicalOf(root: string, git: string): string {
   const text = isDir(git) ? undefined : readText(git)
   const gitdir = text?.match(/^gitdir:\s*(.+?)\s*$/m)?.[1]

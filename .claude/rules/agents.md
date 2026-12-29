@@ -159,6 +159,9 @@ the repo declares; whatever the machine added stays.
   `~/dotfiles/agents/tests/test_pi_subagentes.py`, with the fake
   `pi` of `tests/pi_rpc_falso.py`. What a `pi` that is a subagent does differently it learns from
   `pi/subagente.ts`, never from the variables themselves.
+  `extensions/skill/` delivers a skill's text ready, as Claude Code builds it (its header says what), with the
+  logic in `skills.ts`, free of the pi package. A skill's script runs through `extensions/travas/pedir.ts`, never
+  through a process of its own: `~/dotfiles/agents/tests/test_pi_skills.py`.
   `pi/saida.ts` wraps long lines before pi truncates a tool's output.
   `extensions/web/` is the `web_fetch` tool, pi's WebFetch: `abrir.py` downloads with the rules of
   `~/dotfiles/bash/.local/bin/agy-busca`, loaded from there and never copied:
