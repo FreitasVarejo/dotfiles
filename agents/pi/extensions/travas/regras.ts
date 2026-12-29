@@ -58,6 +58,7 @@ const GLOBAL_OPTS: Record<string, Set<string>> = {
 /** Ferramenta do pi → nome na regra do Claude Code. */
 const TOOL_NAMES: Record<string, string> = {
   bash: "Bash", read: "Read", edit: "Edit", write: "Write", grep: "Grep", find: "Glob", ls: "LS",
+  web_fetch: "WebFetch",
 }
 
 export function denyRules(file?: string): RuleSet {
@@ -211,7 +212,12 @@ function filesOf(command: Command, home: string): { reads: string[]; writes: str
   return { reads: full(reads), writes: [...full(writes), ...intoFolder(command, home)] }
 }
 
-type Subjects = { tool: string; forms: string[]; reads: string[]; writes: string[] }
+type Subjects = { tool: string; forms: string[]; reads: string[]; writes: string[]; host?: string }
+
+/** O host como o `web_fetch` o abre; o ponto final é o mesmo host. Lança com o que não é URL. */
+function hostOf(url: string): string {
+  return new URL(url).hostname.replace(/\.+$/, "")
+}
 
 function subjectsOf(call: Call, home: string): Subjects {
   const subjects: Subjects = { tool: call.tool, forms: [], reads: [], writes: [] }
@@ -221,6 +227,14 @@ function subjectsOf(call: Call, home: string): Subjects {
       const files = filesOf(command, home)
       subjects.reads.push(...files.reads)
       subjects.writes.push(...files.writes)
+    }
+    return subjects
+  }
+  if (call.tool === "web_fetch") {
+    try {
+      subjects.host = hostOf(String(call.input.url))
+    } catch {
+      // endereço que o `URL` não lê, o `web_fetch` não abre
     }
     return subjects
   }
@@ -259,6 +273,18 @@ function hits(rule: string, subjects: Subjects, set: RuleSet, cwd: string, home:
     return TOOL_NAMES[subjects.tool] === tool || (tool === "Edit" && subjects.tool === "write")
   }
   if (tool === "Bash") return subjects.forms.some((form) => commandMatches(spec, form))
+  if (tool === "WebFetch") {
+    if (subjects.tool !== "web_fetch" || !spec.startsWith("domain:")) return false
+    const given = spec.slice("domain:".length)
+    // Todo domínio, inclusive o do endereço que não se lê.
+    if (given === "*") return true
+    if (subjects.host === undefined) return false
+    const wild = given.startsWith("*.")
+    const name = wild ? given.slice(2) : given
+    // O domínio da regra se lê como o da URL: caixa, acento e ponto final não mudam o host.
+    const domain = URL.canParse("http://" + name) ? hostOf("http://" + name) : name.toLowerCase()
+    return wild ? subjects.host.endsWith("." + domain) : subjects.host === domain
+  }
   const paths = tool === "Read" ? subjects.reads : tool === "Edit" || tool === "Write" ? subjects.writes : []
   if (paths.length === 0) return false
   const patterns = anchored(spec, set.root, cwd, home)

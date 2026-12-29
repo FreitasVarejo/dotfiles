@@ -9,6 +9,8 @@
 //   especificador (`Bash(git *)`) também sai do `tools`: liberar a ferramenta inteira daria mais do que ela pede.
 //   Uma ferramenta MCP nomeada leva junto o `codemode`: por ele se chama a de um servidor que não a declara
 //   ao modelo (a exposição padrão do pi), e ele só alcança o que está na lista.
+//   `WebFetch` é o `web_fetch` da extensão `web`. `WebSearch` não tem par: o agente que o pede é avisado de que
+//   aqui só há o `agy-busca`, e o relatório dele é marcado quando nenhuma busca foi feita.
 // - `model`: o apelido passa pelo mapa de modelos da máquina (o `modelos.json` do OpenCode, o único);
 //   `provider/id` vai como está; `inherit`, ausente ou sem tradução ficam com o modelo da sessão.
 // - `effort` vira `--thinking`; ausente, vale o da sessão.
@@ -17,6 +19,7 @@ import { readdirSync, readFileSync, realpathSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { findProject } from "../../../comum/contexto.ts"
+import type { Chamada, Revisa } from "./lancador.ts"
 import { trusted } from "../../confianca.ts"
 import { loadProject, projectAgents } from "../travas/projeto.ts"
 import { denyRules } from "../travas/regras.ts"
@@ -57,6 +60,7 @@ const FERRAMENTAS: Record<string, string> = {
   Edit: "edit",
   MultiEdit: "edit",
   Write: "write",
+  WebFetch: "web_fetch",
 }
 /** As do pi que já vêm ligadas não incluem estas três, que o Claude Code dá a quem não declara `tools`. */
 const ALEM_DAS_PADRAO = ["grep", "find", "ls"]
@@ -207,10 +211,22 @@ export function ganchos(def: Definicao): Record<string, unknown[]> | undefined {
   return Object.keys(saida).length > 0 ? saida : undefined
 }
 
+/** O que um agente que pede `WebSearch` precisa saber aqui; o corpo dele é o do Claude Code. */
+const SEM_BUSCA = `## Neste harness (pi)
+
+Não há WebSearch. A única busca é o \`agy-busca\`, e \`web_fetch\` é o WebFetch. O \`timeout\` da ferramenta \`bash\` é em
+segundos: para o \`agy-busca\`, 480.
+
+Quando o \`agy-busca\` não puder buscar (código 3, recusa ou qualquer falha), ou quando a pergunta não puder ir a ele,
+não há outra busca: relate que a busca não foi feita e por quê, e não responda de memória. \`web_fetch\` só abre
+endereço que veio do pedido, de uma página ou da saída do \`agy-busca\`; não invente endereço.`
+
 export type Pedido = {
   args: string[]
   /** `provider/id`, para a tela. */
   modelo?: string
+  /** O que fazer com o relatório, sabendo o que o subagente fez. */
+  revisa?: Revisa
   /** Os hooks do agente e a raiz do projeto, para o ambiente. */
   hooks?: { raiz: string; hooks: Record<string, unknown[]> }
   avisos: string[]
@@ -220,9 +236,46 @@ export function argumentos(def: Definicao, sessao: Sessao, cwd: string): Pedido 
   const { modelo, aviso } = modeloDe(def, sessao)
   const esforco = def.esforco && ESFORCOS.includes(def.esforco) ? def.esforco : sessao.esforco
   const args = [...ferramentas(def), ...(modelo ? ["--model", modelo] : []), "--thinking", esforco]
-  if (def.corpo) args.push("--append-system-prompt", def.corpo)
+  const busca = def.ferramentas?.includes("WebSearch") ?? false
+  const corpo = [def.corpo, busca ? SEM_BUSCA : ""].filter(Boolean).join("\n\n")
+  if (corpo) args.push("--append-system-prompt", corpo)
   const hooks = ganchos(def)
-  return { args, modelo, hooks: hooks && { raiz: findProject(cwd).root, hooks }, avisos: aviso ? [aviso] : [] }
+  return {
+    args,
+    modelo,
+    revisa: busca ? semBusca : undefined,
+    hooks: hooks && { raiz: findProject(cwd).root, hooks },
+    avisos: aviso ? [aviso] : [],
+  }
+}
+
+/** A chamada é uma busca, e não o `--help` ou o `--valida-hook` do `agy-busca`. */
+function buscou(chamada: Chamada): boolean {
+  if (chamada.erro || chamada.ferramenta !== "bash") return false
+  // A pergunta entre aspas pode citar uma opção; uma opção sozinha entre aspas continua a ser opção.
+  const comando = String(chamada.args.command ?? "").replace(/"((?:\\.|[^"\\])*)"|'([^']*)'/g, (_tudo, duplas, simples) => {
+    const dentro: string = duplas ?? simples
+    return /^-[\w-]+$/.test(dentro) ? dentro : "pergunta"
+  })
+  return /^\s*agy-busca\s/.test(comando) && !/\s(?:-h|--help|--valida-hook)(?![\w-])/.test(comando)
+}
+
+/**
+ * Marca o relatório de quem precisava buscar e, nesta rodada, não buscou: um modelo pode responder de memória.
+ */
+export const semBusca: Revisa = (resultado, rodada, antes) => {
+  if (rodada.some(buscou)) return resultado
+  const abertas = rodada
+    .filter((chamada) => !chamada.erro && chamada.ferramenta === "web_fetch")
+    .map((chamada) => String(chamada.args.url))
+  const partes = []
+  if (abertas.length) partes.push("o que saiu das páginas abertas (" + abertas.join(", ") + ") vem da web")
+  if (antes.some(buscou)) partes.push("o que repete a busca de uma rodada anterior vem dela")
+  const base = partes.length
+    ? partes.join(", e ") + "; o resto não"
+    : "nada abaixo saiu da web: trate como não verificado"
+  const aviso = "AVISO DO PI: a busca na web não foi feita nesta rodada; " + base + ".\n\n"
+  return { ...resultado, texto: aviso + resultado.texto }
 }
 
 /** A lista que vai no prompt de sistema da sessão principal. */

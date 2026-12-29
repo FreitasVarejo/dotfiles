@@ -25,6 +25,7 @@ import { existsSync } from "node:fs"
 import { homedir } from "node:os"
 import { Type } from "typebox"
 import { trusted } from "../../confianca.ts"
+import { quebraLinhas } from "../../saida.ts"
 import { ENV_HOOKS, ENV_PAI, ENV_SEM_TELA, subagente } from "../../subagente.ts"
 import { argumentos, barrado, carregar, catalogo, mapaDeModelos, type Definicao, type Parse } from "./agentes.ts"
 import { Central, type Agente, type Dialogo, type Resposta, type Resultado } from "./lancador.ts"
@@ -37,7 +38,7 @@ function comandoDoPi(): string[] {
 }
 
 export function relatorio(agente: Agente, resultado: Resultado): string {
-  const corpo = truncateHead(resultado.texto || "(sem texto)")
+  const corpo = truncateHead(quebraLinhas(resultado.texto || "(sem texto)"))
   const cortado = corpo.truncated ? "\n\n[relatório cortado: passou do limite de uma ferramenta]" : ""
   const erro = resultado.erro ? "Subagente " + agente.id + " não terminou: " + resultado.erro + "\n\n" : ""
   return erro + corpo.content + cortado
@@ -140,6 +141,7 @@ export default function (pi: ExtensionAPI) {
       tarefa,
       cwd: ctx.cwd,
       args: pedido.args,
+      revisa: pedido.revisa,
       env: {
         [ENV_PAI]: ctx.sessionManager.getSessionId(),
         [ENV_SEM_TELA]: ctx.hasUI ? "" : "1",

@@ -310,7 +310,7 @@ def commands(text, cwd, depth=0):
 
 # Ferramenta do pi → nome que as travas e os hooks conhecem; as outras vão com o nome do pi (MCP).
 TOOL_NAMES = {"bash": "Bash", "edit": "Edit", "write": "Write", "read": "Read", "grep": "Grep",
-              "find": "Glob", "ls": "LS"}
+              "find": "Glob", "ls": "LS", "web_fetch": "WebFetch"}
 
 
 def absolute(path, cwd):

@@ -158,6 +158,11 @@ the repo declares; whatever the machine added stays.
   `index.ts` is glue: `~/dotfiles/agents/tests/test_pi_subagentes.py`, with the fake
   `pi` of `tests/pi_rpc_falso.py`. What a `pi` that is a subagent does differently it learns from
   `pi/subagente.ts`, never from the variables themselves.
+  `pi/saida.ts` wraps long lines before pi truncates a tool's output.
+  `extensions/web/` is the `web_fetch` tool, pi's WebFetch: `abrir.py` downloads with the rules of
+  `~/dotfiles/bash/.local/bin/agy-busca`, loaded from there and never copied:
+  `~/dotfiles/agents/tests/test_pi_web.py`. pi has no web search of its own and no paid one: the only
+  search is `agy-busca`.
 - `bateria/`: the cross-CLI cohesion battery, run by hand against real models (it spends quota).
   `~/dotfiles/agents/bateria/bateria --help` has the syntax and where it writes; `normaliza.py` turns
   each CLI's stream into common events and `cenarios.py` holds the scenarios. Never in `precommit.sh`

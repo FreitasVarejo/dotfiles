@@ -496,7 +496,7 @@ class ComSubagentes(PiFalso):
     """O `pi` real com `contexto`, `travas` e `subagentes`. O provedor falso responde pelo roteiro de quem pede: o
     do subagente começa por `FILHA`; o resto é a sessão principal."""
 
-    extensoes = ("contexto", "travas", "subagentes")
+    extensoes = ("contexto", "travas", "subagentes", "web")
 
     def setUp(self):
         super().setUp()
@@ -822,6 +822,7 @@ class AgentesNoPi(ComSubagentes):
         self.assertNotIn("SOLTO-x\n", self.lidos(primeiro))
         self.assertIn("agy-busca", self.lidos(primeiro))
         self.assertIn("SUBSTITUTO-DA-BUSCA", self.lidos(segundo))
+        self.assertNotIn("AVISO DO PI", self.lidos(self.da_principal()[-1]))
 
     def test_a_ferramenta_mcp_nomeada_no_agente_se_alcanca(self):
         falso = str(Path(__file__).resolve().parent / "mcp_falso.py")
@@ -834,6 +835,42 @@ class AgentesNoPi(ComSubagentes):
         self.pi("-p", "--no-session", "lance")
         self.assertIn("PONG-ping", self.lidos(self.da_filha()[-1]))
         self.assertEqual(espera_ate(lambda: not processos(self.tmp)) or processos(self.tmp), True)
+
+    def test_o_coletor_web_avisa_quando_a_busca_nao_foi_feita(self):
+        falso = self.tmp / "bin" / "agy-busca"
+        falso.parent.mkdir()
+        # o `--help` sai com 0 e não é busca, também entre aspas
+        falso.write_text('#!/bin/sh\n[ "$1" = --valida-hook ] && exit 0\n[ "$1" = --help ] && exit 0\n'
+                         'echo "use a busca do Claude" >&2\nexit 3\n')
+        falso.chmod(0o755)
+        self.env["PATH"] = str(falso.parent) + os.pathsep + self.env["PATH"]
+        self.principal = [self.pede_agente(tipo="coletor-web")]
+        self.filha = [("bash", {"command": 'agy-busca "--help"'}), ("bash", {"command": 'agy-busca "o que e"'}),
+                      "O BOTAO E VERDE"]
+        self.pi("-p", "--no-session", "lance")
+        primeiro = self.da_filha()[0]
+        self.assertEqual(self.ferramentas(primeiro), ["bash", "read", "web_fetch"])
+        self.assertIn("Não há WebSearch", self.sistema(primeiro))
+        relatorio = self.lidos(self.da_principal()[-1])
+        self.assertIn("AVISO DO PI: a busca na web não foi feita nesta rodada; nada abaixo saiu da web", relatorio)
+        self.assertIn("O BOTAO E VERDE", relatorio)
+
+    def test_a_busca_que_falha_numa_rodada_seguinte_tambem_avisa(self):
+        falso = self.tmp / "bin" / "agy-busca"
+        falso.parent.mkdir()
+        falso.write_text('#!/bin/sh\n[ "$1" = --valida-hook ] && exit 0\ncase "$1" in *segunda*) exit 3;; esac\n'
+                         'echo achado\n')
+        falso.chmod(0o755)
+        self.env["PATH"] = str(falso.parent) + os.pathsep + self.env["PATH"]
+        self.principal = [self.pede_agente(tipo="coletor-web"),
+                          ("send_message", {"to": "coletor-web-1", "message": "e a segunda"}), "fim"]
+        self.filha = [("bash", {"command": 'agy-busca "a primeira --help"'}), "PRIMEIRO",
+                      ("bash", {"command": 'agy-busca "a segunda"'}), "SEGUNDO"]
+        self.pi("-p", "--no-session", "lance")
+        primeiro, segundo = self.lidos(self.da_principal()[1]), self.lidos(self.da_principal()[2])
+        self.assertNotIn("AVISO DO PI", primeiro)
+        self.assertIn("AVISO DO PI: a busca na web não foi feita nesta rodada; o que repete a busca de uma rodada "
+                      "anterior vem dela; o resto não.", segundo)
 
     def test_o_hook_que_nao_se_roda_recusa(self):
         self.grava("proj/.claude/agents/preso.md", agente("preso", (

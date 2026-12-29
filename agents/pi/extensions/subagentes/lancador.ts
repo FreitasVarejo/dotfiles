@@ -61,7 +61,14 @@ export type Lancamento = {
   env: Record<string, string>
   /** Só para a tela. */
   modelo?: string
+  /** O que fazer com o resultado antes de entregá-lo. */
+  revisa?: Revisa
 }
+
+/** Uma chamada de ferramenta que o subagente fez. */
+export type Chamada = { ferramenta: string; args: Record<string, unknown>; erro: boolean }
+/** `rodada` são as chamadas desta rodada; `antes`, as das anteriores. */
+export type Revisa = (resultado: Resultado, rodada: Chamada[], antes: Chamada[]) => Resultado
 
 export type Agente = {
   id: string
@@ -89,6 +96,10 @@ type Interno = Agente & {
   andando: boolean
   texto: string
   erro?: string
+  feitas: Chamada[]
+  /** Onde a rodada atual começa em `feitas`. */
+  desde: number
+  chamadas: Map<string, Record<string, unknown>>
   dialogos: Set<AbortController>
   stderr: string
   usado: number
@@ -155,6 +166,9 @@ export class Central {
       semResposta: new Set(),
       andando: false,
       texto: "",
+      feitas: [],
+      desde: 0,
+      chamadas: new Map(),
       dialogos: new Set(),
       stderr: "",
       usado: 0,
@@ -218,6 +232,7 @@ export class Central {
     agente.texto = ""
     agente.erro = undefined
     agente.stderr = ""
+    agente.desde = agente.feitas.length
     agente.estado = "na fila"
     if (agente.proc && !agente.fechando) this.entregar(agente)
     else this.fila.push(agente)
@@ -359,6 +374,15 @@ export class Central {
         }
         return
       }
+      case "tool_execution_start":
+        agente.chamadas.set(data.toolCallId, data.args ?? {})
+        return
+      case "tool_execution_end": {
+        const args = agente.chamadas.get(data.toolCallId) ?? {}
+        agente.chamadas.delete(data.toolCallId)
+        agente.feitas.push({ ferramenta: data.toolName, args, erro: Boolean(data.isError) })
+        return
+      }
       case "extension_ui_request":
         if (["confirm", "select", "input", "editor"].includes(data.method)) void this.dialogar(agente, data)
         else if (data.method === "notify" && data.notifyType !== "info" && data.notifyType !== undefined) {
@@ -396,7 +420,9 @@ export class Central {
   private terminar(agente: Interno, resultado: Resultado): void {
     agente.estado = "pronto"
     agente.usado = ++this.pedidos
-    agente.resolve?.(resultado)
+    const revisa = agente.lancamento.revisa
+    const { feitas, desde } = agente
+    agente.resolve?.(revisa ? revisa(resultado, feitas.slice(desde), feitas.slice(0, desde)) : resultado)
     agente.resolve = undefined
     this.muda()
   }
