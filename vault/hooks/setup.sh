@@ -55,20 +55,6 @@ ensure_vault_repo() {
   fi
 }
 
-enable_timer() {
-  local unit="$1"
-  if command -v systemctl &>/dev/null && systemctl --user show-environment &>/dev/null; then
-    systemctl --user daemon-reload
-    if systemctl --user enable --now "$unit" &>/dev/null; then
-      log_success "Timer $unit ativo (a cada 15 min)"
-    else
-      log_warn "Não consegui ativar $unit"
-    fi
-  else
-    log_warn "systemd de usuário indisponível; ative $unit à mão depois."
-  fi
-}
-
 # 1. Vault pessoal -----------------------------------------------------------
 log_info "--- Vault (checkpoints git) ---"
 if [[ -d "$HOME/ObsidianVault" ]]; then
@@ -86,7 +72,7 @@ if [[ -d "$HOME/ObsidianVault" ]]; then
 /.obsidian/workspace.json
 /.obsidian/workspace-mobile.json
 EXCL
-  enable_timer vault-checkpoint.timer
+  enable_timer vault-checkpoint.timer "a cada 15 min"
 else
   log_warn "Vault não encontrado em $HOME/ObsidianVault; pulando."
 fi
@@ -131,7 +117,7 @@ EXCL
     fi
   fi
 
-  enable_timer "vault-checkpoint@$name.timer"
+  enable_timer "vault-checkpoint@$name.timer" "a cada 15 min"
 done
 
 # 3. Freitask: clone e binário ----------------------------------------------------

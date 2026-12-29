@@ -94,3 +94,19 @@ check_cmd() {
   [[ "$optional" != "optional" ]] && fail_check
   return 1
 }
+
+# enable_timer <unidade> <quando>: liga um timer de usuário já stowado. Sem
+# systemd de usuário é aviso, nunca falha.
+enable_timer() {
+  local unit="$1" quando="$2"
+  if command -v systemctl &>/dev/null && systemctl --user show-environment &>/dev/null; then
+    systemctl --user daemon-reload
+    if systemctl --user enable --now "$unit" &>/dev/null; then
+      log_success "Timer $unit ativo ($quando)"
+    else
+      log_warn "Não consegui ativar $unit"
+    fi
+  else
+    log_warn "systemd de usuário indisponível; ative $unit à mão depois."
+  fi
+}

@@ -1,0 +1,10 @@
+[Unit]
+Description=Compactação diária dos transcritos do Claude Code
+
+[Timer]
+OnCalendar=daily
+# A rodada perdida com a máquina desligada roda quando a sessão volta.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

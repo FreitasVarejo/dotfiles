@@ -1,0 +1,6 @@
+[Unit]
+Description=Compacta os transcritos do Claude Code antes de ele os apagar
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/claude-transcritos compactar
