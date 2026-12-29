@@ -1,0 +1,269 @@
+#!/usr/bin/env python3
+"""claude-transcritos: guarda os transcritos que o Claude Code vai apagar.
+
+`compactar` lê os *.jsonl antigos da origem e grava no destino, no mesmo
+caminho relativo, uma versão curta que o `claude-uso` lê como lê a original.
+Nada é escrito, movido nem apagado na origem. Só biblioteca padrão.
+"""
+
+import argparse
+import json
+import os
+import stat
+import sys
+import tempfile
+import time
+
+DIAS_PADRAO = 20
+MAX_ENTRADA = 2000
+MAX_RESULTADO = 300
+MARCA_DE_HOOK = "hook error:"
+# O que sobra de cada linha e da mensagem dela. O resto sai, e com ele o
+# `toolUseResult`. O `claude-uso` lê daqui: o que ele passar a ler entra aqui.
+CHAVES_DA_LINHA = frozenset((
+    "type", "timestamp", "sessionId", "uuid", "parentUuid", "isSidechain", "isMeta",
+    "agentId", "agentType", "aiTitle", "cwd", "gitBranch", "version", "promptId",
+    "requestId", "message",
+))
+# `id` é o que o claude-uso usa para não contar duas vezes a requisição sem requestId
+CHAVES_DA_MENSAGEM = frozenset(("role", "id", "model", "usage", "content"))
+
+AJUDA = """\
+claude-transcritos: guarda os transcritos do Claude Code além do prazo em que
+ele os apaga. `claude-uso` lê os originais e os compactados.
+"""
+
+AJUDA_COMPACTAR = f"""\
+Compacta cada *.jsonl da origem modificado há mais de N dias, no mesmo caminho
+relativo sob o destino, e copia o .meta.json vizinho. Nada muda na origem. O
+compacto que já tem a data da origem não é regravado.
+
+De cada linha ficam tipo, hora, sessão, modelo e tokens; o texto inteiro do
+dono e do assistente; o nome e a entrada de cada ferramenta (cada texto até
+{MAX_ENTRADA} caracteres); e, de cada resultado, o erro, o tamanho e os primeiros
+{MAX_RESULTADO} caracteres, mais as linhas com `{MARCA_DE_HOOK}`. Imagem e raciocínio
+saem. Sessão compactada não volta com `claude --resume` nem com `/rewind`.
+"""
+
+
+def destino_padrao():
+    base = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+    return os.path.join(base, "claude-transcritos")
+
+
+# --------------------------------------------------------------------------
+# O que fica de cada linha
+
+
+def corta_textos(valor):
+    if isinstance(valor, str):
+        return valor[:MAX_ENTRADA]
+    if isinstance(valor, list):
+        return [corta_textos(v) for v in valor]
+    if isinstance(valor, dict):
+        return {k: corta_textos(v) for k, v in valor.items()}
+    return valor
+
+
+def texto_do_resultado(conteudo):
+    """O texto de um tool_result; sem texto nenhum, o JSON do que não é imagem."""
+    if isinstance(conteudo, str):
+        return conteudo
+    if conteudo is None:
+        return ""
+    if isinstance(conteudo, list):
+        textos = [b["text"] for b in conteudo
+                  if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)]
+        if textos:
+            return " ".join(textos)  # como o claude-uso junta
+        conteudo = [b for b in conteudo if not (isinstance(b, dict) and b.get("type") == "image")]
+        if not conteudo:
+            return ""
+    return json.dumps(conteudo, ensure_ascii=False)
+
+
+def resume(texto):
+    """Os primeiros caracteres; o bloqueio de trava que ficaria depois do corte
+    vai junto, porque o `claude-uso repertorio` o conta por ali."""
+    curto = texto[:MAX_RESULTADO]
+    if texto.find(MARCA_DE_HOOK, MAX_RESULTADO - len(MARCA_DE_HOOK) + 1) < 0:
+        return curto
+    return "\n".join([curto] + [l[:MAX_RESULTADO] for l in texto.splitlines() if MARCA_DE_HOOK in l])
+
+
+def compacta_bloco(bloco):
+    """O bloco curto, ou None se ele sai."""
+    if not isinstance(bloco, dict):
+        return None
+    tipo = bloco.get("type")
+    if tipo == "text":
+        return {"type": "text", "text": bloco.get("text", "")}
+    if tipo == "tool_use":
+        novo = {k: bloco[k] for k in ("type", "id", "name") if k in bloco}
+        if "input" in bloco:
+            novo["input"] = corta_textos(bloco["input"])
+        return novo
+    if tipo == "tool_result":
+        novo = {k: bloco[k] for k in ("type", "tool_use_id", "is_error") if k in bloco}
+        texto = texto_do_resultado(bloco.get("content"))
+        novo["content"] = resume(texto)
+        novo["tamanho_original"] = len(texto)
+        return novo
+    return None
+
+
+def compacta_linha(d):
+    novo = {k: v for k, v in d.items() if k in CHAVES_DA_LINHA}
+    msg = novo.pop("message", None)
+    if isinstance(msg, dict):
+        msg = {k: v for k, v in msg.items() if k in CHAVES_DA_MENSAGEM}
+        if isinstance(msg.get("content"), list):
+            msg["content"] = [b for b in map(compacta_bloco, msg["content"]) if b is not None]
+        novo["message"] = msg
+    return novo
+
+
+def serializa(d):
+    try:
+        return json.dumps(d, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    except UnicodeEncodeError:  # surrogate solto, que o utf-8 não grava
+        return json.dumps(d, separators=(",", ":")).encode("ascii")
+
+
+def linhas_compactas(origem, ruins):
+    """As linhas do compacto; soma em ruins[0] as que não são um objeto JSON."""
+    with open(origem, "rb") as f:
+        for bruta in f:
+            if not bruta.strip():
+                continue
+            try:
+                d = json.loads(bruta.decode("utf-8", errors="replace"))
+            except (ValueError, RecursionError):
+                d = None
+            if not isinstance(d, dict):
+                ruins[0] += 1
+                continue
+            yield serializa(compacta_linha(d)) + b"\n"
+
+
+# --------------------------------------------------------------------------
+# Disco
+
+
+def em_dia(destino, mtime_ns):
+    try:
+        return os.stat(destino).st_mtime_ns >= mtime_ns
+    except FileNotFoundError:
+        return False
+
+
+def grava(destino, mtime_ns, pedacos):
+    """Grava inteiro ou não grava: temporário ao lado e `os.replace` no fim. O
+    temporário não termina em .jsonl, então o claude-uso nunca o lê."""
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(destino), prefix=".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            for p in pedacos:
+                f.write(p)
+            f.flush()
+            os.fsync(f.fileno())
+        os.utime(tmp, ns=(mtime_ns, mtime_ns))
+        os.replace(tmp, destino)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+def copia_meta(origem, destino):
+    meta = origem[: -len(".jsonl")] + ".meta.json"
+    alvo = destino[: -len(".jsonl")] + ".meta.json"
+    try:
+        with open(meta, "rb") as f:
+            mtime_ns = os.fstat(f.fileno()).st_mtime_ns
+            if not em_dia(alvo, mtime_ns):
+                grava(alvo, mtime_ns, [f.read()])
+    except FileNotFoundError:
+        pass
+
+
+def legivel(n):
+    for unidade in ("B", "KB", "MB"):
+        if n < 1024:
+            return f"{n:.0f} {unidade}" if unidade == "B" else f"{n:.1f} {unidade}"
+        n /= 1024
+    return f"{n:.1f} GB"
+
+
+def compactar(origem, destino, dias):
+    if not os.path.isdir(origem):
+        print(f"Sem transcritos: {origem} não existe.")
+        return 0
+    limite = time.time() - dias * 86400
+    feitos = prontos = novos = bytes_origem = bytes_destino = 0
+    ruins = [0]
+    erros = []
+    for pasta, subpastas, arquivos in os.walk(origem, onerror=lambda e: erros.append(str(e))):
+        subpastas.sort()
+        for nome in sorted(arquivos):
+            if not nome.endswith(".jsonl"):
+                continue
+            fonte = os.path.join(pasta, nome)
+            alvo = os.path.join(destino, os.path.relpath(fonte, origem))
+            try:
+                # a data de antes da leitura: o que for escrito durante fica para a próxima
+                s = os.stat(fonte)
+                if not stat.S_ISREG(s.st_mode):
+                    continue
+                if s.st_mtime >= limite:
+                    novos += 1
+                    continue
+                os.makedirs(os.path.dirname(alvo), mode=0o700, exist_ok=True)
+                copia_meta(fonte, alvo)  # antes do .jsonl: compacto pronto já tem o tipo
+                if em_dia(alvo, s.st_mtime_ns):
+                    prontos += 1
+                    continue
+                grava(alvo, s.st_mtime_ns, linhas_compactas(fonte, ruins))
+                feitos += 1
+                bytes_origem += s.st_size
+                bytes_destino += os.stat(alvo).st_size
+            except OSError as e:
+                if isinstance(e, FileNotFoundError) and not os.path.exists(fonte):
+                    continue  # o Claude Code apagou no meio da rodada
+                erros.append(f"{fonte}: {e}")
+    print(f"{feitos} compactados ({legivel(bytes_origem)} -> {legivel(bytes_destino)}), "
+          f"{prontos} já em dia, {novos} com {dias} dias ou menos. Destino: {destino}")
+    print(f"Linhas que não são JSON, deixadas de fora: {ruins[0]}")
+    for erro in erros:
+        print(f"erro: {erro}", file=sys.stderr)
+    return 1 if erros else 0
+
+
+def main(argv):
+    p = argparse.ArgumentParser(
+        prog="claude-transcritos", description=AJUDA,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    sp = p.add_subparsers(dest="cmd", metavar="subcomando", required=True)
+    c = sp.add_parser(
+        "compactar", help="grava a versão curta dos transcritos antigos",
+        description=AJUDA_COMPACTAR, formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    c.add_argument("--dias", metavar="N", type=int, default=DIAS_PADRAO,
+                   help=f"só o modificado há mais de N dias (padrão {DIAS_PADRAO})")
+    c.add_argument("--origem", metavar="DIR", default="~/.claude/projects",
+                   help="transcritos do Claude Code (padrão ~/.claude/projects)")
+    c.add_argument("--destino", metavar="DIR", default=destino_padrao(),
+                   help="onde ficam os compactados (padrão ${XDG_STATE_HOME:-~/.local/state}/claude-transcritos)")
+    args = p.parse_args(argv)
+    if args.dias < 0:
+        c.error("--dias não pode ser negativo")
+    origem = os.path.expanduser(args.origem)
+    destino = os.path.expanduser(args.destino)
+    reais = [os.path.realpath(origem), os.path.realpath(destino)]
+    if os.path.commonpath(reais) in reais:
+        c.error("origem e destino não podem ficar um dentro do outro")
+    return compactar(origem, destino, args.dias)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
