@@ -55,6 +55,18 @@ from typing import NamedTuple
 
 # Palavras que só prefixam o comando de verdade (`sudo rm …`, `nice -n 5 mv …`).
 PREFIXES = {"sudo", "doas", "command", "builtin", "exec", "nice", "nohup", "time", "env"}
+# Por prefixo, as opções que levam o valor na palavra seguinte: as curtas (também no fim de um grupo, `-Hu x`) e
+# as longas.
+PREFIX_VALUES = {
+    "sudo": ("ugCDhprtURT", {"--user", "--group", "--close-from", "--chdir", "--host", "--prompt", "--role", "--type",
+                             "--other-user", "--command-timeout", "--chroot"}),
+    "doas": ("uCa", set()),
+    # O `-S` não entra: o argumento dele é o começo do comando.
+    "env": ("uCa", {"--unset", "--chdir", "--argv0"}),
+    "exec": ("a", set()),
+    "nice": ("n", {"--adjustment"}),
+    "time": ("of", {"--output", "--format"}),
+}
 
 # O `shlex` entrega uma sequência de pontuação como um token só (`2>&1` vira `2`, `>&`, `1`;
 # `)>` e `&&>` vêm juntos): aqui ela se parte em operadores.
@@ -119,17 +131,34 @@ def resolve(arg, base):
     return os.path.realpath(path)
 
 
+def prefix_end(words, i):
+    """Onde acabam o prefixo `words[i]`, as opções dele e os valores delas; pode passar do fim de `words`."""
+    letters, longs = PREFIX_VALUES.get(os.path.basename(words[i]), ("", set()))
+    i += 1
+    while i < len(words) and (words[i].startswith("-") or words[i].isdigit()):
+        option = words[i]
+        i += 1
+        if option == "--":
+            break
+        if option in longs:
+            i += 1
+        elif not option.startswith("--"):
+            for at, letter in enumerate(option[1:], 1):
+                if letter in letters:
+                    i += at == len(option) - 1
+                    break
+    return i
+
+
 def strip_prefixes(words):
-    """`(prefixos, resto)`: `sudo`, `nice -n 5`, `env`, `X=1`… ficam nos prefixos."""
+    """`(prefixos, resto)`: `sudo -u root`, `nice -n 5`, `env`, `X=1`… ficam nos prefixos."""
     i = 0
     while i < len(words):
         name, eq, _ = words[i].partition("=")
         if eq and name.isidentifier():
             i += 1
         elif os.path.basename(words[i]) in PREFIXES:
-            i += 1
-            while i < len(words) and (words[i].startswith("-") or words[i].isdigit()):
-                i += 1
+            i = prefix_end(words, i)
         else:
             break
     return words[:i], words[i:]
@@ -432,11 +461,33 @@ def unmarked(word):
     return restore(PLACE.sub(lambda m: "$()" if m[0][0] == "\x02" else "", word))
 
 
+def takes_value(words):
+    """A palavra que vier depois de `words` é o valor de uma opção de prefixo."""
+    return not strip_keywords(*strip_prefixes(words + ["x"]))[1]
+
+
+def visible(words):
+    """`(posição, palavra como a trava a vê)`. A substituição solta some, menos onde é o valor de uma opção de
+    prefixo (`sudo -u $(id -un) rm`, `sudo -u$(id -un) rm`): sem ela, a opção levaria o programa."""
+    shown = []
+    for at, word in enumerate(words):
+        seen = unmarked(word)
+        if BARE.search(word):
+            before = [w for _, w in shown]
+            if BARE.fullmatch(word):
+                if not takes_value(before):
+                    continue
+            elif seen.startswith("-") and takes_value(before + [seen]):
+                seen = restore(PLACE.sub("$()", word))
+        shown.append((at, seen))
+    return shown
+
+
 def read(text, inners, cwd):
     """Os comandos de um texto limpo e os das substituições dele, cada um com a pasta do comando que a contém:
     a que vem antes do programa (`X=$(a) b`) sai antes, a que vem depois (`echo $(a)`) sai depois."""
     for words, redirects in segments(text):
-        shown = [(at, unmarked(w)) for at, w in enumerate(words) if not BARE.fullmatch(w)]
+        shown = visible(words)
         targets = [unmarked(w) for w in redirects if not BARE.fullmatch(w)]
         prefixes, rest = strip_keywords(*strip_prefixes([w for _, w in shown]))
         program = shown[-len(rest)][0] if rest else len(words)
