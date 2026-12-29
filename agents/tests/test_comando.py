@@ -136,6 +136,13 @@ class Prefixos(Leitor):
         cmds = list(comando.simple_commands("X=1; sudo", "/"))
         self.assertEqual([(c.words, c.prefixes) for c in cmds], [([], ["X=1"]), ([], ["sudo"])])
 
+    def test_a_substituicao_no_valor_da_opcao_nao_engole_o_programa(self):
+        # Colada e sem aspas, sem o que a substituição põe a palavra é só `-u`.
+        for command in ("sudo -u$(id -un) rm x", "sudo -Hu`id -un` rm x", "if sudo -u $(id -un) rm x; then :; fi",
+                        "sudo -u $(id -un) -g $(id -gn) rm x", "$(true) sudo -u $(id -un) rm x"):
+            with self.subTest(command=command):
+                self.assertIn(["rm", "x"], self.words(command))
+
     def test_so_o_prefixo_do_comeco_sai(self):
         self.check("ls sudo X=1", [["ls", "sudo", "X=1"]])
         self.check("env X=chaves ls", [["ls"]])

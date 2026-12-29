@@ -68,18 +68,6 @@ WRAPPERS = {
     "ionice": {"-c", "-n", "-p"},
     "xargs": {"-n", "-P", "-I", "-d", "-L", "-s", "-a", "-E"},
 }
-# Por prefixo do `comando.py`, as opções que levam um argumento: as curtas (também no fim de um grupo, `-Hu x`) e
-# as longas. Ele tira a opção e deixa o argumento, que sobraria como o nome do programa.
-PREFIX_VALUES = {
-    "sudo": ("ugCDhprtURT", {"--user", "--group", "--close-from", "--chdir", "--host", "--prompt", "--role", "--type",
-                             "--other-user", "--command-timeout", "--chroot"}),
-    "doas": ("uCa", set()),
-    # O `-S` não entra: o argumento dele é o começo do comando.
-    "env": ("uCa", {"--unset", "--chdir", "--argv0"}),
-    "exec": ("a", set()),
-    "nice": ("n", {"--adjustment"}),
-    "time": ("of", {"--output", "--format"}),
-}
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 # Uma palavra que é só uma substituição entre aspas, no texto limpo pelo `comando.py`.
 ALONE = re.compile("\x02\\d+\x02")
@@ -112,24 +100,10 @@ def unprefixed(words):
         if ASSIGNMENT.match(words[i]):
             i += 1
             continue
-        name = os.path.basename(words[i])
-        if name not in comando.PREFIXES:
+        if os.path.basename(words[i]) not in comando.PREFIXES:
             break
-        letters, longs = PREFIX_VALUES.get(name, ("", set()))
         last = i
-        i += 1
-        while i < len(words) and (words[i].startswith("-") or words[i].isdigit()):
-            option = words[i]
-            i += 1
-            if option == "--":
-                break
-            if option in longs:
-                i += 1
-            elif not option.startswith("--"):
-                for at, letter in enumerate(option[1:], 1):
-                    if letter in letters:
-                        i += at == len(option) - 1
-                        break
+        i = comando.prefix_end(words, i)
     return words[i:] if i < len(words) else words[last:]
 
 
