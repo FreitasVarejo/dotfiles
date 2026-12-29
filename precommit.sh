@@ -9,6 +9,7 @@
 #   shell  shebang bash/sh ou extensão .sh  -> shellcheck -x -P SCRIPTDIR
 #   lua    *.lua                            -> luac -p
 #   python *.py ou shebang python            -> ast.parse (só sintaxe, sem __pycache__)
+#   segredo todo arquivo da lista            -> gitleaks dir --redact
 #   tmux   tmux/tmux.conf                   -> source-file -n num socket privado
 #   nvim   config real                      -> nvim --headless +checkhealth
 #
@@ -38,11 +39,13 @@ esac
 
 cd "$DOTFILES_DIR" || exit 1
 
+ALL_FILES=()
 SHELL_FILES=()
 LUA_FILES=()
 PY_FILES=()
 while IFS= read -r f; do
   [[ -f "$f" ]] || continue
+  ALL_FILES+=("$f")
   if [[ "$f" == *.lua ]]; then
     LUA_FILES+=("$f")
   elif [[ "$f" == *.sh ]] || head -n1 "$f" 2>/dev/null | grep -qE '^#!.*[/ ](ba)?sh\b'; then
@@ -61,6 +64,8 @@ if [[ "$LIST_ONLY" == true ]]; then
   printf '  %s\n' "${LUA_FILES[@]}"
   echo "## python (${#PY_FILES[@]})"
   printf '  %s\n' "${PY_FILES[@]}"
+  echo "## segredo (${#ALL_FILES[@]})"
+  echo "  todo arquivo versionado ou novo não ignorado (gitleaks)"
   echo "## tmux"
   echo "  $TMUX_CONF"
   echo "## nvim"
@@ -74,6 +79,21 @@ have() {
   log_warn "$1 não encontrado: etapa '$2' pulada. Sugestão: $PM_INSTALL $1"
   return 1
 }
+
+if have gitleaks segredo; then
+  # O `gitleaks dir` com mais de um caminho varre o diretório corrente, ignorados
+  # junto: varre-se uma cópia só com a lista. O cd deixa os caminhos relativos.
+  SCAN_DIR=
+  trap 'rm -rf "$SCAN_DIR"' EXIT
+  if SCAN_DIR=$(mktemp -d) &&
+    cp -P --parents -- "${ALL_FILES[@]}" "$SCAN_DIR" &&
+    (cd "$SCAN_DIR" && gitleaks dir --redact --verbose --no-banner .); then
+    log_success "gitleaks: ${#ALL_FILES[@]} arquivos sem segredo"
+  else
+    log_error "gitleaks: segredo encontrado, ou a varredura não rodou"
+    fail_check
+  fi
+fi
 
 if have shellcheck shell; then
   if shellcheck -x -P SCRIPTDIR "${SHELL_FILES[@]}"; then
