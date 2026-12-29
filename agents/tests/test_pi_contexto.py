@@ -323,6 +323,82 @@ class Logica(ComProjeto):
     def regras(self, tool, path):
         return [r["text"] for r in self.js("m.pathRules(proj, home, %s, %s)" % (json.dumps(tool), json.dumps({"path": path})))]
 
+    def subpastas(self):
+        self.grava("proj/back/CLAUDE.md", "BACK-TEXTO\n\n@AGENTS.md\n\n@../AGENTS.md\n")
+        self.grava("proj/back/AGENTS.md", "BACK-AGENTS\n")
+        self.grava("proj/back/CLAUDE.local.md", "BACK-LOCAL\n")
+        self.grava("proj/back/api/CLAUDE.md", "API-TEXTO\n\n@../AGENTS.md\n")
+        self.grava("proj/back/api/x.py", "x\n")
+        (self.proj / ".git").mkdir(exist_ok=True)
+
+    def docs(self, caminho, ja=(), confiaveis=(), ferramenta="read"):
+        return self.js("m.folderDocs(proj, home, %s, {path: %s}, new Set(%s), (d) => %s.includes(d))"
+                       % (json.dumps(ferramenta), json.dumps(caminho), json.dumps([str(self.home / p) for p in ja]),
+                          json.dumps([str(self.home / p) for p in confiaveis])))
+
+    def test_o_claude_md_de_cada_pasta_ate_a_do_arquivo_com_os_imports_uma_vez(self):
+        self.subpastas()
+        docs = self.docs("back/api/x.py", ja=["proj/AGENTS.md"])
+        self.assertEqual([d["file"] for d in docs], [str(self.proj / p) for p in (
+            "back/CLAUDE.md", "back/CLAUDE.local.md", "back/api/CLAUDE.md")])
+        tudo = "".join(d["text"] for d in docs)
+        for trecho in ("BACK-TEXTO", "BACK-AGENTS", "BACK-LOCAL", "API-TEXTO"):
+            self.assertEqual(tudo.count(trecho), 1, trecho)
+        self.assertNotIn("AGENTS-TEXTO", tudo)
+        self.assertEqual([d["outra"] for d in docs], [False] * 3)
+
+    def test_os_dois_arquivos_da_pasta_nao_repetem_o_mesmo_import(self):
+        self.grava("proj/back/CLAUDE.md", "UM\n\n@AGENTS.md\n")
+        self.grava("proj/back/CLAUDE.local.md", "DOIS\n\n@AGENTS.md\n")
+        self.grava("proj/back/AGENTS.md", "BACK-AGENTS\n")
+        self.grava("proj/back/x.py", "x\n")
+        tudo = "".join(d["text"] for d in self.docs("back/x.py"))
+        self.assertEqual(tudo.count("BACK-AGENTS"), 1)
+        self.assertIn("DOIS", tudo)
+
+    def test_de_fora_da_pasta_da_sessao_e_de_outra_ferramenta_nada_entra(self):
+        self.subpastas()
+        self.grava("vizinho/CLAUDE.md", "VIZINHO\n")
+        self.grava("vizinho/x.py", "x\n")
+        os.symlink(self.home / "vizinho", self.proj / "atalho")
+        for caminho in ("../vizinho/x.py", "~/vizinho/x.py", "atalho/x.py", "bash/x.sh", "x.py", "back"):
+            with self.subTest(caminho=caminho):
+                self.assertEqual(self.docs(caminho), [])
+        self.assertEqual(self.docs("back/api/x.py", ferramenta="bash"), [])
+        self.assertEqual(len(self.docs("file://%s/back/novo.py" % self.proj, ferramenta="write")), 2)
+
+    def test_outro_repo_abaixo_entra_sem_confianca_e_o_que_sai_dele_so_com_a_dele(self):
+        self.grava("ObsidianVault/nota.md", "NOTA-DO-VAULT\n")
+        self.grava("proj/dentro/.git/HEAD", "ref: refs/heads/main\n")
+        self.grava("proj/dentro/CLAUDE.md", "DENTRO-TEXTO\n\n@~/ObsidianVault/nota.md\n\n@../docs/a.md\n")
+        self.grava("proj/dentro/x.py", "x\n")
+        (self.proj / ".git").mkdir()
+        for confiaveis, entra in ((["proj"], False), (["proj/dentro"], True)):
+            with self.subTest(confiaveis=confiaveis):
+                (doc,) = self.docs("dentro/x.py", confiaveis=confiaveis)
+                self.assertTrue(doc["outra"])
+                self.assertIn("DENTRO-TEXTO", doc["text"])
+                self.assertEqual("NOTA-DO-VAULT" in doc["text"], entra)
+                self.assertEqual("DOC-IMPORTADO" in doc["text"], entra)
+
+    def test_o_link_para_fora_e_o_que_o_deny_json_barra_nao_entram_na_subpasta(self):
+        self.grava("ObsidianVault/nota.md", "NOTA-LINKADA\n")
+        self.grava(".config/gh/hosts.yml", "SEGREDO-DE-MENTIRA\n")
+        self.grava("proj/link/x.py", "x\n")
+        self.grava("proj/nega/x.py", "x\n")
+        self.grava("proj/nega/CLAUDE.local.md", "@~/.config/gh/hosts.yml\n\nRESTO\n")
+        os.symlink(self.home / "ObsidianVault/nota.md", self.proj / "link/CLAUDE.md")
+        os.symlink(self.home / ".config/gh/hosts.yml", self.proj / "nega/CLAUDE.md")
+        (self.proj / ".git").mkdir()
+        (doc,) = self.docs("link/x.py")
+        self.assertNotIn("NOTA-LINKADA", doc["text"])
+        self.assertIn("link para fora do repo em pasta sem confiança", doc["text"])
+        self.assertIn("NOTA-LINKADA", self.docs("link/x.py", confiaveis=["proj"])[0]["text"])
+        negados = "".join(d["text"] for d in self.docs("nega/x.py", confiaveis=["proj"]))
+        self.assertNotIn("SEGREDO-DE-MENTIRA", negados)
+        self.assertIn("arquivo barrado pelo deny.json", negados)
+        self.assertIn("import barrado pelo deny.json", negados)
+
     def test_a_regra_com_paths_casa_com_o_arquivo_tocado(self):
         for path in ("bash/x.sh", str(self.proj / "bash/x.sh"), "~/proj/bash/x.sh", (self.proj / "bash/x.sh").as_uri()):
             with self.subTest(path=path):
@@ -387,6 +463,49 @@ console.log(JSON.stringify({ memorias: memorias.map((t) => t.split("MEMORY.md:\\
         self.assertEqual(out["memorias"], ["PRIMEIRA", "PRIMEIRA", "SEGUNDA"])
         self.assertEqual(out["regras"], [True, False, True, False, True])
         self.assertEqual(out["avisos"], ["Regra carregada: .claude/rules/bash.md"] * 3)
+
+    def test_compactar_reentrega_o_claude_md_de_subpasta_num_aviso_com_a_regra(self):
+        self.grava("proj/bash/CLAUDE.md", "BASH-DA-PASTA\n")
+        out = self.roda("""
+turno()
+const vezes = []
+vezes.push(le("bash/x.sh")?.content[0].text ?? "", le("bash/y.sh")?.content[0].text ?? "")
+hooks.session_compact()
+vezes.push(le("bash/y.sh")?.content[0].text ?? "")
+console.log(JSON.stringify({ vezes: vezes.map((t) => t.includes("BASH-DA-PASTA")), avisos }))
+""")
+        self.assertEqual(out["vezes"], [True, False, True])
+        aviso = "CLAUDE.md carregado: bash/CLAUDE.md. Regra carregada: .claude/rules/bash.md"
+        self.assertEqual(out["avisos"], [aviso] * 2)
+
+    def test_o_import_comum_a_duas_subpastas_entra_so_com_a_primeira(self):
+        self.grava("proj/comum.md", "IMPORT-COMUM\n")
+        for pasta in ("a", "b"):
+            self.grava("proj/%s/CLAUDE.md" % pasta, "PASTA-%s\n\n@../comum.md\n" % pasta)
+            self.grava("proj/%s/x.py" % pasta, "x\n")
+        out = self.roda("""
+turno()
+console.log(JSON.stringify([le("a/x.py").content[0].text, le("b/x.py").content[0].text]))
+""")
+        self.assertIn("IMPORT-COMUM", out[0])
+        self.assertIn("PASTA-b", out[1])
+        self.assertNotIn("IMPORT-COMUM", out[1])
+
+    def test_o_destino_de_um_link_retido_na_partida_ainda_entra_por_um_import_confiado(self):
+        self.grava("fora/1.md", "CONTEUDO-DE-FORA\n")
+        (self.proj / "CLAUDE.md").unlink()
+        os.symlink(self.home / "fora/1.md", self.proj / "CLAUDE.md")
+        self.grava("proj/ca/.git/HEAD", "ref: refs/heads/main\n")
+        self.grava("proj/ca/CLAUDE.md", "CA-TEXTO\n\n@~/fora/1.md\n")
+        self.grava("proj/ca/x.py", "x\n")
+        confianca = self.home / "agent" / "confianca-claude.json"
+        self.grava("agent/confianca-claude.json", json.dumps({str(self.proj): False, str(self.proj / "ca"): True}))
+        out = self.roda("""
+process.env.PI_CODING_AGENT_DIR = %s
+turno()
+console.log(JSON.stringify(le("ca/x.py").content[0].text))
+""" % json.dumps(str(confianca.parent)))
+        self.assertIn("CONTEUDO-DE-FORA", out)
 
     def test_duas_regras_do_mesmo_arquivo_saem_num_aviso_so(self):
         self.grava("proj/.claude/rules/shell.md", '---\npaths: ["**/*.sh"]\n---\nREGRA-DO-SHELL\n')
@@ -488,6 +607,43 @@ class NoPi(PiFalso):
                     self.pi("-p", "--no-session", "oi")
                     self.assertEqual(json.dumps(self.provedor.pedidos).count("NOTA-LINKADA"), int(trusted))
                     self.assertIn("CLAUDE-PROPRIO", self.sistema())
+
+    def test_ler_um_arquivo_de_subpasta_traz_o_claude_md_dela_uma_vez_e_o_cat_nao(self):
+        self.grava("proj/back/CLAUDE.md", "BACK-TEXTO\n\n@AGENTS.md\n\n@../AGENTS.md\n")
+        self.grava("proj/back/AGENTS.md", "BACK-AGENTS\n")
+        self.grava("proj/back/x.py", "x = 1\n")
+        self.grava("proj/back/y.py", "y = 2\n")
+        self.provedor.respostas = [("bash", {"command": "cat back/x.py"}), ("read", {"path": "back/x.py"}),
+                                   ("edit", {"path": "back/y.py", "edits": [{"oldText": "2", "newText": "3"}]})]
+        self.pi("-p", "--no-session", "leia")
+        self.assertNotIn("BACK-TEXTO", self.resultados(1))
+        lido = self.resultados(2)
+        self.assertIn("BACK-TEXTO", lido)
+        self.assertIn("BACK-AGENTS", lido)
+        self.assertNotIn("AGENTS-TEXTO", lido)
+        self.assertEqual(self.resultados(3).count("BACK-TEXTO"), 1)
+        self.assertEqual((self.proj / "back/y.py").read_text(), "y = 3\n")
+
+    def test_outro_repo_abaixo_da_sessao_entra_com_aviso_na_tela(self):
+        self.grava("proj/outro/.git/HEAD", "ref: refs/heads/main\n")
+        self.grava("proj/outro/CLAUDE.md", "OUTRO-TEXTO\n")
+        self.grava("proj/outro/x.py", "x\n")
+        self.grava(self.agent / "confianca-claude.json", json.dumps({str(self.proj): True}))
+        self.provedor.respostas = [("read", {"path": "outro/x.py"})]
+        rpc = self.rpc()
+        rpc.manda("prompt", message="leia")
+        avisos = []
+        for line in rpc.proc.stdout:
+            data = json.loads(line)
+            if data.get("method") == "notify":
+                avisos.append((data.get("message"), data.get("notifyType")))
+            if data.get("type") == "agent_settled":
+                break
+        do_claude_md = [(texto, tipo) for texto, tipo in avisos if texto.startswith("CLAUDE.md")]
+        self.assertEqual(len(do_claude_md), 1, avisos)
+        self.assertTrue(do_claude_md[0][0].startswith("CLAUDE.md carregado: outro/CLAUDE.md (de outro repo)"))
+        self.assertEqual(do_claude_md[0][1], "warning")
+        self.assertIn("OUTRO-TEXTO", self.resultados(1))
 
     def test_a_regra_vai_no_resultado_da_leitura_e_uma_vez_so(self):
         self.provedor.respostas = [("read", {"path": "bash/x.sh"}), ("read", {"path": "bash/y.sh"})]

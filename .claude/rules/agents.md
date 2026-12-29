@@ -114,7 +114,8 @@ the repo declares; whatever the machine added stays.
   shrinks (the pi section of `~/dotfiles/agents/hooks/agent_config.py`).
   `extensions/contexto/` brings Claude Code's context to pi (its header says what): the logic is in
   `comum/contexto.ts` and its `contexto.ts` holds only what is pi's, free of the pi package, so it
-  runs under Node. In pi, and only there, an `@import` from outside the repo needs the folder trust
+  runs under Node. The `CLAUDE.md` of a subfolder comes with the first file a tool touches there
+  (`nestedClaudeMd`), and pi asks it the trust in that file's own repo. In pi, and only there, an `@import` from outside the repo needs the folder trust
   below, and so does a repo's `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.override.md` or
   rule that is a link to a file outside it. `instructions.md` is the instructions file only pi reads,
   with the rules for writing the memory shared with Claude Code. A test that needs a model gets the fake provider of
