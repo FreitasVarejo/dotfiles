@@ -15,6 +15,7 @@ cd "$SCRIPT_DIR"
 
 BACKUP_DIR="$HOME/dotfiles_backup_$(date +%Y%m%d_%H%M%S)"
 HAS_BACKUP=false
+FAILED_PKGS=()
 
 # Mapa pacote -> diretório de destino do stow. Única fonte de verdade dos
 # pacotes; os hooks (check/setup) vivem dentro de cada pasta de pacote.
@@ -157,19 +158,28 @@ for pkg_name in "${!STOW_TARGETS[@]}"; do
   mkdir -p "$local_target"
   ensure_state_dirs "$pkg_name"
 
-  if stow -R -t "$local_target" "$pkg_name" 2>/dev/null; then
+  # A saída do stow só aparece se as duas tentativas falharem.
+  if stow_output=$(stow -R -t "$local_target" "$pkg_name" 2>&1); then
     log_success "Stowed $pkg_name"
-  elif stow -t "$local_target" "$pkg_name" 2>/dev/null; then
+  elif stow_output=$(stow -t "$local_target" "$pkg_name" 2>&1); then
     log_success "Stowed $pkg_name"
   else
-    log_warn "Failed to stow $pkg_name"
+    log_error "Failed to stow $pkg_name"
+    printf '%s\n' "$stow_output"
+    FAILED_PKGS+=("$pkg_name")
   fi
 
   run_package_setup_hook "$pkg_name"
 done
 
 echo ""
-if [[ "$HAS_BACKUP" == true ]]; then
+if ((${#FAILED_PKGS[@]})); then
+  log_error "Deployment failed. Packages not stowed: ${FAILED_PKGS[*]}"
+  if [[ "$HAS_BACKUP" == true ]]; then
+    echo "Old files moved to: $BACKUP_DIR"
+  fi
+  exit 1
+elif [[ "$HAS_BACKUP" == true ]]; then
   log_success "Deployment complete with backups!"
   echo "Old files moved to: $BACKUP_DIR"
 else
