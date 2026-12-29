@@ -446,7 +446,14 @@ class C6SuiteVazia(Base):
 
 
 class C7ParaleloDeVerdade(Base):
-    """C7: quatro classes de 1 s: com -j 4 abaixo de 3 s; com -j 1, acima de 3,5 s."""
+    """C7: com -j 4, quatro classes ficam vivas ao mesmo tempo: cada uma avisa que está
+    viva e espera ver as outras três, sem medir o tempo do runner. Com -j 1,
+    quatro classes de 1 s levam mais de 3,5 s."""
+
+    # Só faz o caso vermelho terminar, não mede desempenho. Quem estoura o teto avisa, e
+    # as classes seguintes falham na hora: em série os tetos não se somam, e o runner
+    # acaba com folga dentro do TIMEOUT.
+    TETO = 30
 
     def setUp(self):
         super().setUp()
@@ -466,7 +473,25 @@ class C7ParaleloDeVerdade(Base):
         return parede
 
     def test_j4_em_paralelo(self):
-        self.assertLess(self.cronometrar("4"), 3.0)
+        for p in self.suite.iterdir():  # as que dormem são do test_j1_em_serie
+            p.unlink()
+        for i in range(4):
+            self.arquivo("test_viva_%d.py" % i, '''
+                class Viva%d(unittest.TestCase):
+                    def test_ve_as_outras(self):
+                        marca(self)
+                        desistiu = os.path.join(os.path.dirname(MARCAS), "desistiu")
+                        fim = time.monotonic() + %d
+                        while len(os.listdir(MARCAS)) < 4:
+                            if os.path.exists(desistiu) or time.monotonic() > fim:
+                                open(desistiu, "w").close()
+                                self.fail("as quatro classes nao ficaram vivas ao mesmo tempo; "
+                                          "ate aqui so comecaram: " + ", ".join(sorted(os.listdir(MARCAS))))
+                            time.sleep(0.05)
+            ''' % (i, self.TETO))
+        r = self.rodar_suite("-j", "4")
+        self.assertEqual(r.returncode, 0, self.saida(r))
+        self.assertEqual(self.total_rodado(r), 4, self.saida(r))
 
     def test_j1_em_serie(self):
         self.assertGreater(self.cronometrar("1"), 3.5)
