@@ -50,15 +50,20 @@ const ADAPTER = join(dirname(realpathSync(fileURLToPath(import.meta.url))), "ada
 /** Teto da chamada inteira; cada hook tem o seu no `travas.json`. */
 export const TIMEOUT_MS = 20 * 60_000
 
-/** Roda o adaptador e devolve o JSON que ele disser; rejeita se ele não rodar ou não responder um objeto. */
+/**
+ * Roda o adaptador e devolve o JSON que ele disser; rejeita se ele não rodar ou não responder um objeto, com a
+ * última linha do que ele escreveu no stderr.
+ */
 export function adapter(args: string[], request: unknown, timeout: number, signal?: AbortSignal): Promise<unknown> {
   return new Promise((resolve, reject) => {
-    const child = spawn("python3", ["-I", ADAPTER, ...args], { stdio: ["pipe", "pipe", "ignore"], signal })
+    const child = spawn("python3", ["-I", ADAPTER, ...args], { stdio: ["pipe", "pipe", "pipe"], signal })
     const timer = setTimeout(() => {
       child.kill("SIGKILL")
       reject(new Error("o adaptador das travas não respondeu a tempo"))
     }, timeout)
     let out = ""
+    // Só o fim: é onde o Python diz o erro.
+    let errors = ""
     child.on("error", (error) => {
       clearTimeout(timer)
       reject(error)
@@ -66,6 +71,8 @@ export function adapter(args: string[], request: unknown, timeout: number, signa
     child.stdin?.on("error", () => {})
     child.stdout?.setEncoding("utf8")
     child.stdout?.on("data", (chunk: string) => (out += chunk))
+    child.stderr?.setEncoding("utf8")
+    child.stderr?.on("data", (chunk: string) => (errors = (errors + chunk).slice(-4000)))
     child.on("close", () => {
       clearTimeout(timer)
       try {
@@ -73,16 +80,30 @@ export function adapter(args: string[], request: unknown, timeout: number, signa
         if (typeof parsed !== "object" || parsed === null) throw new Error("não é um objeto")
         resolve(parsed)
       } catch {
-        reject(new Error("o adaptador das travas respondeu o que não é JSON"))
+        const last = errors.trimEnd().split("\n").pop()
+        const why = last ? "o adaptador das travas falhou: " + last : "o adaptador das travas respondeu o que não é JSON"
+        reject(new Error(why))
       }
     })
     child.stdin?.end(JSON.stringify(request))
   })
 }
 
+/** O comando que não se lê: a mensagem é a recusa inteira, para o dono e para o modelo. */
+export class Unreadable extends Error {}
+
+type CommandsAnswer = { comandos?: unknown; ilegivel?: { motivo: string; aninhado: boolean } }
+
 /** Os comandos simples de um Bash, para as regras de permissão; rejeita quando não dá para ler. */
 export async function commands(command: string, cwd: string, signal?: AbortSignal): Promise<Command[]> {
-  const answer = (await adapter(["comandos"], { command, cwd }, 30_000, signal)) as { comandos?: unknown }
+  const answer = (await adapter(["comandos"], { command, cwd }, 30_000, signal)) as CommandsAnswer
+  if (answer.ilegivel) {
+    const { motivo, aninhado } = answer.ilegivel
+    throw new Unreadable(
+      "O comando não pôde ser lido: " + motivo + ". A chamada foi recusada porque, sem ler, não dá para conferir " +
+        "as regras. " + (aninhado ? "Parta em comandos menores." : "Corrija e mande de novo."),
+    )
+  }
   if (!Array.isArray(answer.comandos)) throw new Error("o adaptador das travas não leu o comando")
   return answer.comandos as Command[]
 }
