@@ -1,0 +1,23 @@
+--- ADR supersedido inteiro que continua vigente
+  novas/01-uma.md:3: [[alvo-a]] supersedida inteira, mas areas/alvo-a.md segue 'status: vigente'
+  novas/02-varias.md:2: [[alvo-a]] supersedida inteira, mas areas/alvo-a.md segue 'status: vigente'
+  novas/02-varias.md:2: [[alvo-c]] supersedida inteira, mas areas/alvo-c.md segue 'status: vigente'
+  novas/04-sem-aspas.md:2: [[areas/alvo-d]] supersedida inteira, mas areas/alvo-d.md segue 'status: vigente'
+  novas/05-apelido.md:2: [[areas/alvo-b.md]] supersedida inteira, mas areas/alvo-b.md segue 'status: vigente'
+  novas/06-sem-ponto-e-virgula.md:2: [[alvo-a]] supersedida inteira, mas areas/alvo-a.md segue 'status: vigente'
+  novas/07-campo-repetido.md:2: [[alvo-a]] supersedida inteira, mas areas/alvo-a.md segue 'status: vigente'
+  novas/07-campo-repetido.md:3: [[alvo-b]] supersedida inteira, mas areas/alvo-b.md segue 'status: vigente'
+  novas/15-inexistente.md:2: [[alvo-a]] supersedida inteira, mas areas/alvo-a.md segue 'status: vigente'
+  novas/16-formas-do-status.md:2: [[aspas]] supersedida inteira, mas areas/aspas.md segue 'status: vigente'
+  novas/16-formas-do-status.md:2: [[colado]] supersedida inteira, mas areas/colado.md segue 'status: vigente'
+  novas/16-formas-do-status.md:2: [[tabulado]] supersedida inteira, mas areas/tabulado.md segue 'status: vigente'
+  novas/16-formas-do-status.md:2: [[nao-fecha]] supersedida inteira, mas areas/nao-fecha.md segue 'status: vigente'
+  novas/16-formas-do-status.md:2: [[muda-para-vigente]] supersedida inteira, mas areas/muda-para-vigente.md segue 'status: vigente'
+  velhas/1-vigente.md:2: diz ser supersedida inteira por [[01-uma]], mas segue 'status: vigente'
+  velhas/4-duas.md:3: diz ser supersedida inteira por [[01-uma]], mas segue 'status: vigente'
+  velhas/4-duas.md:3: diz ser supersedida inteira por [[morto-novo]], mas segue 'status: vigente'
+--- Wikilink para nota inexistente
+  novas/15-inexistente.md:2: [[morto-alvo]]
+  velhas/4-duas.md:3: [[morto-novo]]
+
+19 achado(s). São avisos: nada aqui impede o vault de funcionar.

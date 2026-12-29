@@ -1,0 +1,67 @@
+--- Caminho citado em contrato que não existe
+  ~/ObsidianVault/docs/agents/B.md:1: ~/morto/doc
+  ~/ObsidianVault/docs/agents/Z.md:1: ~/morto/doc
+  ~/ObsidianVault/docs/agents/a-1.md:1: ~/morto/doc
+  ~/ObsidianVault/docs/agents/a1.md:1: ~/morto/doc
+  ~/ObsidianVault/docs/agents/b.md:1: ~/morto/doc
+  ~/ObsidianVault/docs/agents/á.md:1: ~/morto/doc
+  ~/ObsidianVault/MB/AGENTS.md:1: ~/morto/aninhado
+  ~/ObsidianVault/m-a/AGENTS.md:1: ~/morto/aninhado
+  ~/ObsidianVault/m/AGENTS.md:1: ~/morto/aninhado
+  ~/ObsidianVault/mb/AGENTS.md:1: ~/morto/aninhado
+  ~/ObsidianVault/má/AGENTS.md:1: ~/morto/aninhado
+  ~/dev/B/.claude/rules/r.md:1: ~/morto/regra
+  ~/dev/Z/.claude/rules/r.md:1: ~/morto/regra
+  ~/dev/a-1/.claude/rules/r.md:1: ~/morto/regra
+  ~/dev/a1/.claude/rules/r.md:1: ~/morto/regra
+  ~/dev/b/agents/instructions/B.md:1: ~/morto/instrucao
+  ~/dev/b/agents/instructions/Z.md:1: ~/morto/instrucao
+  ~/dev/b/agents/instructions/a-1.md:1: ~/morto/instrucao
+  ~/dev/b/agents/instructions/a1.md:1: ~/morto/instrucao
+  ~/dev/b/agents/instructions/b.md:1: ~/morto/instrucao
+  ~/dev/b/agents/instructions/á.md:1: ~/morto/instrucao
+  ~/dev/b/.claude/rules/B.md:1: ~/morto/regra
+  ~/dev/b/.claude/rules/Z.md:1: ~/morto/regra
+  ~/dev/b/.claude/rules/a-1.md:1: ~/morto/regra
+  ~/dev/b/.claude/rules/a1.md:1: ~/morto/regra
+  ~/dev/b/.claude/rules/b.md:1: ~/morto/regra
+  ~/dev/b/.claude/rules/r.md:1: ~/morto/regra
+  ~/dev/b/.claude/rules/á.md:1: ~/morto/regra
+  ~/dev/b/.claude/agents/B.md:1: ~/morto/agente
+  ~/dev/b/.claude/agents/Z.md:1: ~/morto/agente
+  ~/dev/b/.claude/agents/a-1.md:1: ~/morto/agente
+  ~/dev/b/.claude/agents/a1.md:1: ~/morto/agente
+  ~/dev/b/.claude/agents/b.md:1: ~/morto/agente
+  ~/dev/b/.claude/agents/á.md:1: ~/morto/agente
+  ~/dev/á/.claude/rules/r.md:1: ~/morto/regra
+--- Wikilink para nota inexistente
+  10.md:1: [[morto 10]]
+  9.md:1: [[morto 9]]
+  A/y.md:1: [[morto A/y]]
+  Abelha-b.md:1: [[morto Abelha-b]]
+  Zebra.md:1: [[morto Zebra]]
+  _solta.md:1: [[morto _solta]]
+  a b/x.md:1: [[morto a b/x]]
+  a-b.md:1: [[morto a-b]]
+  a.b.md:1: [[morto a.b]]
+  a.md:1: [[morto a]]
+  a/x.md:1: [[morto a/x]]
+  abelha.md:1: [[morto abelha]]
+  arvore 2.md:1: [[morto arvore 2]]
+  arvore-2.md:1: [[morto arvore-2]]
+  arvore.md:1: [[morto arvore]]
+  arvore10.md:1: [[morto arvore10]]
+  arvore2.md:1: [[morto arvore2]]
+  arvore_2.md:1: [[morto arvore_2]]
+  d.md:1: [[morto d]]
+  Árvore.md:1: [[morto Árvore]]
+  ábaco.md:1: [[morto ábaco]]
+  ç.md:1: [[morto ç]]
+--- Duas ADRs com o mesmo número
+  decisoes/0001-Z.md:1: o número já é de [[0001-B]]; o próximo livre é 0002
+  decisoes/0001-a-1.md:1: o número já é de [[0001-B]]; o próximo livre é 0003
+  decisoes/0001-a1.md:1: o número já é de [[0001-B]]; o próximo livre é 0004
+  decisoes/0001-b.md:1: o número já é de [[0001-B]]; o próximo livre é 0005
+  decisoes/0001-á.md:1: o número já é de [[0001-B]]; o próximo livre é 0006
+
+62 achado(s). São avisos: nada aqui impede o vault de funcionar.

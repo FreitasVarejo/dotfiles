@@ -1,0 +1,13 @@
+--- Caminho citado em contrato que não existe
+  ~/dev/horta/AGENTS.md:1: ~/morto/em-todas (+2 worktrees)
+  ~/dev/a-horta/AGENTS.md:2: ~/morto/so-na-um
+  ~/dev/horta/sub/CLAUDE.md:1: ~/morto/aninhado (+3 worktrees)
+  ~/dev/horta/AGENTS.md:2: ~/morto/so-no-principal (+1 worktrees)
+  ~/dev/horta/CLAUDE.local.md:1: ~/morto/local-do-principal
+  ~/dev/horta-dois/AGENTS.md:2: ~/morto/em-todas
+  ~/dev/horta-dois/AGENTS.md:3: ~/morto/so-na-dois
+  ~/dev/moinho/AGENTS.md:1: ~/morto/moinho
+  ~/dev/moinho-copia/AGENTS.md:1: ~/morto/moinho
+  ~/dev/rio-1/AGENTS.md:1: ~/morto/moinho (+1 worktrees)
+
+10 achado(s). São avisos: nada aqui impede o vault de funcionar.

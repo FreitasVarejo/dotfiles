@@ -1,0 +1,11 @@
+--- Caminho citado em contrato que não existe
+  ~/dev/farol/AGENTS.md:1: ~/morto/raiz (+1 worktrees)
+  ~/dev/farol/CLAUDE.md:1: ~/morto/raiz (+1 worktrees)
+  ~/dev/farol/sub/AGENTS.md:1: ~/morto/sub
+  ~/dev/moinho/.claude/rules/viva.md:1: ~/morto/regra-viva
+--- Wikilink para nota inexistente
+  outra/x.md:1: [[atalho]]
+  pasta/real.md:1: [[morto-na-real]]
+  pasta/real.md:1: [[pasta/atalho]]
+
+7 achado(s). São avisos: nada aqui impede o vault de funcionar.

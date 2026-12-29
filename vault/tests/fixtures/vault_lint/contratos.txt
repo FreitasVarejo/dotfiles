@@ -1,0 +1,30 @@
+--- Caminho citado em contrato que não existe
+  ~/ObsidianVault/AGENTS.md:1: ~/morto/v-agents
+  ~/ObsidianVault/CLAUDE.md:1: ~/morto/v-claude
+  ~/ObsidianVault/docs/agents/a.md:1: ~/morto/v-docs-a
+  ~/ObsidianVault/docs/agents/a.sync-conflict-20200101-000000-ABCDEFG.md:1: ~/morto/v-docs-conflito
+  ~/ObsidianVault/docs/agents/b.md:1: ~/morto/v-docs-b
+  ~/ObsidianVault/.trash/CLAUDE.md:1: ~/morto/v-lixo
+  ~/ObsidianVault/daily/AGENTS.md:1: ~/morto/v-daily
+  ~/ObsidianVault/projects/horta/AGENTS.md:1: ~/morto/v-aninhado
+  ~/ObsidianVault/projects/horta/a/b/c/d/CLAUDE.md:1: ~/morto/v-aninhado-fundo
+  ~/dotfiles/AGENTS.md:1: ~/morto/d-agents
+  ~/dotfiles/agents/instructions/CLAUDE.md:1: ~/morto/d-instr-claude (+1 worktrees)
+  ~/dotfiles/agents/instructions/a.md:1: ~/morto/d-instr-a
+  ~/dotfiles/agents/instructions/b.md:1: ~/morto/d-instr-b
+  ~/dotfiles/agents/instructions/rules/r.md:1: ~/morto/d-instr-regra
+  ~/dotfiles/.claude/rules/sub/funda/y.md:1: ~/morto/d-regra-funda
+  ~/dotfiles/.claude/rules/z.md:1: ~/morto/d-regra-z
+  ~/dotfiles/.claude/agents/ajudante.md:1: ~/morto/d-agente
+  ~/dotfiles/.claude/worktrees-antigas/AGENTS.md:1: ~/morto/d-quase-worktrees
+  ~/dotfiles/pacote/AGENTS.md:1: ~/morto/d-aninhado
+  ~/dev/build/AGENTS.md:1: ~/morto/build-raiz
+  ~/dev/fora-de-git/AGENTS.md:1: ~/morto/fora-de-git
+  ~/dev/fora-de-git/CLAUDE.local.md:1: ~/morto/fora-de-git-local
+  ~/dev/local/CLAUDE.local.md:1: ~/morto/local
+  ~/dev/mono/a/b/c/CLAUDE.md:1: ~/morto/mono-fundo
+  ~/dev/mono/apps/web/AGENTS.md:1: ~/morto/mono-web
+  ~/dev/so-regras/.claude/rules/r.md:1: ~/morto/so-regras
+  ~/projects/antigo/AGENTS.md:1: ~/morto/projects
+
+27 achado(s). São avisos: nada aqui impede o vault de funcionar.

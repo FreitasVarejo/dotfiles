@@ -1,0 +1,13 @@
+--- Caminho citado em contrato que não existe
+  ~/ObsidianVault/AGENTS.md:1: ~/morto/crlf-um
+  ~/ObsidianVault/AGENTS.md:5: ~/morto/crlf-dois
+  ~/ObsidianVault/CLAUDE.md:2: ~/morto/sem-quebra-final
+  ~/ObsidianVault/docs/agents/x.md:1: ~/morto/arquivo-seguinte
+--- ADR supersedido inteiro que continua vigente
+  lf.md:3: diz ser supersedida inteira por [[crlf]], mas segue 'status: vigente'
+--- Wikilink para nota inexistente
+  crlf.md:5: [[morto-crlf]]
+  link-final.md:1: [[morto-sem-quebra-final]]
+  so-cr.md:1: [[morto-na-linha-um]]
+
+8 achado(s). São avisos: nada aqui impede o vault de funcionar.

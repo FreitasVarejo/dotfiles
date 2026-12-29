@@ -1,0 +1,23 @@
+--- Caminho citado em contrato que não existe
+  ~/ObsidianVault/AGENTS.md:3: ~/morto/simples.md
+  ~/ObsidianVault/AGENTS.md:3: ~/morto/ponto.md
+  ~/ObsidianVault/AGENTS.md:3: ~/morto/varios.md
+  ~/ObsidianVault/AGENTS.md:4: ~/morto/barra/
+  ~/ObsidianVault/AGENTS.md:4: ~/morto/exclama!
+  ~/ObsidianVault/AGENTS.md:4: ~/morto/interroga?
+  ~/ObsidianVault/AGENTS.md:4: ~/morto/ponto./
+  ~/ObsidianVault/AGENTS.md:5: ~/morto/ação-è-ñ.md
+  ~/ObsidianVault/AGENTS.md:5: ~/morto/[a]
+  ~/ObsidianVault/AGENTS.md:5: ~/morto/a'b
+  ~/ObsidianVault/AGENTS.md:5: ~/morto/"c"
+  ~/ObsidianVault/AGENTS.md:5: ~/morto/d\e
+  ~/ObsidianVault/AGENTS.md:6: ~/vivo/partido
+  ~/ObsidianVault/AGENTS.md:6: ~/vivo/arquivo.md:12
+  ~/ObsidianVault/AGENTS.md:6: ~/Vivo
+  ~/ObsidianVault/AGENTS.md:10: ~/morto/crase-dupla
+  ~/ObsidianVault/AGENTS.md:12: ~/morto/nb sp
+  ~/ObsidianVault/AGENTS.md:13: ~/morto/linha-treze
+  ~/ObsidianVault/AGENTS.md:14: ~/morto/duas-vezes (+1 worktrees)
+  ~/ObsidianVault/AGENTS.md:15: ~/morto/duas-vezes
+
+20 achado(s). São avisos: nada aqui impede o vault de funcionar.
