@@ -41,10 +41,10 @@ relativo sob o destino, e copia o .meta.json vizinho. Nada muda na origem. O
 compacto que já tem a data da origem não é regravado.
 
 Ficam as linhas do dono, do assistente e do título da sessão. De cada uma:
-tipo, hora, sessão, modelo e tokens; o texto inteiro do dono e do assistente; o nome e a entrada de cada ferramenta (cada texto até
-{MAX_ENTRADA} caracteres); e, de cada resultado, o erro, o tamanho e os primeiros
-{MAX_RESULTADO} caracteres, mais as linhas com `{MARCA_DE_HOOK}`. Imagem e raciocínio
-saem. Sessão compactada não volta com `claude --resume` nem com `/rewind`.
+tipo, hora, sessão, modelo e tokens; o texto inteiro do dono e do assistente;
+o nome e a entrada de cada ferramenta (cada texto até {MAX_ENTRADA} caracteres);
+e, de cada resultado, o erro, o tamanho e os primeiros {MAX_RESULTADO} caracteres,
+mais as linhas com `{MARCA_DE_HOOK}`. Imagem e raciocínio saem. Sessão compactada não volta com `claude --resume` nem com `/rewind`.
 """
 
 
