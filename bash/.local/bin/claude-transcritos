@@ -40,11 +40,13 @@ Compacta cada *.jsonl da origem modificado há mais de N dias, no mesmo caminho
 relativo sob o destino, e copia o .meta.json vizinho. Nada muda na origem. O
 compacto que já tem a data da origem não é regravado.
 
-Ficam as linhas do dono, do assistente e do título da sessão. De cada uma:
-tipo, hora, sessão, modelo e tokens; o texto inteiro do dono e do assistente;
-o nome e a entrada de cada ferramenta (cada texto até {MAX_ENTRADA} caracteres);
-e, de cada resultado, o erro, o tamanho e os primeiros {MAX_RESULTADO} caracteres,
-mais as linhas com `{MARCA_DE_HOOK}`. Imagem e raciocínio saem. Sessão compactada não volta com `claude --resume` nem com `/rewind`.
+Ficam as linhas do dono, do assistente e do título da sessão, e o que o dono
+digitou com o Claude ocupado. De cada uma: tipo, hora, sessão, modelo e tokens;
+o texto inteiro do dono e do assistente; o nome e a entrada de cada ferramenta
+(cada texto até {MAX_ENTRADA} caracteres); e, de cada resultado, o erro, o tamanho
+e os primeiros {MAX_RESULTADO} caracteres, mais as linhas com `{MARCA_DE_HOOK}`.
+Imagem e raciocínio saem. Sessão compactada não volta com `claude --resume` nem
+com `/rewind`.
 """
 
 
@@ -114,8 +116,26 @@ def compacta_bloco(bloco):
     return None
 
 
+def fala_na_fila(d):
+    """O anexo curto do que o dono digitou com o Claude ocupado, que não vira linha
+    `user`; None para qualquer outra linha."""
+    anexo = d.get("attachment")
+    if d.get("type") != "attachment" or not isinstance(anexo, dict) or anexo.get("type") != "queued_command":
+        return None
+    origem = anexo.get("origin")
+    if not isinstance(origem, dict) or origem.get("kind") != "human":
+        return None
+    texto = anexo.get("prompt")
+    if isinstance(texto, list):
+        texto = [b for b in map(compacta_bloco, texto) if b is not None]
+    return {"type": "queued_command", "origin": {"kind": "human"}, "prompt": texto}
+
+
 def compacta_linha(d):
     novo = {k: v for k, v in d.items() if k in CHAVES_DA_LINHA}
+    anexo = fala_na_fila(d)
+    if anexo:
+        novo["attachment"] = anexo
     msg = novo.pop("message", None)
     if isinstance(msg, dict):
         msg = {k: v for k, v in msg.items() if k in CHAVES_DA_MENSAGEM}
@@ -145,7 +165,7 @@ def linhas_compactas(origem, ruins):
             if not isinstance(d, dict):
                 ruins[0] += 1
                 continue
-            if d.get("type") not in TIPOS_DE_LINHA:
+            if d.get("type") not in TIPOS_DE_LINHA and not fala_na_fila(d):
                 continue
             yield serializa(compacta_linha(d)) + b"\n"
 

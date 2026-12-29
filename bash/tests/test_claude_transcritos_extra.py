@@ -89,6 +89,37 @@ class ExtraTest(unittest.TestCase):
                      linha("user", "oi"), linha("assistant", []))
         self.assertEqual([d["type"] for d in self.compacta()], ["ai-title", "user", "assistant"])
 
+    def test_fala_do_dono_na_fila_fica_inteira_e_nao_vira_prompt(self):
+        texto = "pedido com o Claude ocupado, " + "comprido " * 400 + "FIM-DA-FILA"
+        imagem = {"type": "image", "source": {"type": "base64", "data": "DADO"}}
+        falado = {"type": "text", "text": "veja a tela"}
+
+        def anexo(**corpo):
+            return json.dumps({"type": "attachment", "timestamp": f"{DIA}T12:05:00.000Z",
+                               "rendered": "cópia", "attachment": corpo})
+
+        def fila(prompt, origem="human"):
+            return anexo(type="queued_command", origin={"kind": origem}, prompt=prompt, delivery_id="d")
+
+        self.escreve(
+            linha("user", "oi", promptId="p1"),
+            linha("assistant", [], 1, {"model": "claude-opus-5-5", "usage": {"output_tokens": 9}}),
+            fila(texto), fila([falado, imagem]),
+            fila("de outra sessão", "peer"), fila("aviso", "task-notification"),
+            anexo(type="queued_command", prompt="sem origem"),
+            anexo(type="environment", origin={"kind": "human"}, prompt="outro tipo"))
+        da_origem = {s: self.uso(s, self.origem, self.tmp / "vazio") for s in ("dias", "repertorio")}
+        anexos = [d for d in self.compacta() if d["type"] == "attachment"]
+        self.assertEqual([d["attachment"]["prompt"] for d in anexos], [texto, [falado]])
+        self.assertEqual(anexos[0], {
+            "type": "attachment", "timestamp": f"{DIA}T12:05:00.000Z",
+            "attachment": {"type": "queued_command", "origin": {"kind": "human"}, "prompt": texto},
+        })
+        for sub, saida in da_origem.items():
+            self.assertEqual(self.uso(sub, self.tmp / "vazio", self.destino), saida)
+        tabela = {p[0]: p[1:] for p in (l.split() for l in da_origem["dias"].splitlines()) if p}
+        self.assertEqual(tabela[DIA][tabela["dia"].index("prompts")], "1")
+
     def test_requisicao_sem_request_id_conta_uma_vez(self):
         msg = {"id": "msg_1", "model": "claude-opus-5-5",
                "usage": {"input_tokens": 1_000_000, "output_tokens": 1_000_000}}
