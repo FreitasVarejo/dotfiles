@@ -650,6 +650,14 @@ class HooksDoProjeto(unittest.TestCase):
         for ferramenta, matcher in nao:
             self.assertEqual(self.antes(hook(barra, matcher), ferramenta=ferramenta), {}, matcher)
 
+    def test_o_mesmo_comando_em_dois_grupos_roda_uma_vez(self):
+        conta = 'cat >/dev/null; echo x >> "$CLAUDE_PROJECT_DIR/contagem"'
+        self.assertEqual(self.antes(hook(conta), hook(conta, "Bash"), hook("exit 0")), {})
+        self.assertEqual((self.tmp / "contagem").read_text(), "x\n")
+        # o tempo menor de uma repetição não faz o hook estourar
+        lento = "sleep 2; exit 2"
+        self.assertIn("barra", self.antes(hook(lento, timeout=30), hook(lento, timeout=1)))
+
     def test_o_hook_que_falha_nao_barra(self):
         falhas = [hook("echo '{'"), hook("exit 1"), hook("/nao/existe"), hook("sleep 30", timeout=1),
                   hook("printf '\\377'"), {"hooks": 3}, 7, {"hooks": [{"type": "prompt", "prompt": "x"}]}]
@@ -699,6 +707,20 @@ class ProjetoNoPi(ComPi):
         (raiz / ".claude" / "skills" / "faz-do-projeto" / "SKILL.md").write_text(
             "---\nname: faz-do-projeto\ndescription: DESCRICAO-DA-SKILL\n---\ncorpo\n")
 
+    def local(self, settings=None):
+        """O `.claude/settings.local.json` do projeto; sem `settings`, um com deny, ask e hook."""
+        settings = settings or {
+            "permissions": {"deny": ["Bash(git clean*)"], "ask": ["Bash(echo local*)"]},
+            "hooks": {"PreToolUse": [hook(self.MARCA % "local", "Bash")]},
+        }
+        text = settings if isinstance(settings, str) else json.dumps(settings)
+        (self.proj / ".claude").mkdir(exist_ok=True)
+        (self.proj / ".claude" / "settings.local.json").write_text(text)
+
+    def do_local(self):
+        return self.chamada(("bash", {"command": "git clean -n"}), ("bash", {"command": "echo local"}),
+                            ("bash", {"command": "git reset --hard"}))
+
     def confia(self, resposta=True):
         self.agent.joinpath("confianca-claude.json").write_text(json.dumps({str(self.proj): resposta}))
 
@@ -715,6 +737,41 @@ class ProjetoNoPi(ComPi):
     def passos(self):
         return self.chamada(("bash", {"command": "git reset --hard"}), ("bash", {"command": "echo pergunta"}),
                             ("bash", {"command": "echo livre-$((1+1))"}))
+
+    def test_o_settings_local_soma_as_regras_e_os_hooks_dele(self):
+        self.local()
+        self.confia()
+        clean, pergunta, reset = self.do_local()
+        self.assertIn("Barrado pela regra Bash(git clean*) (.claude/settings.local.json do projeto)", clean)
+        self.assertIn("não há tela para perguntar", pergunta)
+        self.assertIn("(.claude/settings.local.json do projeto)", pergunta)
+        self.assertIn("Barrado pela regra Bash(git reset --hard*) (.claude/settings.json do projeto)", reset)
+        self.assertEqual(self.marcas(), ["rodou-local", "rodou-pre", "rodou-stop"])
+
+    def test_o_settings_local_sem_confianca_nao_entra(self):
+        self.local()
+        clean, pergunta, _ = self.do_local()
+        self.assertNotIn("Barrado", clean)
+        self.assertEqual(pergunta.strip(), "local")
+        self.assertEqual(self.marcas(), [])
+
+    def test_so_o_settings_local_ja_pede_confianca(self):
+        shutil.rmtree(self.proj / ".claude")
+        self.local()
+        dialogos, lido = self.conversa({"value": "Sim"})
+        self.assertEqual(len(dialogos), 1)
+        for parte in ("hooks", "PreToolUse", "deny e ask"):
+            self.assertIn(parte, dialogos[0]["title"])
+        self.assertNotIn("Barrado", lido)
+        self.assertEqual(self.marcas(), ["rodou-local"])
+
+    def test_o_settings_local_quebrado_pergunta_e_o_outro_segue_valendo(self):
+        self.local('{"SEGREDO-NO-ERRO": ')
+        self.confia()
+        reset, livre = self.chamada(("bash", {"command": "git reset --hard"}), ("bash", {"command": "echo livre"}))
+        self.assertIn("Barrado pela regra Bash(git reset --hard*)", reset)
+        self.assertIn(".claude/settings.local.json do projeto não se lê como settings", livre)
+        self.assertNotIn("SEGREDO-NO-ERRO", livre)
 
     def test_sem_confianca_nada_do_projeto_entra(self):
         for resposta in (None, False):
@@ -741,6 +798,21 @@ class ProjetoNoPi(ComPi):
         self.assertEqual(self.marcas(), ["rodou-pre", "rodou-stop"])
         for texto in ("DESCRICAO-DA-SKILL", "CONTEXTO-DA-PARTIDA", "CONTEXTO-DO-PROMPT"):
             self.assertIn(texto, self.enviado())
+
+    def test_o_worktree_le_o_settings_local_do_clone_principal(self):
+        self.local()
+        git(self.proj, "commit", "-q", "--allow-empty", "-m", "c")
+        worktree = self.tmp / "wt"
+        git(self.proj, "worktree", "add", "-q", str(worktree))
+        self.confia()
+        self.provedor.respostas = [("bash", {"command": "git clean -n"})]
+        self.pi("-p", "--no-session", "faça", cwd=worktree)
+        self.assertIn("Barrado pela regra Bash(git clean*) (.claude/settings.local.json do clone principal)",
+                      self.resultado(1))
+        # o hook que passa mostra que os do principal também rodam, com o worktree como pasta do projeto
+        self.provedor.respostas = [("bash", {"command": "echo livre"})]
+        self.pi("-p", "--no-session", "faça", cwd=worktree)
+        self.assertIn("rodou-local", self.marcas(worktree))
 
     def test_o_worktree_herda_e_le_o_proprio_claude(self):
         git(self.proj, "commit", "-q", "--allow-empty", "-m", "c")

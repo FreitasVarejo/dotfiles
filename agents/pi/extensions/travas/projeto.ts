@@ -1,26 +1,45 @@
 // O que o projeto traz e só entra em pasta confiável (`agents/pi/confianca.ts`): do `.claude/`, as skills, o
-// `permissions.deny` e o `permissions.ask` e os hooks do `.claude/settings.json`, lidos aqui da cópia de
-// trabalho (o `settings.local.json` não se lê); e os `@imports` de fora do repo, que a extensão `contexto`
-// leva. Não importa o pacote do pi, para o teste de `agents/tests/` carregar este
-// arquivo no Node: escreva só sintaxe que o Node apaga (sem enum nem parameter property) e importe com `.ts`.
+// `permissions.deny` e o `permissions.ask` e os hooks do `settings.json` e do `settings.local.json`, lidos aqui da
+// cópia de trabalho e, num worktree, também o local da raiz do clone principal, que é onde o Claude Code o lê; e os
+// `@imports` de fora do repo, que a extensão `contexto` leva. Não importa o pacote do pi, para o teste de
+// `agents/tests/` carregar este arquivo no Node: escreva só sintaxe que o Node apaga (sem enum nem parameter
+// property) e importe com `.ts`.
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { realOr } from "../../../comum/caminhos.ts"
 import { findProject } from "../../../comum/contexto.ts"
+import { trustKey } from "../../confianca.ts"
 import { outsideImports } from "../contexto/contexto.ts"
 import { denyRules, evaluate, settingsRules } from "./regras.ts"
 import type { RuleSet } from "./regras.ts"
 
 export type Project = {
   root: string
-  rules?: RuleSet
-  /** O campo `hooks` do `settings.json`, como está lá. */
+  /** Um conjunto por arquivo de settings que se leu, cada um com a sua origem. */
+  rules: RuleSet[]
+  /** Os `hooks` dos arquivos, evento a evento, na ordem em que eles entram. */
   hooks?: Record<string, unknown>
-  /** Por que o `settings.json` que existe não se confere. */
+  /** Por que um arquivo de settings que existe não se confere. */
   broken?: string
 }
 
-const SETTINGS = ".claude/settings.json do projeto"
+/**
+ * Os arquivos de settings do projeto e a origem de cada um. O local costuma ficar fora do git, então num worktree
+ * quem vale é o da raiz do clone principal, como no Claude Code; um que esteja no próprio worktree também se lê.
+ */
+function settingsFiles(root: string, cwd: string, home: string): { file: string; origin: string }[] {
+  const files = ["settings.json", "settings.local.json"].map((name) => ({
+    file: join(root, ".claude", name),
+    origin: ".claude/" + name + " do projeto",
+  }))
+  // A mesma conferência da confiança: um `.git` posto à mão não traz os settings de outro repo.
+  const main = trustKey(cwd)
+  if (main !== realOr(root) && realOr(join(main, ".claude")) !== realOr(join(home, ".claude"))) {
+    const origin = ".claude/settings.local.json do clone principal"
+    files.push({ file: join(main, ".claude", "settings.local.json"), origin })
+  }
+  return files
+}
 
 /** A raiz da cópia de trabalho, ou `undefined` quando o `.claude/` dela é o do próprio usuário. */
 function projectRoot(cwd: string, home: string): string | undefined {
@@ -40,18 +59,34 @@ function barred(path: string, cwd: string, home: string): boolean {
 export function loadProject(cwd: string, home: string): Project | undefined {
   const root = projectRoot(cwd, home)
   if (!root) return undefined
-  const file = join(root, ".claude", "settings.json")
-  if (!existsSync(file)) return { root }
-  if (barred(file, cwd, home)) return { root, broken: SETTINGS + " leva a um arquivo que o deny.json barra" }
-  try {
-    const data = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>
-    const rules = settingsRules(data, SETTINGS, root)
-    const hooks = data.hooks
-    const object = typeof hooks === "object" && hooks !== null && !Array.isArray(hooks)
-    return { root, rules, hooks: object ? (hooks as Record<string, unknown>) : undefined }
-  } catch {
-    // O erro do `JSON.parse` cita o conteúdo do arquivo: não se repassa.
-    return { root, broken: SETTINGS + " não se lê como settings do Claude Code" }
+  const rules: RuleSet[] = []
+  const hooks: Record<string, unknown[]> = {}
+  const broken: string[] = []
+  // O arquivo que não se confere não tira o que os outros dizem.
+  for (const { file, origin } of settingsFiles(root, cwd, home)) {
+    if (!existsSync(file)) continue
+    if (barred(file, cwd, home)) {
+      broken.push(origin + " leva a um arquivo que o deny.json barra")
+      continue
+    }
+    try {
+      const data = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>
+      rules.push(settingsRules(data, origin, root))
+      const own = data.hooks
+      if (typeof own !== "object" || own === null || Array.isArray(own)) continue
+      for (const [event, groups] of Object.entries(own)) {
+        if (Array.isArray(groups)) (hooks[event] ??= []).push(...groups)
+      }
+    } catch {
+      // O erro do `JSON.parse` cita o conteúdo do arquivo: não se repassa.
+      broken.push(origin + " não se lê como settings do Claude Code")
+    }
+  }
+  return {
+    root,
+    rules,
+    hooks: Object.keys(hooks).length > 0 ? hooks : undefined,
+    broken: broken.length > 0 ? broken.join("; ") : undefined,
   }
 }
 
@@ -77,10 +112,10 @@ export function needsTrust(cwd: string, home: string): string[] {
   const project = loadProject(cwd, home)
   if (project?.broken) found.push(project.broken)
   const events = Object.entries(project?.hooks ?? {})
-    .filter(([, groups]) => Array.isArray(groups) && groups.length > 0)
+    .filter(([, groups]) => (groups as unknown[]).length > 0)
     .map(([event]) => event)
   if (events.length > 0) found.push("hooks, que rodam comandos (" + events.join(", ") + ")")
-  if (project?.rules && project.rules.deny.length + project.rules.ask.length > 0) {
+  if (project?.rules.some((set) => set.deny.length + set.ask.length > 0)) {
     found.push("regras de permissão (deny e ask)")
   }
   const skills = projectSkills(cwd, home).map((dir) => dir.slice(dir.lastIndexOf("/") + 1))

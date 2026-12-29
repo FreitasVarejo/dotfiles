@@ -1,4 +1,5 @@
-"""Os hooks do `.claude/settings.json` de um projeto confiado, no protocolo de hooks do Claude Code.
+"""Os hooks dos settings do `.claude/` de um projeto confiado, no protocolo de hooks do Claude Code. O mesmo comando
+declarado mais de uma vez para um evento roda uma vez, como lá, com o maior dos tempos dele.
 
 O `adaptador.py` carrega este módulo quando o pedido traz `"projeto": {"raiz", "hooks"}`. Cada hook `command`
 recebe no stdin o mesmo JSON das travas, com `CLAUDE_PROJECT_DIR` no ambiente, e responde como no Claude Code:
@@ -77,7 +78,10 @@ def dispatch(miolo, event, session, calls, spec, root, extra):
         payload.update(extra)
         if tool_name:
             payload.update(tool_name=tool_name, tool_input=tool_input)
+        unique = {}
         for command, timeout in commands(spec, event, tool_name or extra.get("source") or ""):
+            unique[command] = max(timeout, unique.get(command, 0))
+        for command, timeout in unique.items():
             try:
                 code, out, err = miolo.execute(command, timeout, payload, env)
             except (OSError, ValueError, subprocess.SubprocessError):

@@ -18,7 +18,7 @@
 // - O `SessionStart` do projeto roda antes do primeiro `UserPromptSubmit` (e de novo depois de compactar), e o que
 //   os dois dizem chega ao modelo pelo `before_agent_start`.
 // - As regras do projeto se somam às do `deny.json`, e os hooks dele rodam depois das travas. Sem conseguir ler
-//   o `.claude/settings.json` de uma pasta confiável, o que as regras alcançam passa a perguntar.
+//   um arquivo de settings de uma pasta confiável, o que as regras alcançam passa a perguntar.
 //
 // A API vem de docs/extensions.md do pi (`tool_call`, `tool_result`, `input`, `session_start`,
 // `resources_discover`, `before_agent_start`, `agent_before_settle`, `agent_settled`, `ctx.hasUI`,
@@ -113,8 +113,7 @@ export default function (pi: ExtensionAPI) {
       // Sem a lista do que pergunta, só o shell fica sem resposta: é nele que ela pergunta.
       if (tool === "bash") throw error
     }
-    const own = current(cwd)?.rules
-    if (own) sets.push(own)
+    sets.push(...(current(cwd)?.rules ?? []))
     return sets
   }
 
