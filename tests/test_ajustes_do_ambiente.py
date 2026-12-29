@@ -186,12 +186,12 @@ class ConfigDoYazi(ComTmp):
         return cwd_file.exists()
 
     @unittest.skipUnless(YAZI, "yazi não instalado")
-    def test_q_sai_sem_mudar_de_diretorio(self):
-        self.assertFalse(self.sair_do_yazi_com("q"), "q gravou o --cwd-file")
+    def test_q_sai_e_muda_para_o_diretorio_atual(self):
+        self.assertTrue(self.sair_do_yazi_com("q"), "q não gravou o --cwd-file")
 
     @unittest.skipUnless(YAZI, "yazi não instalado")
-    def test_Q_sai_e_muda_para_o_diretorio_atual(self):
-        self.assertTrue(self.sair_do_yazi_com("Q"), "Q não gravou o --cwd-file")
+    def test_Q_sai_sem_mudar_de_diretorio(self):
+        self.assertFalse(self.sair_do_yazi_com("Q"), "Q gravou o --cwd-file")
 
 
 @unittest.skipUnless(STOW, "stow não instalado")
