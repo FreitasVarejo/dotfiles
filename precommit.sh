@@ -10,8 +10,8 @@
 #   lua    *.lua                            -> luac -p
 #   python *.py ou shebang python            -> ast.parse (só sintaxe, sem __pycache__)
 #   segredo todo arquivo da lista            -> gitleaks dir --redact
-#   tmux   tmux/tmux.conf                   -> source-file -n num socket privado
-#   nvim   config real                      -> nvim --headless +checkhealth
+#   tmux   tmux/*.conf                      -> source-file -n num socket privado
+#   nvim   nvim/ desta árvore, numa cópia   -> nvim --headless +checkhealth
 #
 # Ferramenta ausente é aviso, não falha: o portão não depende de quem
 # instalou o quê.
@@ -43,10 +43,13 @@ ALL_FILES=()
 SHELL_FILES=()
 LUA_FILES=()
 PY_FILES=()
+TMUX_FILES=()
 while IFS= read -r f; do
   [[ -f "$f" ]] || continue
   ALL_FILES+=("$f")
-  if [[ "$f" == *.lua ]]; then
+  if [[ "$f" == tmux/*.conf ]]; then
+    TMUX_FILES+=("$f")
+  elif [[ "$f" == *.lua ]]; then
     LUA_FILES+=("$f")
   elif [[ "$f" == *.sh ]] || head -n1 "$f" 2>/dev/null | grep -qE '^#!.*[/ ](ba)?sh\b'; then
     SHELL_FILES+=("$f")
@@ -54,8 +57,6 @@ while IFS= read -r f; do
     PY_FILES+=("$f")
   fi
 done < <(git ls-files --cached --others --exclude-standard | sort -u)
-
-TMUX_CONF="tmux/tmux.conf"
 
 if [[ "$LIST_ONLY" == true ]]; then
   echo "## shell (${#SHELL_FILES[@]})"
@@ -66,10 +67,10 @@ if [[ "$LIST_ONLY" == true ]]; then
   printf '  %s\n' "${PY_FILES[@]}"
   echo "## segredo (${#ALL_FILES[@]})"
   echo "  todo arquivo versionado ou novo não ignorado (gitleaks)"
-  echo "## tmux"
-  echo "  $TMUX_CONF"
+  echo "## tmux (${#TMUX_FILES[@]})"
+  printf '  %s\n' "${TMUX_FILES[@]}"
   echo "## nvim"
-  echo "  config carregada de ~/.config/nvim (checkhealth)"
+  echo "  nvim/ desta árvore, copiada para um temporário (checkhealth)"
   exit 0
 fi
 
@@ -125,31 +126,60 @@ for f in sys.argv[1:]:
   fi
 fi
 
-if have tmux tmux; then
+if ((${#TMUX_FILES[@]})) && have tmux tmux; then
   # Socket privado e -n (só parse): não toca no servidor do usuário.
+  # Um source-file por arquivo: com -n, o tmux não abre o que o tmux.conf inclui.
   # O tmux imprime o erro de parse e mesmo assim sai 0 — o sinal é a saída.
-  TMUX_OUT=$(command tmux -L "precommit-$$" -f /dev/null start-server \; \
-    source-file -n "$TMUX_CONF" \; kill-server 2>&1)
-  TMUX_RC=$?
-  # kill-server não apaga o socket; sem isto, cada rodada deixa um arquivo.
-  rm -f "${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/precommit-$$"
-  if [[ $TMUX_RC -eq 0 && -z "$TMUX_OUT" ]]; then
-    log_success "tmux: $TMUX_CONF"
-  else
+  TMUX_FALHAS=0
+  for i in "${!TMUX_FILES[@]}"; do
+    f=${TMUX_FILES[i]}
+    TMUX_SOCKET="precommit-$$-$i"
+    TMUX_OUT=$(command tmux -L "$TMUX_SOCKET" -f /dev/null start-server \; \
+      source-file -n "$f" \; kill-server 2>&1)
+    TMUX_RC=$?
+    # kill-server não apaga o socket; sem isto, cada rodada deixa um arquivo.
+    rm -f "${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$TMUX_SOCKET"
+    [[ $TMUX_RC -eq 0 && -z "$TMUX_OUT" ]] && continue
     echo "$TMUX_OUT"
-    log_error "tmux: $TMUX_CONF não parseia"
+    log_error "tmux: $f não parseia"
     fail_check
-  fi
+    TMUX_FALHAS=$((TMUX_FALHAS + 1))
+  done
+  ((TMUX_FALHAS)) || log_success "tmux: ${#TMUX_FILES[@]} arquivos"
 fi
 
+# Lista em $XDG_CONFIG_HOME/ausentes os plugins sem os quais a config não sobe:
+# os de partida (lazy = false) e o LazyVim, cujo lazy = false vem de dentro dele.
+NVIM_AUSENTES='lua local c, t = package.loaded["lazy.core.config"], {} for n, p in pairs(c and c.plugins or {}) do if not p._.installed and (p.lazy == false or n == "LazyVim") then t[#t + 1] = n end end vim.fn.writefile({ table.concat(t, " ") }, vim.env.XDG_CONFIG_HOME .. "/ausentes")'
+
 if have nvim nvim; then
-  NVIM_OUT=$(nvim --headless "+checkhealth" +qa 2>&1)
-  if [[ $? -eq 0 && "$NVIM_OUT" != *"Error"* ]]; then
-    log_success "nvim: config carrega"
-  else
-    echo "$NVIM_OUT"
-    log_error "nvim: erro ao carregar a config"
+  NVIM_LAZY="${XDG_DATA_HOME:-$HOME/.local/share}/nvim/lazy/lazy.nvim"
+  if [[ ! -e "$NVIM_LAZY" ]]; then
+    log_warn "nvim: sem lazy.nvim em $NVIM_LAZY: etapa pulada (carregar a config o clonaria). Sugestão: ./setup.sh"
+  elif ! { NVIM_TMP=$(mktemp -d) && trap 'rm -rf "${SCAN_DIR:-}" "$NVIM_TMP"' EXIT && cp -RL nvim "$NVIM_TMP/nvim"; }; then
+    log_error "nvim: não deu para copiar nvim/ para um temporário"
     fail_check
+  else
+    # A config é a da árvore, numa cópia: o lazy e o LazyVim escrevem no
+    # diretório dela (lazy-lock.json, lazyvim.json), que não pode ser a árvore nem
+    # o ~/.config. Os plugins são os instalados, e nenhum é instalado aqui
+    # (NVIM_NO_PLUGIN_INSTALL, lido em nvim/lua/config/lazy.lua).
+    NVIM_OUT=$(XDG_CONFIG_HOME="$NVIM_TMP" XDG_STATE_HOME="$NVIM_TMP/state" \
+      XDG_CACHE_HOME="$NVIM_TMP/cache" NVIM_APPNAME=nvim NVIM_NO_PLUGIN_INSTALL=1 \
+      nvim --headless "+checkhealth" "+$NVIM_AUSENTES" +qa 2>&1 </dev/null)
+    NVIM_RC=$?
+    NVIM_OUT=${NVIM_OUT//"$NVIM_TMP/nvim"/"$DOTFILES_DIR/nvim"}
+    NVIM_FALTAM=$(cat "$NVIM_TMP/ausentes" 2>/dev/null)
+    if [[ $NVIM_RC -eq 0 && "$NVIM_OUT" != *"Error"* ]]; then
+      log_success "nvim: a config de nvim/ carrega"
+    elif [[ -n "$NVIM_FALTAM" ]]; then
+      echo "$NVIM_OUT"
+      log_warn "nvim: etapa sem veredito, plugins não instalados: $NVIM_FALTAM. Sugestão: ./setup.sh"
+    else
+      echo "$NVIM_OUT"
+      log_error "nvim: erro ao carregar a config de nvim/"
+      fail_check
+    fi
   fi
 fi
 

@@ -16,6 +16,8 @@ vim.opt.rtp:prepend(lazypath)
 
 require("lazy").setup({
   rocks = { enabled = false },
+  -- ~/dotfiles/precommit.sh loads this config to check it, and must not install anything.
+  install = { missing = vim.env.NVIM_NO_PLUGIN_INSTALL == nil },
   spec = {
     { "LazyVim/LazyVim", import = "lazyvim.plugins" },
     { import = "plugins" },
