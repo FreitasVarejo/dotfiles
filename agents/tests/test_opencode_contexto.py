@@ -400,6 +400,49 @@ class ClaudeMd(Base):
         self.assertNotIn("SO NO PRINCIPAL", entry["value"])
 
 
+class Subpasta(Base):
+    """O `CLAUDE.md` de subpasta, que o arquivo tocado traz."""
+
+    def setUp(self):
+        super().setUp()
+        self.write("proj/.git/HEAD", "x")
+        self.write("proj/AGENTS.md", "AGENTS-DA-RAIZ\n")
+        self.write("proj/back/AGENTS.md", "AGENTS-DO-BACK\n")
+        self.write("proj/back/CLAUDE.md", "BACK-TEXTO\n\n@AGENTS.md\n\n@../AGENTS.md\n")
+        self.write("proj/back/x.py", "x\n")
+        self.write("proj/outro/.git/HEAD", "x")
+        self.write("proj/outro/CLAUDE.md", "OUTRO-TEXTO\n")
+        self.write("proj/outro/x.py", "x\n")
+
+    def entradas(self, tool, path, ja=()):
+        return self.js("console.log(JSON.stringify(m.folderEntries(%s, home, %s, {path: %s}, new Set(%s))))" % (
+            json.dumps(str(self.home / "proj")), json.dumps(tool), json.dumps(path),
+            json.dumps([str(self.home / rel) for rel in ja])))
+
+    def test_o_write_traz_o_import_do_agents_da_pasta_e_o_read_que_o_opencode_le_nao(self):
+        (escrito,) = self.entradas("write", "back/x.py")
+        self.assertIn("BACK-TEXTO", escrito["value"])
+        self.assertIn("AGENTS-DO-BACK", escrito["value"])
+        self.assertNotIn("AGENTS-DA-RAIZ", escrito["value"])
+        self.assertRegex(escrito["key"], KEY)
+        (lido,) = self.entradas("read", "back/x.py")
+        self.assertIn("BACK-TEXTO", lido["value"])
+        self.assertNotIn("AGENTS-DO-BACK", lido["value"])
+
+    def test_outro_repo_abaixo_da_sessao_nao_entra(self):
+        self.assertEqual(self.entradas("read", "outro/x.py"), [])
+
+    def test_o_que_ja_esta_no_contexto_nao_volta(self):
+        self.assertEqual(self.entradas("edit", "back/x.py", ja=["proj/back/CLAUDE.md"]), [])
+
+    def test_pastas_de_nomes_que_dariam_a_mesma_chave_ficam_distintas(self):
+        for pasta in ("a-b/c", "a/b-c"):
+            self.write("proj/%s/CLAUDE.md" % pasta, "DE %s\n" % pasta)
+            self.write("proj/%s/x.py" % pasta, "x\n")
+        chaves = [self.entradas("read", "%s/x.py" % pasta)[0]["key"] for pasta in ("a-b/c", "a/b-c")]
+        self.assertEqual(len(set(chaves)), 2, chaves)
+
+
 class Ganchos(Base):
     """`server.ts` com um `ctx` falso: o que cada gancho põe, e quando."""
 
@@ -476,6 +519,64 @@ class Ganchos(Base):
             % ((json.dumps(done),) * 4),
         )
         self.assertEqual(puts, [{"session": "s1", "key": "regra-bash"}])
+
+    def test_tocar_um_arquivo_de_subpasta_poe_o_claude_md_dela_uma_vez_e_o_shell_nao(self):
+        self.write("proj/back/CLAUDE.md", "do back\n")
+        self.write("proj/back/x.py", "")
+        done = json.dumps({"status": "completed", "sessionID": "s1"})
+        puts = self.run_plugin(
+            self.home / "proj",
+            """
+            await hooks["session.prompt"]({ sessionID: "s1" })
+            await hooks["tool.execute.after"]({ ...%s, tool: "shell", input: { command: "cat back/x.py" } })
+            await hooks["tool.execute.after"]({ ...%s, tool: "read", input: { path: "back/x.py" } })
+            await hooks["tool.execute.after"]({ ...%s, tool: "edit", input: { path: "back/x.py" } })
+            """
+            % (done, done, done),
+        )
+        chaves = [p["key"] for p in puts]
+        self.assertEqual(chaves[:2], ["memoria", "claude-md-proj"])
+        self.assertEqual(len(chaves), 3)
+        self.assertTrue(chaves[2].startswith("sub-claude-md-back-"), chaves)
+
+    def test_o_agents_md_que_o_read_carregou_nao_volta_no_edit_seguinte(self):
+        self.write("proj/back/CLAUDE.md", "@AGENTS.md\n")
+        self.write("proj/back/AGENTS.md", "AGENTS-DO-BACK\n")
+        self.write("proj/back/x.py", "")
+        done = json.dumps({"status": "completed", "sessionID": "s1"})
+        for lido in ("back/x.py", "back"):
+            with self.subTest(lido=lido):
+                puts = self.run_plugin(
+                    self.home / "proj",
+                    """
+                    await hooks["tool.execute.after"]({ ...%s, tool: "read", input: { path: %s } })
+                    await hooks["tool.execute.after"]({ ...%s, tool: "edit", input: { path: "back/x.py" } })
+                    """
+                    % (done, json.dumps(lido), done),
+                )
+                self.assertEqual(puts, [])
+
+    def test_um_edit_que_termina_junto_do_read_nao_repete_o_agents_md(self):
+        self.write("proj/back/CLAUDE.md", "@AGENTS.md\n")
+        self.write("proj/back/AGENTS.md", "AGENTS-DO-BACK\n")
+        self.write("proj/back/x.sh", "")
+        done = json.dumps({"status": "completed", "sessionID": "s1"})
+        # O `put` da regra do `read` ainda não voltou quando o `edit` termina.
+        puts = self.run_plugin(
+            self.home / "proj",
+            """
+            ctx.session.instructions.entry.put = async (x) => {
+              await new Promise((r) => setTimeout(r, 50))
+              puts.push(x)
+            }
+            await Promise.all([
+              hooks["tool.execute.after"]({ ...%s, tool: "read", input: { path: "back/x.sh" } }),
+              hooks["tool.execute.after"]({ ...%s, tool: "edit", input: { path: "back/x.sh" } }),
+            ])
+            """
+            % (done, done),
+        )
+        self.assertEqual([p["key"] for p in puts], ["regra-bash"])
 
     def test_ferramenta_que_falhou_nao_traz_regra(self):
         puts = self.run_plugin(

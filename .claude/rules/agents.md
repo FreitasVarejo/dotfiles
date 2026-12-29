@@ -82,7 +82,8 @@ the repo declares; whatever the machine added stays.
   the source of the installed version (`~/dotfiles/agents/opencode/plugins/apelidos/tui.tsx`
   says where). `plugins/contexto/` is the server plugin that brings Claude Code's context
   to OpenCode (its header says what); the logic is in `comum/contexto.ts` and its `contexto.ts`
-  holds only what is OpenCode's, free of the OpenCode package so
+  holds only what is OpenCode's (the subfolder `CLAUDE.md` comes only from the session's repo: there is
+  no trust to ask there), free of the OpenCode package so
   `~/dotfiles/agents/tests/test_opencode_contexto.py` runs it under Node.
   `plugins/travas/` is the server plugin that runs `travas/` in OpenCode: `server.ts` is only
   glue and `adaptador.py` translates the OpenCode event into Claude Code's hook JSON, hands it

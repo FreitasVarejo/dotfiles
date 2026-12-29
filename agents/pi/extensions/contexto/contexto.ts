@@ -204,7 +204,7 @@ export function folderDocs(
   const touched = touchedPaths(tool, input).map((path) => onDisk(path, home))
   if (touched.length === 0) return []
   const session = realOr(repoOf(cwd, cwd))
-  return nestedClaudeMd(cwd, home, touched, inContext, trusted).map(({ file, value, repo }) => ({
+  return nestedClaudeMd(cwd, home, touched, inContext, { trusted }).map(({ file, value, repo }) => ({
     file,
     text: value,
     outra: realOr(repo) !== session,

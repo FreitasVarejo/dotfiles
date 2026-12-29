@@ -40,7 +40,7 @@ export function readText(file: string): string | undefined {
   }
 }
 
-function isDir(path: string): boolean {
+export function isDir(path: string): boolean {
   try {
     return statSync(path).isDirectory()
   } catch {
@@ -492,20 +492,21 @@ export type Nested = Entry & {
 /**
  * Os `CLAUDE.md` e `CLAUDE.local.md` das pastas entre a da sessão e a de cada arquivo tocado, como o Claude Code os
  * carrega. `native` é o que já está no contexto: não se traz de novo. Com `trusted`, o que sai do repo de um deles,
- * por `@import` ou por link, só entra se aquele repo for confiável.
+ * por `@import` ou por link, só entra se aquele repo for confiável. Com `only`, só as pastas desse repo.
  */
 export function nestedClaudeMd(
   cwd: string,
   home: string,
   touched: string[],
   native: ReadonlySet<string> = new Set(),
-  trusted?: (repo: string) => boolean,
+  { trusted, only }: { trusted?: (repo: string) => boolean; only?: string } = {},
 ): Nested[] {
   const start = realOr(cwd)
   const seen = new Set(native)
   const found: Nested[] = []
   for (const dir of foldersBelow(cwd, touched)) {
     const repo = repoOf(dir, start)
+    if (only !== undefined && realOr(repo) !== realOr(only)) continue
     const sure = trusted?.(repo)
     const where = relative(start, dir)
     // Sem o resumo, `a-b/c` e `a/b-c` dariam a mesma chave.
