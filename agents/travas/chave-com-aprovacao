@@ -14,11 +14,12 @@ só JSON:
 
 Não é muro técnico (o agente lê um `.env` do pi01 do mesmo jeito): é consentimento por uso.
 
-Os dois se procuram no texto inteiro e descem no que roda em outro shell: o comando remoto do
-`ssh` (o que vem depois do host) e o argumento de `bash -c` / `sh -c`. A citação também se procura
-em cada palavra já sem aspas, e aspas sem fechar não escondem a citação: o texto inteiro vale mesmo
-quando o shell recusaria o comando. Quebra de comandos, redirecionamentos e prefixos vêm do `comando.py`
-(ao lado desta trava); o alvo de um redirecionamento e os prefixos também entram na busca pela citação.
+A citação se procura no texto inteiro, e o `chaves`, nos comandos que o texto roda; os dois descem
+no que roda em outro shell: o comando remoto do `ssh` (o que vem depois do host) e o argumento de
+`bash -c` / `sh -c`. A citação também se procura em cada palavra já sem aspas, e aspas sem fechar não
+a escondem: o texto inteiro vale mesmo quando o shell recusaria o comando. O que é comando, e os
+redirecionamentos e prefixos de cada um, vêm do `comando.py` (ao lado desta trava); o alvo de um
+redirecionamento e os prefixos também entram na busca pela citação.
 
 Entrada: o JSON do hook no stdin. Saída: nada (deixa seguir) ou o JSON de `permissionDecision: ask`.
 """

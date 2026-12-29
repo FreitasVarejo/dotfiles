@@ -186,5 +186,68 @@ class Pasta(unittest.TestCase):
         self.assertEqual(self.cwds("cd a")[0], ("cd", str(self.home)))
 
 
+class OQueOShellNaoRoda(Leitor):
+    def test_comentario(self):
+        self.check("# rm a\nrm b # rm c\nrm d", [["rm", "b"], ["rm", "d"]])
+        self.check("echo a#b; echo \\ #c; echo '# d' \\# e",
+                   [["echo", "a#b"], ["echo", " #c"], ["echo", "# d", "#", "e"]])
+
+    def test_heredoc_e_dado_salvo_o_que_um_shell_le(self):
+        self.check("cat <<E\nit's\nrm a\nE\nrm b", [["cat"], ["rm", "b"]])
+        self.check("bash <<E\n# nota\nrm a\nE", [["bash"], ["rm", "a"]])
+        self.check("cat <<E\n$(rm a)\nE", [["cat"], ["rm", "a"]])
+        self.check("cat <<'E'\n$(rm a)\nE", [["cat"]])
+
+    def test_continuacao_de_linha(self):
+        self.check("rm \\\n  a", [["rm", "a"]])
+
+
+class Substituicao(Leitor):
+    def test_entre_aspas_duplas_sai_como_comando(self):
+        self.check('echo "a $(rm b) c" `d`', [["echo", "a $() c"], ["rm", "b"], ["d"]])
+
+    def test_solta_some_e_entre_aspas_deixa_a_marca(self):
+        self.check('rm a$(x)b $(y) "$(z)"', [["rm", "ab", "$()"], ["x"], ["y"], ["z"]])
+
+    def test_na_pasta_do_comando_que_a_contem_e_o_cd_dela_nao_sai(self):
+        cmds = comando.simple_commands("cd /a; echo $(cd /b; rm x) y; rm z", "/")
+        self.assertEqual([(c.words[0], c.cwd) for c in cmds],
+                         [("cd", "/"), ("echo", "/a"), ("cd", "/a"), ("rm", "/b"), ("rm", "/a")])
+
+
+class PalavrasDoShell(Leitor):
+    def test_saem_das_palavras(self):
+        self.check("if a; then ! b; elif c; then { d; }; fi", [["a"], ["b"], ["c"], ["d"], ["}"], ["fi"]])
+        self.check("for t in x; do sudo rm $t; done", [["for", "t", "in", "x"], ["rm", "$t"], ["done"]])
+        self.check("function f { a; }; coproc N { b; }", [["a"], ["}"], ["b"], ["}"]])
+
+
+class Torto(Leitor):
+    def test_os_comandos_de_antes_saem_e_o_trecho_torto_nao(self):
+        for torto in ("echo 'x", 'echo "x', "echo $(rm b", "echo `rm b", 'echo "$(rm b', "b $(", "# n\nb 'x",
+                      "cat <<E\nit's\nE\nb 'x"):
+            with self.subTest(torto=torto):
+                words = self.words("rm a\n" + torto)
+                self.assertEqual(words[0], ["rm", "a"])
+                self.assertNotIn("b", [w[0] for w in words])
+                self.assertNotIn(["rm", "b"], words)
+
+    def test_o_heredoc_torto_nao_para_o_que_vem_depois(self):
+        self.check("bash <<E\nrm a\necho 'x\nE\nrm b", [["bash"], ["rm", "a"], ["rm", "b"]])
+        self.check("cat <<E\n$(\nE\nrm b", [["cat"], ["rm", "b"]])
+
+    def test_aninhamento_fundo_nao_levanta(self):
+        for fundo in ("$(" * 2000 + ")" * 2000, "$(" * 2000, "$((" * 2000):
+            with self.subTest(fundo=fundo[:6]):
+                self.assertEqual(self.words("rm a; echo " + fundo)[0], ["rm", "a"])
+
+    def test_caractere_de_controle_nao_levanta_nem_esconde(self):
+        self.check("echo \x029\x02 \x05; cd \x00; rm a",
+                   [["echo", "\ufffd9\ufffd", "\ufffd"], ["cd", "\ufffd"], ["rm", "a"]])
+
+    def test_quebra_de_linha_entre_aspas_fica_na_palavra(self):
+        self.check("ssh h '# n\nchaves x'", [["ssh", "h", "# n\nchaves x"]])
+
+
 if __name__ == "__main__":
     unittest.main()
