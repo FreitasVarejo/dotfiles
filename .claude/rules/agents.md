@@ -155,7 +155,8 @@ the repo declares; whatever the machine added stays.
   holds the processes and `agentes.ts` turns a definition of `subagents/`, or of a trusted project's
   `.claude/agents`, into the child's arguments, both free of the pi package; `vigia.py` keeps any child
   from outliving the session; `painel.ts` feeds the panel to `statusline/claude-subagent-statusline`, and
-  `index.ts` is glue: `~/dotfiles/agents/tests/test_pi_subagentes.py`, with the fake
+  `index.ts` is glue, which another extension reaches through `pedir.ts`:
+  `~/dotfiles/agents/tests/test_pi_subagentes.py`, with the fake
   `pi` of `tests/pi_rpc_falso.py`. What a `pi` that is a subagent does differently it learns from
   `pi/subagente.ts`, never from the variables themselves.
   `pi/saida.ts` wraps long lines before pi truncates a tool's output.

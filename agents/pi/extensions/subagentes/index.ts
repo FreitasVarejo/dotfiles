@@ -12,6 +12,8 @@
 // Os agentes são os de `agentes.ts`, lidos uma vez por sessão (e de novo quando a pasta passa a ser confiável); a
 // lista deles vai no prompt de sistema.
 //
+// Outra extensão lança um subagente por `pedir.ts`.
+//
 // O painel abaixo do prompt é o de `painel.ts`: uma linha por subagente, enquanto ele trabalha.
 //
 // Um subagente não lança outro: nele a extensão não registra nada.
@@ -30,6 +32,7 @@ import { ENV_HOOKS, ENV_PAI, ENV_SEM_TELA, subagente } from "../../subagente.ts"
 import { argumentos, barrado, carregar, catalogo, mapaDeModelos, type Definicao, type Parse } from "./agentes.ts"
 import { Central, type Agente, type Dialogo, type Resposta, type Resultado } from "./lancador.ts"
 import { corta, Painel } from "./painel.ts"
+import { EVENTO, type Envelope } from "./pedir.ts"
 
 /** O `pi` desta sessão, para o subagente ser da mesma instalação e versão. */
 function comandoDoPi(): string[] {
@@ -119,7 +122,13 @@ export default function (pi: ExtensionAPI) {
   }
 
   /** Lança o agente `nome`, ou um `pi` sem agente, que só quem chama por código alcança. */
-  const lancar = (ctx: ExtensionContext, nome: string | undefined, descricao: string, tarefa: string) => {
+  const lancar = (
+    ctx: ExtensionContext,
+    nome: string | undefined,
+    descricao: string,
+    tarefa: string,
+    troca: { modelo?: string; esforco?: string } = {},
+  ) => {
     const sessao = {
       modelo: ctx.model ? ctx.model.provider + "/" + ctx.model.id : undefined,
       esforco: pi.getThinkingLevel(),
@@ -133,6 +142,7 @@ export default function (pi: ExtensionAPI) {
       if (!achado) throw new Error("não há agente " + nome + " (há: " + [...agentesDe(ctx).keys()].join(", ") + ")")
       def = achado
     }
+    def = { ...def, modelo: troca.modelo ?? def.modelo, esforco: troca.esforco ?? def.esforco }
     const pedido = argumentos(def, sessao, ctx.cwd)
     if (ctx.hasUI) for (const aviso of pedido.avisos) ctx.ui.notify(aviso, "warning")
     return daSessao().lancar({
@@ -173,19 +183,25 @@ export default function (pi: ExtensionAPI) {
     })
   }
 
-  /** Espera a rodada, e o Esc a para. */
-  const esperar = async (agente: Agente, sinal: AbortSignal | undefined) => {
+  /** O fim da rodada atual; o sinal que aborta a para. */
+  const aguardar = async (agente: Agente, sinal: AbortSignal | undefined): Promise<Resultado> => {
+    const fim = agente.fim
+    lidas.add(fim)
     const parar = () => central?.interromper(agente.id)
     if (sinal?.aborted) parar()
     sinal?.addEventListener("abort", parar, { once: true })
-    lidas.add(agente.fim)
     try {
-      const resultado = await agente.fim
-      const texto = relatorio(agente, resultado) + "\n\n[subagente " + agente.id + ": `send_message` continua a conversa]"
-      return { content: [{ type: "text" as const, text: texto }], details: { id: agente.id }, isError: !!resultado.erro }
+      return await fim
     } finally {
       sinal?.removeEventListener("abort", parar)
     }
+  }
+
+  /** Espera a rodada, e o Esc a para. */
+  const esperar = async (agente: Agente, sinal: AbortSignal | undefined) => {
+    const resultado = await aguardar(agente, sinal)
+    const texto = relatorio(agente, resultado) + "\n\n[subagente " + agente.id + ": `send_message` continua a conversa]"
+    return { content: [{ type: "text" as const, text: texto }], details: { id: agente.id }, isError: !!resultado.erro }
   }
 
   const noFundo = (agente: Agente, verbo: string) => {
@@ -247,6 +263,18 @@ export default function (pi: ExtensionAPI) {
     tela = ctx
     lidos = undefined
     emSegundoPlano.clear()
+  })
+
+  pi.events.on(EVENTO, (dados) => {
+    const { pedido, responde } = dados as Envelope<ExtensionContext>
+    // O barramento só anota o que um ouvinte lança: a recusa volta a quem pediu.
+    try {
+      const { ctx, agente: nome, descricao, tarefa, modelo, esforco } = pedido
+      tela = ctx
+      responde(aguardar(lancar(ctx, nome, descricao, tarefa, { modelo, esforco }), pedido.sinal))
+    } catch (error) {
+      responde(Promise.reject(error))
+    }
   })
 
   pi.on("before_agent_start", (event, ctx) => {

@@ -471,6 +471,18 @@ console.log(JSON.stringify(casos.map(([fim, w]) => limpa(corta(linha(fim), w, tr
 """
 
 
+@unittest.skipUnless(NODE, "node não encontrado")
+class Pedir(unittest.TestCase):
+    def test_sem_a_extensao_o_pedido_e_recusado(self):
+        script = ('import { lancarSubagente } from "%s"\n'
+                  'const pi = { events: { emit: () => {} } }\n'
+                  'console.log(await lancarSubagente(pi, {}).catch((e) => e.message))') % (EXTENSAO / "pedir.ts").as_uri()
+        done = subprocess.run([NODE, "--no-warnings", "--input-type=module", "-e", script], capture_output=True,
+                              text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("não está carregada", done.stdout)
+
+
 @unittest.skipUnless(NODE and PI, "node ou o pi instalado não encontrado")
 class Largura(unittest.TestCase):
     def test_o_corte_na_largura_nao_leva_o_aviso_de_que_espera(self):
@@ -871,6 +883,31 @@ class AgentesNoPi(ComSubagentes):
         self.assertNotIn("AVISO DO PI", primeiro)
         self.assertIn("AVISO DO PI: a busca na web não foi feita nesta rodada; o que repete a busca de uma rodada "
                       "anterior vem dela; o resto não.", segundo)
+
+    def test_outra_extensao_lanca_um_subagente_por_codigo(self):
+        self.grava(".config/opencode/modelos.json", json.dumps({"opus": "falso/outro"}))
+        self.grava(self.agent / "models.json", json.dumps({"providers": {"falso": {
+            "baseUrl": self.provedor.url, "apiKey": "nada", "api": "openai-completions",
+            "models": [{"id": "m"}, {"id": "outro"}]}}}))
+        self.grava(self.agent / "extensions" / "chama" / "index.ts", """
+            import { lancarSubagente } from "%s"
+            export default function (pi) {
+              pi.on("input", async (event, ctx) => {
+                if (event.text !== "chama") return
+                const base = { ctx, descricao: "por código" }
+                const feito = await lancarSubagente(pi, { ...base, tarefa: "FILHA por codigo", modelo: "opus" })
+                const nao = await lancarSubagente(pi, { ...base, tarefa: "x", agente: "general-purpose" })
+                  .catch((error) => error.message)
+                return { action: "transform", text: "RECEBI " + feito.texto + " / " + nao }
+              })
+            }
+        """ % (EXTENSAO / "pedir.ts"))
+        self.filha = ["RELATORIO-DO-CODIGO"]
+        self.pi("-p", "--no-session", "chama")
+        (filha,) = self.da_filha()
+        self.assertEqual(filha["model"], "outro")
+        recebido = textos(self.da_principal()[0]["messages"], "user")
+        self.assertIn("RECEBI RELATORIO-DO-CODIGO / Barrado pela regra Agent(general-purpose)", recebido)
 
     def test_o_hook_que_nao_se_roda_recusa(self):
         self.grava("proj/.claude/agents/preso.md", agente("preso", (
