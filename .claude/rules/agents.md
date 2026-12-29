@@ -154,7 +154,8 @@ the repo declares; whatever the machine added stays.
   `extensions/subagentes/` runs a subagent as a `pi` in RPC mode (its header says how): `lancador.ts`
   holds the processes and `agentes.ts` turns a definition of `subagents/`, or of a trusted project's
   `.claude/agents`, into the child's arguments, both free of the pi package; `vigia.py` keeps any child
-  from outliving the session, and `index.ts` is glue: `~/dotfiles/agents/tests/test_pi_subagentes.py`, with the fake
+  from outliving the session; `painel.ts` feeds the panel to `statusline/claude-subagent-statusline`, and
+  `index.ts` is glue: `~/dotfiles/agents/tests/test_pi_subagentes.py`, with the fake
   `pi` of `tests/pi_rpc_falso.py`. What a `pi` that is a subagent does differently it learns from
   `pi/subagente.ts`, never from the variables themselves.
 - `bateria/`: the cross-CLI cohesion battery, run by hand against real models (it spends quota).

@@ -406,6 +406,87 @@ class Agentes(unittest.TestCase):
         self.assertIn("settings.json do projeto", self.carrega()["agentes"]["auditor"]["barrado"])
 
 
+PAINEL_JS = """
+import { Painel, entrada, linhas, visiveis } from "%s"
+const base = { id: "auditor-1", tipo: "auditor", descricao: "Confere\\no diff", modelo: "glm-5.3", cwd: process.cwd(),
+  estado: "rodando", perguntando: 0, inicio: Date.now() - 6 * 60_000, tokens: 48_200 }
+const limpa = (l) => l.replace(/\\x1b\\[[0-9;]*m/g, "")
+let agentes = [base, { ...base, id: "Explore-2", tipo: "Explore", perguntando: 1, tokens: undefined },
+  { ...base, id: "implementador-3", tipo: "implementador", estado: "na fila" }, { ...base, id: "x-4", estado: "pronto" }]
+const desenhos = []
+const dorme = (ms) => new Promise((r) => setTimeout(r, ms))
+const painel = new Painel(() => ({ agentes, cwd: process.cwd() }), (l) => desenhos.push(l))
+await painel.atualiza()
+const primeiro = desenhos.at(-1)
+const sem_script = linhas("", visiveis(agentes))
+await dorme(1500)
+const sozinho = desenhos.length
+agentes = agentes.map((a) => ({ ...a, estado: "pronto" }))
+await painel.atualiza()
+await painel.atualiza()
+const depois = desenhos.length
+await dorme(1300)
+painel.para()
+console.log(JSON.stringify({ cru: primeiro, linhas: primeiro.map(limpa), sem_script, sozinho,
+  fim: desenhos.slice(sozinho), parado: desenhos.length === depois }))
+"""
+
+
+@unittest.skipUnless(NODE and shutil.which("jq"), "node ou jq não encontrado")
+class Painel(unittest.TestCase):
+    """`painel.ts` com o `claude-subagent-statusline` de verdade."""
+
+    def test_uma_linha_por_subagente_com_a_cor_e_o_icone_do_claude_code(self):
+        tmp = Path(tempfile.mkdtemp(prefix="pi-painel-")).resolve()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        # o que o setup liga: os agentes do pacote em ~/.claude/agents, de onde o script tira a cor
+        (tmp / ".claude").mkdir()
+        (tmp / ".claude" / "agents").symlink_to(PKG / "subagents")
+        script = PAINEL_JS % (EXTENSAO / "painel.ts").as_uri()
+        done = subprocess.run([NODE, "--no-warnings", "--input-type=module", "-e", script], capture_output=True,
+                              text=True, timeout=60, cwd=str(tmp), env={"HOME": str(tmp), "PATH": os.environ["PATH"]})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        saida = json.loads(done.stdout)
+        self.assertEqual(saida["linhas"], [
+            "\uf24e auditor · Confere o diff · glm-5.3 · 48.2k · 6m",
+            "\uf002 Explore · Confere o diff · glm-5.3 · 6m · pede aprovação",
+            "\uf040 implementador · Confere o diff · glm-5.3 · 48.2k · 6m · na fila",
+        ])
+        self.assertTrue(saida["cru"][0].startswith("\x1b[33m"), saida["cru"][0])
+        self.assertEqual(saida["sem_script"][1:], ["Explore · Confere o diff · pede aprovação",
+                                                   "implementador · Confere o diff · na fila"])
+        # o tempo decorrido anda sozinho; sem subagente, o painel sai uma vez e o relógio para
+        self.assertGreaterEqual(saida["sozinho"], 2)
+        self.assertEqual(saida["fim"], [None])
+        self.assertTrue(saida["parado"])
+
+
+CORTA_JS = """
+import { truncateToWidth, visibleWidth } from "%s"
+import { corta } from "%s"
+const linha = (fim) => "\\x1b[32mx implementador\\x1b[0m\\x1b[2m · " + "descrição ".repeat(9) + "· glm-5.3" + fim + "\\x1b[0m"
+const limpa = (l) => [l.replace(/\\x1b\\[[0-9;]*m/g, ""), visibleWidth(l)]
+const casos = [[" · pede aprovação", 80], [" · na fila", 40], ["", 40], [" · pede aprovação", 200], [" · pede aprovação", 10]]
+console.log(JSON.stringify(casos.map(([fim, w]) => limpa(corta(linha(fim), w, truncateToWidth)))))
+"""
+
+
+@unittest.skipUnless(NODE and PI, "node ou o pi instalado não encontrado")
+class Largura(unittest.TestCase):
+    def test_o_corte_na_largura_nao_leva_o_aviso_de_que_espera(self):
+        script = CORTA_JS % ((PI["tui"] / "dist" / "index.js").as_uri(), (EXTENSAO / "painel.ts").as_uri())
+        done = subprocess.run([NODE, "--no-warnings", "--input-type=module", "-e", script], capture_output=True,
+                              text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        estreita, fila, sem, larga, minima = json.loads(done.stdout)
+        self.assertEqual(minima[1], 10)
+        self.assertTrue(estreita[0].endswith("... · pede aprovação"), estreita)
+        self.assertTrue(fila[0].endswith("... · na fila"), fila)
+        self.assertTrue(sem[0].endswith("..."), sem)
+        self.assertEqual([estreita[1], fila[1], sem[1]], [80, 40, 40])
+        self.assertTrue(larga[0].endswith("glm-5.3 · pede aprovação"), larga)
+
+
 def primeiro_pedido(pedido):
     """O texto da primeira mensagem do dono (ou de quem lançou) na conversa deste pedido."""
     return next((textos([m], "user") for m in pedido["messages"] if m["role"] == "user"), "")
@@ -515,6 +596,30 @@ class SubagentesNoPi(ComSubagentes):
         self.assertIn("SEGUNDA", textos(ultima["messages"], "user"))
         self.assertIn("PRIMEIRO-RELATORIO", textos(ultima["messages"], "assistant"))
         self.assertEqual(self.de_pe("implementador-1"), antes)
+
+    def test_o_painel_abaixo_do_prompt_diz_quem_pede_aprovacao_e_some_no_fim(self):
+        self.principal = [self.pede_agente(run_in_background=True), "esperando", "li"]
+        self.filha = [("bash", {"command": "git push"}), "RELATORIO"]
+        rpc = self.rpc()
+        rpc.manda("prompt", message="lance")
+        paineis, dialogo = [], None
+        for line in rpc.proc.stdout:
+            data = json.loads(line)
+            if data.get("method") == "setWidget":
+                self.assertEqual((data["widgetKey"], data["widgetPlacement"]), ("subagentes", "belowEditor"))
+                paineis.append(data.get("widgetLines"))
+                if dialogo and paineis[-1] and "pede aprovação" in paineis[-1][0]:
+                    resposta = {"type": "extension_ui_response", "id": dialogo, "confirmed": False}
+                    rpc.proc.stdin.write(json.dumps(resposta) + "\n")
+                    rpc.proc.stdin.flush()
+                    dialogo = "respondido"
+                elif dialogo == "respondido" and paineis[-1] is None:
+                    break
+            elif data.get("method") == "confirm":
+                dialogo = data["id"]
+        self.assertIn("\uf040 implementador\x1b[2m · tarefa · m · ", paineis[0][0])
+        self.assertTrue(any(p and "pede aprovação" in p[0] for p in paineis), paineis)
+        self.assertIsNone(paineis[-1])
 
     def test_o_nao_do_dono_recusa_no_subagente(self):
         self.principal = [self.pede_agente()]

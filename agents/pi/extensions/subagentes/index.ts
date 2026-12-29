@@ -12,12 +12,15 @@
 // Os agentes são os de `agentes.ts`, lidos uma vez por sessão (e de novo quando a pasta passa a ser confiável); a
 // lista deles vai no prompt de sistema.
 //
+// O painel abaixo do prompt é o de `painel.ts`: uma linha por subagente, enquanto ele trabalha.
+//
 // Um subagente não lança outro: nele a extensão não registra nada.
 //
 // A API vem de docs/extensions.md do pi (`registerTool`, `session_start`, `session_shutdown`, `sendMessage`,
-// `before_agent_start`, `appendUsage`, `parseFrontmatter`, `ctx.ui`); uma versão nova se confere lá.
+// `before_agent_start`, `appendUsage`, `parseFrontmatter`, `ctx.ui`, `ctx.ui.setWidget`); uma versão nova se confere lá.
 import { parseFrontmatter, truncateHead } from "@earendil-works/pi-coding-agent"
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent"
+import { truncateToWidth } from "@earendil-works/pi-tui"
 import { existsSync } from "node:fs"
 import { homedir } from "node:os"
 import { Type } from "typebox"
@@ -25,6 +28,7 @@ import { trusted } from "../../confianca.ts"
 import { ENV_HOOKS, ENV_PAI, ENV_SEM_TELA, subagente } from "../../subagente.ts"
 import { argumentos, barrado, carregar, catalogo, mapaDeModelos, type Definicao, type Parse } from "./agentes.ts"
 import { Central, type Agente, type Dialogo, type Resposta, type Resultado } from "./lancador.ts"
+import { corta, Painel } from "./painel.ts"
 
 /** O `pi` desta sessão, para o subagente ser da mesma instalação e versão. */
 function comandoDoPi(): string[] {
@@ -66,10 +70,28 @@ export default function (pi: ExtensionAPI) {
     return valor === undefined ? { cancelled: true } : { value: valor }
   }
 
+  let painel: Painel | undefined
+
+  const desenhar = (linhas: string[] | undefined) => {
+    const ctx = tela
+    if (!ctx || (ctx.mode !== "tui" && ctx.mode !== "rpc")) return
+    const onde = { placement: "belowEditor" as const }
+    // No terminal a linha se corta na largura; fora dele, quem desenha é o cliente.
+    if (ctx.mode === "rpc" || !linhas) return ctx.ui.setWidget("subagentes", linhas, onde)
+    const render = (largura: number) => linhas.map((linha) => corta(linha, largura, truncateToWidth))
+    ctx.ui.setWidget("subagentes", () => ({ invalidate() {}, render }), onde)
+  }
+
   const daSessao = (): Central =>
     (central ??= new Central({
       pi: comandoDoPi(),
       ganchos: {
+        muda: () => {
+          // A sessão está fechando: não há onde desenhar.
+          if (!tela) return
+          painel ??= new Painel(() => ({ agentes: central?.lista() ?? [], cwd: tela?.cwd ?? "" }), desenhar)
+          void painel.atualiza()
+        },
         dialogo,
         aviso: (agente, texto, tipo) => tela?.hasUI && tela.ui.notify(agente.id + ": " + texto, tipo),
         uso: (agente, uso) => {
@@ -232,6 +254,9 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("session_shutdown", async () => {
     const saindo = central
+    painel?.para()
+    painel = undefined
+    desenhar(undefined)
     central = undefined
     tela = undefined
     await saindo?.fechar()
