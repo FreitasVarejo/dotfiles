@@ -3,8 +3,8 @@
 # `cargo install --path ~/dev/freitask.nvim/crates/freitask`. A regra mora
 # no binário; aqui não há lógica nenhuma.
 #
-# O binário é procurado pelo caminho do cargo, não pelo PATH: este shim também
-# se chama `freitask` e, com ~/.local/bin antes de ~/.cargo/bin, acharia a si
+# O binário é chamado pelo caminho do cargo, não pelo PATH: este shim também se
+# chama `freitask` e, onde ~/.local/bin vem antes de ~/.cargo/bin, acharia a si
 # mesmo.
 set -euo pipefail
 BIN="${CARGO_HOME:-$HOME/.cargo}/bin/freitask"
