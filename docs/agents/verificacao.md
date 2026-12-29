@@ -11,6 +11,7 @@ agents/mods/**                                          for m in agents/mods/*/;
 vault/**|agents/skills/fechar/scripts/pendencias        ./vault/tests/vault-vinculos.sh
 vault/**                                                python3 -I -m unittest discover -s vault/tests
 bash/**                                                 python3 -I -m unittest discover -s bash/tests
+setup.sh|git/**|yazi/**|nvim/**|bash/.bashrc.d/**       python3 -I -m unittest discover -s tests
 ```
 
 ## Como testar à mão
