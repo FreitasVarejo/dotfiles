@@ -10,7 +10,7 @@
 #   lua    *.lua                            -> luac -p
 #   python *.py ou shebang python            -> ast.parse (só sintaxe, sem __pycache__)
 #   segredo todo arquivo da lista            -> gitleaks dir --redact
-#   tmux   tmux/tmux.conf                   -> source-file -n num socket privado
+#   tmux   tmux/*.conf                      -> source-file -n num socket privado
 #   nvim   config real                      -> nvim --headless +checkhealth
 #
 # Ferramenta ausente é aviso, não falha: o portão não depende de quem
@@ -43,10 +43,13 @@ ALL_FILES=()
 SHELL_FILES=()
 LUA_FILES=()
 PY_FILES=()
+TMUX_FILES=()
 while IFS= read -r f; do
   [[ -f "$f" ]] || continue
   ALL_FILES+=("$f")
-  if [[ "$f" == *.lua ]]; then
+  if [[ "$f" == tmux/*.conf ]]; then
+    TMUX_FILES+=("$f")
+  elif [[ "$f" == *.lua ]]; then
     LUA_FILES+=("$f")
   elif [[ "$f" == *.sh ]] || head -n1 "$f" 2>/dev/null | grep -qE '^#!.*[/ ](ba)?sh\b'; then
     SHELL_FILES+=("$f")
@@ -54,8 +57,6 @@ while IFS= read -r f; do
     PY_FILES+=("$f")
   fi
 done < <(git ls-files --cached --others --exclude-standard | sort -u)
-
-TMUX_CONF="tmux/tmux.conf"
 
 if [[ "$LIST_ONLY" == true ]]; then
   echo "## shell (${#SHELL_FILES[@]})"
@@ -66,8 +67,8 @@ if [[ "$LIST_ONLY" == true ]]; then
   printf '  %s\n' "${PY_FILES[@]}"
   echo "## segredo (${#ALL_FILES[@]})"
   echo "  todo arquivo versionado ou novo não ignorado (gitleaks)"
-  echo "## tmux"
-  echo "  $TMUX_CONF"
+  echo "## tmux (${#TMUX_FILES[@]})"
+  printf '  %s\n' "${TMUX_FILES[@]}"
   echo "## nvim"
   echo "  config carregada de ~/.config/nvim (checkhealth)"
   exit 0
@@ -125,21 +126,26 @@ for f in sys.argv[1:]:
   fi
 fi
 
-if have tmux tmux; then
+if ((${#TMUX_FILES[@]})) && have tmux tmux; then
   # Socket privado e -n (só parse): não toca no servidor do usuário.
+  # Um source-file por arquivo: com -n, o tmux não abre o que o tmux.conf inclui.
   # O tmux imprime o erro de parse e mesmo assim sai 0 — o sinal é a saída.
-  TMUX_OUT=$(command tmux -L "precommit-$$" -f /dev/null start-server \; \
-    source-file -n "$TMUX_CONF" \; kill-server 2>&1)
-  TMUX_RC=$?
-  # kill-server não apaga o socket; sem isto, cada rodada deixa um arquivo.
-  rm -f "${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/precommit-$$"
-  if [[ $TMUX_RC -eq 0 && -z "$TMUX_OUT" ]]; then
-    log_success "tmux: $TMUX_CONF"
-  else
+  TMUX_FALHAS=0
+  for i in "${!TMUX_FILES[@]}"; do
+    f=${TMUX_FILES[i]}
+    TMUX_SOCKET="precommit-$$-$i"
+    TMUX_OUT=$(command tmux -L "$TMUX_SOCKET" -f /dev/null start-server \; \
+      source-file -n "$f" \; kill-server 2>&1)
+    TMUX_RC=$?
+    # kill-server não apaga o socket; sem isto, cada rodada deixa um arquivo.
+    rm -f "${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$TMUX_SOCKET"
+    [[ $TMUX_RC -eq 0 && -z "$TMUX_OUT" ]] && continue
     echo "$TMUX_OUT"
-    log_error "tmux: $TMUX_CONF não parseia"
+    log_error "tmux: $f não parseia"
     fail_check
-  fi
+    TMUX_FALHAS=$((TMUX_FALHAS + 1))
+  done
+  ((TMUX_FALHAS)) || log_success "tmux: ${#TMUX_FILES[@]} arquivos"
 fi
 
 if have nvim nvim; then
