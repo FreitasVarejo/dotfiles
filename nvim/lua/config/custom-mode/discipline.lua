@@ -7,11 +7,18 @@ function M.cowboy()
   for _, key in ipairs({ "h", "j", "k", "l", "+", "-" }) do
     local count = 0
     local timer = assert(vim.uv.new_timer())
-    local map = key
+    -- Este mapa substitui o do LazyVim: sem contagem, j e k têm de seguir
+    -- andando por linha de tela.
+    local function motion()
+      if (key == "j" or key == "k") and vim.v.count == 0 then
+        return "g" .. key
+      end
+      return key
+    end
     vim.keymap.set("n", key, function()
       -- Se pair mode está ativado, não ativa o discipline
       if pairmode.enabled then
-        return map
+        return motion()
       end
 
       if vim.v.count > 0 then
@@ -26,14 +33,14 @@ function M.cowboy()
           end,
         })
         if not ok then
-          return map
+          return motion()
         end
       else
         count = count + 1
         timer:start(2000, 0, function()
           count = 0
         end)
-        return map
+        return motion()
       end
     end, { expr = true, silent = true })
   end
