@@ -31,6 +31,8 @@ ssh/.ssh/*
 !ssh/.ssh/lan-probe.sh
 
 # `systemctl --user enable` grava links em *.wants/ e *.requires/ ao lado das
-# unidades; com ~/.config/systemd dobrado eles cairiam dentro do pacote vault.
+# unidades; com ~/.config/systemd dobrado eles cairiam dentro do pacote que tem a unidade.
 vault/.config/systemd/user/*.wants/
 vault/.config/systemd/user/*.requires/
+bash/.config/systemd/user/*.wants/
+bash/.config/systemd/user/*.requires/

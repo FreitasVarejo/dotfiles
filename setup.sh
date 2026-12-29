@@ -42,6 +42,7 @@ STOW_TARGETS=(
 # global não serve: as dobras de ~/.bashrc.d, nvim/lua etc. são desejadas.
 declare -A STATE_DIRS
 STATE_DIRS=(
+  [bash]=".config/systemd/user"
   [ssh]=".ssh"
   [vault]=".config/systemd/user .config/bookorbit"
 )

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """claude-uso: quanto do Claude Code você usa e o que isso rende.
 
-Lê os transcripts em ~/.claude/projects/**/*.jsonl, os commits dos repos que
+Lê os transcripts em ~/.claude/projects/**/*.jsonl e os que o
+`claude-transcritos` compactou, os commits dos repos que
 `vault-vinculos repos` lista e os PRs mergeados (`gh`), e cruza tudo por
 semana ISO ou por dia. `repertorio` conta o que cada skill, subagente e trava
 usou, só dos transcripts. Só biblioteca padrão; nada é escrito em disco.
@@ -93,6 +94,9 @@ statusline grava, e mostra o máximo de 5h% e de 7d% de cada dia.
 Opções comuns:
   --desde AAAA-MM-DD   ignora o que for anterior
   --projetos DIR       onde estão os transcripts (padrão ~/.claude/projects)
+  --arquivo DIR        os compactados pelo claude-transcritos (padrão
+                       ${XDG_STATE_HOME:-~/.local/state}/claude-transcritos);
+                       o que está nas duas pastas vale o de --projetos
 """
 
 REPERTORIO_AJUDA = """\
@@ -270,13 +274,29 @@ def le_arquivo(caminho):
     return res
 
 
-def lista_transcripts(raiz):
-    achados = []
-    for pasta, _, arquivos in os.walk(raiz):
-        for a in arquivos:
-            if a.endswith(".jsonl"):
-                achados.append(os.path.join(pasta, a))
-    return sorted(achados)
+def arquivo_padrao():
+    base = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+    return os.path.join(base, "claude-transcritos")
+
+
+def lista_transcripts(projetos, arquivo):
+    """Os *.jsonl das duas pastas. O mesmo caminho relativo nas duas é a mesma
+    sessão e vale o de `projetos`, que pode ter seguido depois do compacto."""
+    achados = {}
+    for raiz in (arquivo, projetos):
+        for pasta, _, arquivos in os.walk(raiz):
+            for a in arquivos:
+                if a.endswith(".jsonl"):
+                    caminho = os.path.join(pasta, a)
+                    achados[os.path.relpath(caminho, raiz)] = caminho
+    return [caminho for _, caminho in sorted(achados.items())]
+
+
+def sem_transcripts(args):
+    """A frase de quando não há nenhuma das duas pastas; None se há alguma."""
+    if os.path.isdir(args.projetos) or os.path.isdir(args.arquivo):
+        return None
+    return f"Sem transcripts: {args.projetos} não existe."
 
 
 def le_todos(arquivos, leitor=le_arquivo):
@@ -462,8 +482,8 @@ def cmd_repertorio(args):
     instaladas = skills_instaladas(args.skills)
     agentes = agentes_instalados(args.agentes)
     notas = []
-    if not os.path.isdir(args.projetos):
-        notas.append(f"Sem transcripts: {args.projetos} não existe.")
+    if sem_transcripts(args):
+        notas.append(sem_transcripts(args))
 
     # nome -> {"modelo": n, "dono": n, "ultimo": data}; os dois primeiros só do período
     skills = defaultdict(lambda: {"modelo": 0, "dono": 0, "ultimo": ""})
@@ -472,7 +492,7 @@ def cmd_repertorio(args):
     donos = []  # (dia, nome), para decidir depois quais são skills
     chamadas_pelo_modelo = set()  # em qualquer data: é o que separa skill de comando embutido
     vistos = set()
-    for eventos in le_todos(lista_transcripts(args.projetos), le_repertorio):
+    for eventos in le_todos(lista_transcripts(args.projetos, args.arquivo), le_repertorio):
         for uid, achados in eventos:
             if uid:
                 if uid in vistos:
@@ -717,7 +737,7 @@ def linha_de_periodo(rotulo, c, com_dias, dias_com_uso, commits, prs):
 def cmd_periodos(args, por_semana):
     desde = args.desde
     notas = []
-    dados = Dados(lista_transcripts(args.projetos), desde or "0000-00-00", args.modelo)
+    dados = Dados(lista_transcripts(args.projetos, args.arquivo), desde or "0000-00-00", args.modelo)
     datas_uso = sorted(dados.por_dia)
     if not datas_uso:
         print("Nenhum uso encontrado em " + args.projetos + ".")
@@ -777,7 +797,7 @@ def cmd_periodos(args, por_semana):
 
 
 def cmd_subagentes(args):
-    dados = Dados(lista_transcripts(args.projetos), args.desde or "0000-00-00", args.modelo)
+    dados = Dados(lista_transcripts(args.projetos, args.arquivo), args.desde or "0000-00-00", args.modelo)
     if not dados.por_agente:
         print("Nenhum uso de subagente encontrado.")
         return [], dados
@@ -796,7 +816,7 @@ def cmd_subagentes(args):
 
 
 def cmd_modelos(args):
-    dados = Dados(lista_transcripts(args.projetos), args.desde or "0000-00-00", args.modelo)
+    dados = Dados(lista_transcripts(args.projetos, args.arquivo), args.desde or "0000-00-00", args.modelo)
     if not dados.sessoes:
         print(f"Nenhuma sessão principal usou modelo com '{args.modelo}' no id.")
         return [], dados
@@ -873,6 +893,7 @@ def main(argv):
     comuns.add_argument(
         "--projetos", metavar="DIR", default=os.path.expanduser("~/.claude/projects")
     )
+    comuns.add_argument("--arquivo", metavar="DIR", default=arquivo_padrao())
     p = argparse.ArgumentParser(
         prog="claude-uso",
         description=AJUDA.replace("{PRECOS}", f"cacheada em {DATA_PRECOS}").replace(
@@ -912,6 +933,7 @@ def main(argv):
         except ValueError:
             p.error(f"--desde precisa ser AAAA-MM-DD, veio '{args.desde}'")
     args.projetos = os.path.expanduser(args.projetos)
+    args.arquivo = os.path.expanduser(args.arquivo)
 
     if args.cmd == "repertorio":
         notas, dados = cmd_repertorio(args)
@@ -923,8 +945,8 @@ def main(argv):
     if args.cmd == "plano":
         notas, dados = cmd_plano(args)
     else:
-        if not os.path.isdir(args.projetos):
-            print(f"Sem transcripts: {args.projetos} não existe.")
+        if sem_transcripts(args):
+            print(sem_transcripts(args))
             return 0
         if args.cmd in ("semanas", "dias"):
             notas, dados = cmd_periodos(args, args.cmd == "semanas")

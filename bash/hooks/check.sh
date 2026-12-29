@@ -17,7 +17,7 @@ check_cmd "gcc" "$PM_INSTALL gcc (ou build-essential/@development-tools)"
 echo ""
 log_info "--- Ferramentas CLI ---"
 check_cmd "rg" "$PM_INSTALL ripgrep"
-check_cmd "python3" "$PM_INSTALL python3 (>= 3.9; o claude-uso e o logo usam só a biblioteca padrão)" "optional"
+check_cmd "python3" "$PM_INSTALL python3 (>= 3.9; o claude-uso, o claude-transcritos e o logo usam só a biblioteca padrão)" "optional"
 check_cmd "gh" "$PM_INSTALL gh (o claude-uso conta os PRs mergeados com ele)" "optional"
 check_cmd "agy" "curl -fsSL https://antigravity.google/cli/install.sh | bash (o login é interativo: rode agy uma vez no terminal); o agy-midia, o agy-imagem e o agy-busca dependem dele" "optional"
 check_cmd "pdftotext" "$PM_INSTALL poppler-utils; o agy-busca lê PDF com ele" "optional"
@@ -60,6 +60,22 @@ if [ -d "$HOME/.nvm" ]; then
 else
   log_warn "NVM não encontrado."
   echo "    -> Instalar: curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.39.0/install.sh | bash"
+fi
+
+echo ""
+log_info "--- Transcritos do Claude Code ---"
+if [[ ${HOSTNAME%%.*} == pi01 ]]; then
+  log_optional "claude-transcritos.timer não é usado no pi01."
+elif command -v systemctl &>/dev/null && systemctl --user show-environment &>/dev/null; then
+  if systemctl --user is-enabled claude-transcritos.timer &>/dev/null; then
+    log_success "claude-transcritos.timer habilitado"
+  else
+    log_missing "claude-transcritos.timer não habilitado"
+    echo "    -> Ativar: systemctl --user enable --now claude-transcritos.timer"
+    fail_check
+  fi
+else
+  log_optional "systemd de usuário indisponível; timer não verificado."
 fi
 
 exit "$CHECK_FAILED"
