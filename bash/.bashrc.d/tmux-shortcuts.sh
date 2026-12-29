@@ -8,7 +8,8 @@
 #   t n [session-name]   - create new session (default: name of the current directory)
 #   t k session-name     - kill session
 #   t kall               - kill all sessions (and the next t restores nothing)
-#   t ssh session host [path] - new session, ssh into host (from ~/.ssh/config), optional cd
+#   t ssh session host [path] - new session, ssh into host (from ~/.ssh/config
+#                                  or a file it Includes), optional cd
 #   t rename old new     - rename session
 #   t send cmd           - send command to active pane
 #   t sp                 - split window horizontally
@@ -25,6 +26,25 @@ _t_restore_if_down() {
   [[ -x "$snap" ]] || return 0
   tmux -u list-sessions &>/dev/null && return 0
   "$snap" restore
+}
+
+# Hosts do ~/.ssh/config e dos arquivos que ele traz por Include, um por linha,
+# curingas inclusive. Como no ssh, Include relativo parte do ~/.ssh e aceita
+# glob. Um nível só: Include dentro de arquivo incluído não é seguido. O
+# completar (tmux-completion.sh) usa a mesma função.
+_t_ssh_hosts() {
+  local config="$HOME/.ssh/config" pattern file
+  local -a files=("$config")
+
+  while IFS= read -r pattern; do
+    [[ "$pattern" == \~/* ]] && pattern="$HOME/${pattern#??}"
+    [[ "$pattern" == /* ]] || pattern="$HOME/.ssh/$pattern"
+    while IFS= read -r file; do
+      [[ -f "$file" && -r "$file" ]] && files+=("$file")
+    done < <(compgen -G "$pattern")
+  done < <(awk 'tolower($1) == "include" { for (i = 2; i <= NF; i++) print $i }' "$config" 2>/dev/null)
+
+  awk 'tolower($1) == "host" { for (i = 2; i <= NF; i++) print $i }' "${files[@]}" 2>/dev/null
 }
 
 t() {
@@ -87,8 +107,8 @@ t() {
         echo "Usage: t ssh <session-name> <host> [path]"
         return 1
       fi
-      if ! awk -v h="$host" 'tolower($1) == "host" { for (i = 2; i <= NF; i++) if ($i == h) found=1 } END { exit !found }' ~/.ssh/config 2>/dev/null; then
-        echo "Warning: host '$host' not found in ~/.ssh/config" >&2
+      if ! _t_ssh_hosts | grep -xF -- "$host" >/dev/null; then
+        echo "Warning: host '$host' not found in ~/.ssh/config or its Includes" >&2
       fi
       if [[ -n "$path" ]]; then
         tmux -u new-session -s "$session" ssh -t "$host" "cd '$path' && exec \$SHELL -il"
@@ -223,4 +243,4 @@ EOF
   esac
 }
 
-export -f t
+export -f t _t_ssh_hosts
