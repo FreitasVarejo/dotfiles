@@ -1,14 +1,22 @@
 """Camada 2 da bateria de coesão entre CLIs, alvo OpenCode: carga, sem modelo.
 
 Aplicado o pacote `agents/` do repo (`agent_config.py opencode-apply`) num diretório de
-config temporário e vazio, o OpenCode 2.x de verdade (`opencode debug agents
---standalone`, com `OPENCODE_CONFIG_DIR` nesse diretório) carrega como subagentes
-visíveis exatamente os de `agents/subagents/*.md`, sem diferenciar maiúscula de
-minúscula, e nenhum embutido sobra. Sem `modelos.json` os subagentes saem sem modelo.
+config temporário e vazio, o OpenCode 2.x de verdade, com `OPENCODE_CONFIG_DIR` nesse
+diretório, carrega como subagentes visíveis exatamente os de `agents/subagents/*.md`,
+sem diferenciar maiúscula de minúscula, e nenhum embutido sobra. Sem `modelos.json` os
+subagentes saem sem modelo.
 
-O processo `opencode` roda com HOME temporário, ambiente mínimo (sem credencial nem
-variável XDG/OPENCODE herdada) e cwd fora de qualquer projeto: o `~/.config/opencode` de
-verdade não é lido nem gravado, e `debug agents` não chama modelo.
+Quem responde é um `opencode serve --port 0` só do teste, perguntado com `opencode debug
+agents --server <url>` até a lista bater com `agents/subagents/`, com teto de `PRAZO_CARGA`:
+com a máquina lenta o OpenCode responde antes de ler a config, e um `--standalone` novo
+começaria do zero a cada vez. Vencido o teto, as asserções recebem a última lista.
+Servidor que não sobe falha na hora. Ele morre antes do fim do `setUpClass`, inclusive
+quando algo falha no caminho.
+
+Os processos `opencode` rodam com HOME temporário, ambiente mínimo (sem credencial de
+modelo nem variável XDG/OPENCODE herdada; a única senha é a descartável do servidor) e
+cwd fora de qualquer projeto: o `~/.config/opencode` de verdade não é lido nem gravado,
+e nem `serve` sem pedido de sessão nem `debug agents` chamam modelo.
 
 Sem OpenCode 2.x no PATH a classe `Carga` é pulada, não falha; a classe `Pulo` confere
 isso rodando a `Carga` num processo à parte, com PATH sem `opencode` e com `opencode`
@@ -17,10 +25,13 @@ falsos (1.x pula; 2.x roda)."""
 import json
 import os
 import re
+import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -29,6 +40,8 @@ PKG = Path(__file__).resolve().parents[1]
 CONFIG = PKG / "hooks" / "agent_config.py"
 REAL_HOME = os.path.realpath(os.path.expanduser("~"))
 MACHINE = "wsl-trabalho"  # sem arquivo em instructions/machines/: não depende de máquina
+SENHA = "OPENCODE_PASSWORD"  # o `serve` e o `debug agents --server` leem a mesma variável
+PRAZO_CARGA = 60  # s, de o servidor subir até a lista bater
 
 
 def opencode_version(path_env):
@@ -73,6 +86,23 @@ def repo_subagents():
     return sorted(p.stem.lower() for p in (PKG / "subagents").glob("*.md"))
 
 
+def visiveis(agents):
+    return [a for a in agents if a.get("mode") == "subagent" and a.get("hidden") is False]
+
+
+def nomes(agents):
+    return sorted(str(a.get("name")).lower() for a in agents)
+
+
+def matar_grupo(proc):
+    """Mata o servidor e o que ele tiver criado: ele lidera um grupo de processos só dele."""
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    proc.wait()
+
+
 class Carga(unittest.TestCase):
     """O que o OpenCode 2.x de verdade carrega, contra `agents/subagents/`."""
 
@@ -82,6 +112,7 @@ class Carga(unittest.TestCase):
         if reason:
             raise unittest.SkipTest(reason)
         cls.tmp = Path(tempfile.mkdtemp(prefix="oc-carga-"))
+        cls.addClassCleanup(shutil.rmtree, cls.tmp, ignore_errors=True)  # vale também se o setUpClass levantar
         cls.home = cls.tmp / "home"
         cls.home.mkdir()
         (cls.tmp / "tmp").mkdir()
@@ -94,38 +125,92 @@ class Carga(unittest.TestCase):
             [sys.executable, "-I", str(CONFIG), "opencode-apply", str(cls.cfg), str(PKG), MACHINE],
             capture_output=True, text=True, env={**os.environ, "HOME": str(cls.home)},
         )
-        cls.env = isolated_env(cls.home, cls.cfg)
-        cls.cmd = ["opencode", "debug", "agents", "--standalone"]
-        cls.debug = None
+        cls.senha = secrets.token_urlsafe(24)
+        cls.env = {**isolated_env(cls.home, cls.cfg), SENHA: cls.senha}
+        cls.serve_cmd = ["opencode", "serve", "--port", "0"]
+        cls.server = cls.url = cls.cmd = None
+        cls.server_error = None  # por que não há lista para conferir
+        cls.debug = None  # o `debug agents` que deu a última lista; sem lista, o último que terminou
         cls.agents = None
         cls.parse_error = None
         if cls.apply_out.returncode == 0:
-            cls.debug = subprocess.run(cls.cmd, capture_output=True, text=True, env=cls.env, cwd=str(cls.work),
-                                       timeout=300)
-            try:
-                cls.agents = json.loads(cls.debug.stdout)
-            except ValueError as exc:
-                cls.parse_error = str(exc)
+            cls.carregar()
 
     @classmethod
-    def tearDownClass(cls):
-        shutil.rmtree(cls.tmp, ignore_errors=True)
+    def carregar(cls):
+        """Sobe o servidor, pergunta até a lista bater e o mata."""
+        log = cls.tmp / "serve.log"  # arquivo, e não pipe: o servidor não trava por pipe cheio
+        with open(log, "wb") as saida:
+            cls.server = subprocess.Popen(cls.serve_cmd, stdin=subprocess.DEVNULL, stdout=saida,
+                                          stderr=subprocess.STDOUT, env=cls.env, cwd=str(cls.work),
+                                          start_new_session=True)
+        try:
+            cls.perguntar(log, time.monotonic() + PRAZO_CARGA)
+        finally:
+            matar_grupo(cls.server)
+        if cls.server_error:
+            cls.server_error += "\nsaída do servidor:\n" + log.read_text(errors="replace")[-3000:]
+
+    @classmethod
+    def perguntar(cls, log, prazo):
+        while True:
+            if cls.url is None:
+                found = re.search(r"server listening on (http://\S+)\n", log.read_text(errors="replace"))
+                if found:
+                    cls.url = found.group(1)
+                    cls.cmd = ["opencode", "debug", "agents", "--server", cls.url]
+            if cls.server.poll() is not None:
+                cls.server_error = "o `opencode serve` saiu com código %d" % cls.server.returncode
+                return
+            resta = prazo - time.monotonic()
+            if resta <= 0:
+                break
+            # o timeout de cada chamada é o que resta do teto: presa, ela não o fura; lenta (mais de
+            # 50 s com a suíte inteira numa CPU limitada), não é morta para recomeçar do zero
+            if cls.url and cls.perguntar_uma_vez(resta):
+                return
+            time.sleep(0.5 if cls.url else 0.1)
+        if cls.url is None:
+            cls.server_error = "o `opencode serve` não disse o endereço em %d s" % PRAZO_CARGA
+        elif cls.debug is None:
+            cls.server_error = "nenhum `debug agents` terminou em %d s" % PRAZO_CARGA
+
+    @classmethod
+    def perguntar_uma_vez(cls, timeout):
+        """Um `debug agents`: guarda o que veio e diz se a lista já é a do repo."""
+        try:
+            out = subprocess.run(cls.cmd, capture_output=True, text=True, env=cls.env, cwd=str(cls.work),
+                                 timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return False
+        try:
+            agents, error = json.loads(out.stdout), None
+        except ValueError as exc:
+            agents, error = None, str(exc)
+        if out.returncode == 0 and error is None:
+            cls.debug, cls.agents, cls.parse_error = out, agents, None
+            return isinstance(agents, list) and nomes(visiveis(agents)) == repo_subagents()
+        if cls.agents is None:
+            cls.debug, cls.parse_error = out, error
+        return False
 
     def loaded(self):
         """A lista do `debug agents`, ou falha dizendo o que deu errado antes dela."""
         self.assertEqual(self.apply_out.returncode, 0, self.apply_out.stderr)
+        if self.server_error:
+            self.fail(self.server_error)
         self.assertEqual(self.debug.returncode, 0, self.debug.stderr)
         self.assertIsNone(self.parse_error, "stdout não é JSON: %s\n%s" % (self.parse_error, self.debug.stdout[:500]))
         self.assertIsInstance(self.agents, list)
         return self.agents
 
     def visible_subagents(self):
-        return [a for a in self.loaded() if a.get("mode") == "subagent" and a.get("hidden") is False]
+        return visiveis(self.loaded())
 
     # critério 1
     def test_carrega_como_subagentes_visiveis_exatamente_os_do_repo(self):
         self.assertTrue(self.cfg_was_empty)
-        names = sorted(str(a.get("name")).lower() for a in self.visible_subagents())
+        names = nomes(self.visible_subagents())
         self.assertTrue(repo_subagents(), "agents/subagents/ sem nenhum .md")
         self.assertEqual(names, repo_subagents())
 
@@ -137,8 +222,13 @@ class Carga(unittest.TestCase):
     # critério 3
     def test_o_opencode_roda_isolado_do_home_e_da_config_de_verdade(self):
         self.loaded()
-        self.assertIn("--standalone", self.cmd)  # sem ele, um serviço em segundo plano responde com config velha
-        self.assertEqual(set(self.env), {"PATH", "HOME", "OPENCODE_CONFIG_DIR", "TMPDIR"} | (
+        # quem responde é o servidor do teste, já morto: sem `--server`, um serviço em segundo plano
+        # responderia com config velha
+        self.assertEqual(self.serve_cmd, ["opencode", "serve", "--port", "0"])
+        self.assertRegex(self.url, r"^http://127\.0\.0\.1:[1-9][0-9]*$")
+        self.assertEqual(self.cmd, ["opencode", "debug", "agents", "--server", self.url])
+        self.assertIsNotNone(self.server.returncode)
+        self.assertEqual(set(self.env), {"PATH", "HOME", "OPENCODE_CONFIG_DIR", "TMPDIR", SENHA} | (
             {"LANG", "LC_ALL", "TERM"} & set(os.environ)))
         for key in ("HOME", "OPENCODE_CONFIG_DIR", "TMPDIR"):
             value = os.path.realpath(self.env[key])
@@ -156,7 +246,9 @@ class Carga(unittest.TestCase):
     def test_sem_credencial_o_opencode_nao_tem_como_chamar_modelo(self):
         self.loaded()
         for key in self.env:
-            self.assertIsNone(re.search(r"KEY|TOKEN|SECRET|PASSWORD|AUTH", key, re.I), key)
+            if key != SENHA:  # a do servidor do próprio teste, conferida abaixo
+                self.assertIsNone(re.search(r"KEY|TOKEN|SECRET|PASSWORD|AUTH", key, re.I), key)
+        self.assertEqual(self.env[SENHA], self.senha)  # sorteada aqui, não herdada
         auth = list(self.home.rglob("auth.json"))
         self.assertEqual(auth, [], "credencial no HOME temporário")
 
@@ -235,7 +327,8 @@ class Pulo(unittest.TestCase):
         self.assertSkipped(self.run_carga(with_fake=True))
 
     def test_com_opencode_2x_a_carga_roda_de_fato(self):
-        # um 2.x falso que não lista subagente nenhum: a carga roda e fica vermelha, não pula
+        # um 2.x falso que imprime [] e sai, como `serve` também: servidor que não sobe. A carga roda e
+        # falha na hora, não pula
         self.fake_opencode("opencode v2.2.7", agents="[]")
         out = self.run_carga(with_fake=True)
         self.assertNotEqual(out.returncode, 0, out.stderr)
