@@ -586,8 +586,8 @@ class SubagentesNoPi(ComSubagentes):
         self.assertNotIn("SEGREDO-DE-MENTIRA", json.dumps(self.provedor.pedidos))
 
     def test_em_segundo_plano_pede_aprovacao_na_tela_e_recebe_outra_mensagem_sem_recomecar(self):
-        self.principal = [self.pede_agente(run_in_background=True), "esperando",
-                          "li o relatorio", ("send_message", {"to": "implementador-1", "message": "SEGUNDA"}), "mandei"]
+        self.principal = [self.pede_agente(tipo="auditor", run_in_background=True), "esperando",
+                          "li o relatorio", ("send_message", {"to": "auditor-1", "message": "SEGUNDA"}), "mandei"]
         # sem remoto, quem responde ao push aprovado é o próprio git
         self.filha = [("bash", {"command": "git push"}), "PRIMEIRO-RELATORIO", "SEGUNDO-RELATORIO"]
         rpc = self.rpc()
@@ -596,10 +596,10 @@ class SubagentesNoPi(ComSubagentes):
         dialogos = self.ate(rpc, lambda: entregue("PRIMEIRO-RELATORIO"))
         (dialogo,) = dialogos
         self.assertEqual(dialogo["method"], "confirm")
-        self.assertIn("implementador-1 pede aprovação", dialogo["title"])
+        self.assertIn("auditor-1 pede aprovação", dialogo["title"])
         self.assertIn("git push", dialogo["message"])
         self.assertIn("fatal:", self.lidos(self.da_filha()[1]))
-        antes = self.de_pe("implementador-1")
+        antes = self.de_pe("auditor-1")
         self.assertEqual(len(antes), 2, "o vigia e o pi do subagente continuam de pé")
 
         rpc.manda("prompt", message="mais uma")
@@ -607,7 +607,7 @@ class SubagentesNoPi(ComSubagentes):
         ultima = self.da_filha()[-1]
         self.assertIn("SEGUNDA", textos(ultima["messages"], "user"))
         self.assertIn("PRIMEIRO-RELATORIO", textos(ultima["messages"], "assistant"))
-        self.assertEqual(self.de_pe("implementador-1"), antes)
+        self.assertEqual(self.de_pe("auditor-1"), antes)
 
     def test_o_painel_abaixo_do_prompt_diz_quem_pede_aprovacao_e_some_no_fim(self):
         self.principal = [self.pede_agente(run_in_background=True), "esperando", "li"]
