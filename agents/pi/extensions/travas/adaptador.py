@@ -20,7 +20,10 @@ Com o argumento `comandos`, o pedido é {"command": <texto>, "cwd": <pasta>} e a
 A leitura do texto (o que é comando, comentário, heredoc ou substituição) é do `agents/travas/comando.py`, e o
 docstring dele diz os limites; daqui é a descida no que o comando esconde dentro de `bash -c`, `eval`, `timeout`,
 `xargs`, `find -exec`, `flock`, `su -c` e `trap`. É o que `regras.ts` compara com as regras de permissão; aqui a
-falha sai com código diferente de 0, porque sem a leitura não há como conferir o `deny.json`.
+falha sai com código diferente de 0, porque sem a leitura não há como conferir o `deny.json`. O comando que não se
+lê sai assim com a resposta {"ilegivel": {"motivo": <texto do `Unreadable`>, "aninhado": <bool>}} no stdout, sem
+`comandos`: `aninhado` é o que passou do fundo que se lê, e o resto é sinal sem fechar. Outra falha é defeito
+daqui, sem resposta no stdout e com o erro no stderr.
 
 Não se lê, além do que o `comando.py` não lê: o que um `ssh`, `watch`, `parallel`, `systemd-run`, `script -c`,
 `strace` ou outro programa que não está acima lança.
@@ -356,8 +359,14 @@ def handle(request, spec=None, travas_dir=None):
 def main():
     if sys.argv[1:] == ["comandos"]:
         request = json.load(sys.stdin)
-        json.dump({"comandos": list(commands(request["command"], request.get("cwd") or None))}, sys.stdout,
-                  ensure_ascii=False)
+        try:
+            found = list(commands(request["command"], request.get("cwd") or None))
+        except comando.Unreadable as error:
+            reason = str(error)
+            unread = {"motivo": reason, "aninhado": reason.endswith("além do que se lê")}
+            json.dump({"ilegivel": unread}, sys.stdout, ensure_ascii=False)
+            sys.exit(1)
+        json.dump({"comandos": found}, sys.stdout, ensure_ascii=False)
         return
     try:
         request = json.load(sys.stdin)

@@ -307,6 +307,24 @@ class Regras(unittest.TestCase):
                                   text=True, timeout=60)
             self.assertNotEqual(done.returncode, 0, command)
 
+    def test_o_comando_que_nao_se_le_responde_o_motivo_sem_os_comandos(self):
+        casos = {
+            "echo 'sem fechar": ("aspas simples (') sem fechar", False),
+            "echo $(ls": ("parêntese (() sem fechar", False),
+            "bash -c \"echo 'a\"": ("aspas simples (') sem fechar", False),
+            "echo " + "$(" * 14 + "ls" + ")" * 14: ("comando dentro de comando além do que se lê", True),
+            "eval " * 14 + "ls": ("comando dentro de comando além do que se lê", True),
+            "echo " + "$(" * 101 + "ls" + ")" * 101: ("substituição aninhada além do que se lê", True),
+        }
+        for command, (motivo, aninhado) in casos.items():
+            with self.subTest(command=command):
+                done = subprocess.run([sys.executable, "-I", str(EXTENSAO / "adaptador.py"), "comandos"],
+                                      input=json.dumps({"command": command, "cwd": str(self.proj)}),
+                                      capture_output=True, text=True, timeout=60)
+                self.assertEqual(json.loads(done.stdout), {"ilegivel": {"motivo": motivo, "aninhado": aninhado}},
+                                 done.stderr)
+                self.assertEqual((done.returncode, done.stderr), (1, ""))
+
     def test_ler_e_escrever_o_barrado_pelo_shell(self):
         os.symlink(self.home / ".bashrc.local", self.proj / "link")
         os.symlink(self.home / ".config" / "claude", self.proj / "pasta")
