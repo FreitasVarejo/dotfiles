@@ -1,6 +1,7 @@
-"""O que o aceite do `claude-transcritos` não cobre: o bloqueio de trava depois do
-corte, a requisição sem requestId, o resultado sem texto, o surrogate solto, o
-destino dentro da origem e o `--arquivo` padrão do `claude-uso`.
+"""O que o aceite do `claude-transcritos` não cobre: as linhas que não são conversa,
+o bloqueio de trava depois do corte, a requisição sem requestId, o resultado sem
+texto, o surrogate solto, o destino dentro da origem e o `--arquivo` padrão do
+`claude-uso`.
 
 Tudo é sintético e mora num diretório temporário por teste."""
 
@@ -79,6 +80,14 @@ class ExtraTest(unittest.TestCase):
         conteudos = [d["message"]["content"][0]["content"] for d in compacto]
         self.assertEqual(conteudos[0], longe[:300] + "\nPreToolUse:Bash hook error: barrado")
         self.assertEqual(conteudos[3], sem_marca[:300])
+
+    def test_so_linhas_de_conversa_e_titulo_ficam(self):
+        msg = {"role": "assistant", "content": [{"type": "text", "text": "cópia do pedido"}]}
+        self.escreve(json.dumps({"type": "api-request-blob", "hash": "h", "message": msg}),
+                     json.dumps({"type": "attachment", "attachment": {"type": "environment"}}),
+                     json.dumps({"type": "ai-title", "aiTitle": "título"}),
+                     linha("user", "oi"), linha("assistant", []))
+        self.assertEqual([d["type"] for d in self.compacta()], ["ai-title", "user", "assistant"])
 
     def test_requisicao_sem_request_id_conta_uma_vez(self):
         msg = {"id": "msg_1", "model": "claude-opus-5-5",

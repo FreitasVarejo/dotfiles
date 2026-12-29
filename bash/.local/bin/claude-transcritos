@@ -18,8 +18,10 @@ DIAS_PADRAO = 20
 MAX_ENTRADA = 2000
 MAX_RESULTADO = 300
 MARCA_DE_HOOK = "hook error:"
-# O que sobra de cada linha e da mensagem dela. O resto sai, e com ele o
-# `toolUseResult`. O `claude-uso` lê daqui: o que ele passar a ler entra aqui.
+# As linhas que ficam, e o que sobra de cada uma e da mensagem dela. O resto sai,
+# e com ele o `toolUseResult` e os registros da chamada à API, que repetem a
+# conversa. O `claude-uso` lê daqui: o que ele passar a ler entra aqui.
+TIPOS_DE_LINHA = ("user", "assistant", "ai-title")
 CHAVES_DA_LINHA = frozenset((
     "type", "timestamp", "sessionId", "uuid", "parentUuid", "isSidechain", "isMeta",
     "agentId", "agentType", "aiTitle", "cwd", "gitBranch", "version", "promptId",
@@ -38,8 +40,8 @@ Compacta cada *.jsonl da origem modificado há mais de N dias, no mesmo caminho
 relativo sob o destino, e copia o .meta.json vizinho. Nada muda na origem. O
 compacto que já tem a data da origem não é regravado.
 
-De cada linha ficam tipo, hora, sessão, modelo e tokens; o texto inteiro do
-dono e do assistente; o nome e a entrada de cada ferramenta (cada texto até
+Ficam as linhas do dono, do assistente e do título da sessão. De cada uma:
+tipo, hora, sessão, modelo e tokens; o texto inteiro do dono e do assistente; o nome e a entrada de cada ferramenta (cada texto até
 {MAX_ENTRADA} caracteres); e, de cada resultado, o erro, o tamanho e os primeiros
 {MAX_RESULTADO} caracteres, mais as linhas com `{MARCA_DE_HOOK}`. Imagem e raciocínio
 saem. Sessão compactada não volta com `claude --resume` nem com `/rewind`.
@@ -142,6 +144,8 @@ def linhas_compactas(origem, ruins):
                 d = None
             if not isinstance(d, dict):
                 ruins[0] += 1
+                continue
+            if d.get("type") not in TIPOS_DE_LINHA:
                 continue
             yield serializa(compacta_linha(d)) + b"\n"
 
