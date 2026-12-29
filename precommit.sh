@@ -156,7 +156,7 @@ if have nvim nvim; then
   NVIM_LAZY="${XDG_DATA_HOME:-$HOME/.local/share}/nvim/lazy/lazy.nvim"
   if [[ ! -e "$NVIM_LAZY" ]]; then
     log_warn "nvim: sem lazy.nvim em $NVIM_LAZY: etapa pulada (carregar a config o clonaria). Sugestão: ./setup.sh"
-  elif ! { NVIM_TMP=$(mktemp -d) && trap 'rm -rf "$NVIM_TMP"' EXIT && cp -RL nvim "$NVIM_TMP/nvim"; }; then
+  elif ! { NVIM_TMP=$(mktemp -d) && trap 'rm -rf "${SCAN_DIR:-}" "$NVIM_TMP"' EXIT && cp -RL nvim "$NVIM_TMP/nvim"; }; then
     log_error "nvim: não deu para copiar nvim/ para um temporário"
     fail_check
   else
