@@ -1,0 +1,9 @@
+--- Duas ADRs com o mesmo número
+  projects/moinho/decisoes/supersedidas/0003-vento.md:1: o número já é de [[0003-pedra]]; o próximo livre é 0013
+  decisoes/9999-fim.md:1: o número já é de [[9999-comeco]]; o próximo livre é 10000
+  projects/horta/decisoes/0002-adubo.md:1: o número já é de [[0002-rega]]; o próximo livre é 0009
+  projects/horta/decisoes/0008-maré alta.md:1: o número já é de [[0008-lua]]; o próximo livre é 0010
+  projects/horta/decisoes/0008-sol.md:1: o número já é de [[0008-lua]]; o próximo livre é 0011
+  projects/rio/decisoes/0004-ponte.md:1: o número já é de [[0004-balsa]]; o próximo livre é 0021
+
+6 achado(s). São avisos: nada aqui impede o vault de funcionar.

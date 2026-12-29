@@ -1,0 +1,8 @@
+--- Caminho citado em contrato que não existe
+  ~/ObsidianVault/AGENTS.md:1: ~/morto/na-linha-do-byte
+  ~/ObsidianVault/AGENTS.md:3: ~/morto/depois-do-byte
+--- Wikilink para nota inexistente
+  latin1.md:1: [[morto-na-linha-do-byte]]
+  latin1.md:3: [[morto-depois-do-byte]]
+
+4 achado(s). São avisos: nada aqui impede o vault de funcionar.

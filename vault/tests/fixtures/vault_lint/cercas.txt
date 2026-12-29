@@ -1,0 +1,23 @@
+--- Caminho citado em contrato que não existe
+  ~/ObsidianVault/AGENTS.md:4: ~/morto/depois-da-crase
+  ~/ObsidianVault/AGENTS.md:8: ~/morto/depois-do-til
+  ~/ObsidianVault/AGENTS.md:12: ~/morto/depois-da-recuada
+  ~/ObsidianVault/AGENTS.md:14: ~/morto/em-citacao
+  ~/ObsidianVault/AGENTS.md:18: ~/morto/duas-crases
+  ~/ObsidianVault/AGENTS.md:21: ~/morto/dois-tis
+  ~/ObsidianVault/AGENTS.md:26: ~/morto/fechada-pelo-til
+  ~/ObsidianVault/AGENTS.md:32: ~/morto/quatro-crases
+  ~/ObsidianVault/CLAUDE.md:1: ~/morto/arquivo-seguinte
+--- Wikilink para nota inexistente
+  AGENTS.md:4: [[morto-depois-da-crase]]
+  AGENTS.md:8: [[morto-depois-do-til]]
+  AGENTS.md:12: [[morto-depois-da-recuada]]
+  AGENTS.md:14: [[morto-em-citacao]]
+  AGENTS.md:16: [[morto-no-meio]]
+  AGENTS.md:18: [[morto-duas-crases]]
+  AGENTS.md:21: [[morto-dois-tis]]
+  AGENTS.md:26: [[morto-fechada-pelo-til]]
+  AGENTS.md:32: [[morto-quatro-crases]]
+  CLAUDE.md:1: [[morto-arquivo-seguinte]]
+
+19 achado(s). São avisos: nada aqui impede o vault de funcionar.
