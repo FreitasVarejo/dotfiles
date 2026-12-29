@@ -542,7 +542,7 @@ class ComSubagentes(PiFalso):
     def pede_agente(self, prompt="FILHA faça", tipo="implementador", **extra):
         return ("agent", dict({"subagent_type": tipo, "description": "tarefa", "prompt": prompt}, **extra))
 
-    def ate(self, rpc, condicao, responde=lambda _: {"confirmed": True}):
+    def ate(self, rpc, condicao, responde=lambda _: {"value": "Yes"}):
         """Lê o `pi` em RPC, respondendo os diálogos, até um `agent_settled` com `condicao()` verdadeira."""
         dialogos = []
         for line in rpc.proc.stdout:
@@ -595,9 +595,9 @@ class SubagentesNoPi(ComSubagentes):
         entregue = lambda texto: any(texto in textos(p["messages"], "user") for p in self.da_principal())
         dialogos = self.ate(rpc, lambda: entregue("PRIMEIRO-RELATORIO"))
         (dialogo,) = dialogos
-        self.assertEqual(dialogo["method"], "confirm")
+        self.assertEqual(dialogo["method"], "select")
         self.assertIn("auditor-1 pede aprovação", dialogo["title"])
-        self.assertIn("git push", dialogo["message"])
+        self.assertIn("git push", dialogo["title"])
         self.assertIn("fatal:", self.lidos(self.da_filha()[1]))
         antes = self.de_pe("auditor-1")
         self.assertEqual(len(antes), 2, "o vigia e o pi do subagente continuam de pé")
@@ -621,13 +621,13 @@ class SubagentesNoPi(ComSubagentes):
                 self.assertEqual((data["widgetKey"], data["widgetPlacement"]), ("subagentes", "belowEditor"))
                 paineis.append(data.get("widgetLines"))
                 if dialogo and paineis[-1] and "pede aprovação" in paineis[-1][0]:
-                    resposta = {"type": "extension_ui_response", "id": dialogo, "confirmed": False}
+                    resposta = {"type": "extension_ui_response", "id": dialogo, "value": "No"}
                     rpc.proc.stdin.write(json.dumps(resposta) + "\n")
                     rpc.proc.stdin.flush()
                     dialogo = "respondido"
                 elif dialogo == "respondido" and paineis[-1] is None:
                     break
-            elif data.get("method") == "confirm":
+            elif data.get("method") == "select":
                 dialogo = data["id"]
         self.assertIn("\uf040 implementador\x1b[2m · tarefa · m · ", paineis[0][0])
         self.assertTrue(any(p and "pede aprovação" in p[0] for p in paineis), paineis)
@@ -636,8 +636,21 @@ class SubagentesNoPi(ComSubagentes):
     def test_o_nao_do_dono_recusa_no_subagente(self):
         self.principal = [self.pede_agente()]
         self.filha = [("bash", {"command": "git push"}), "fim"]
-        self.rpc().conversa("lance", lambda _: {"confirmed": False})
+        self.rpc().conversa("lance", lambda _: {"value": "No"})
         self.assertIn("O dono não aprovou", self.lidos(self.da_filha()[-1]))
+
+    def test_a_aprovacao_do_subagente_abre_no_nao_e_so_o_yes_aprova(self):
+        # a primeira opção é a que o pi abre marcada, e a que o Enter escolhe
+        rpc = self.rpc()
+        respostas = (lambda d: {"value": d["options"][0]}, lambda _: {"cancelled": True},
+                     lambda _: {"value": "Sim"}, lambda _: {"confirmed": True})
+        for numero, responde in enumerate(respostas):
+            with self.subTest(numero=numero):
+                self.principal = [self.pede_agente()]
+                self.filha = [("bash", {"command": "git push"}), "fim"]
+                (dialogo,) = rpc.conversa("lance", responde)
+                self.assertEqual((dialogo["method"], dialogo["options"]), ("select", ["No", "Yes"]))
+                self.assertIn("O dono não aprovou", self.lidos(self.da_filha()[-1]))
 
     def test_abortar_a_sessao_para_o_subagente_em_primeiro_plano(self):
         self.principal = [self.pede_agente()]
@@ -706,10 +719,10 @@ class SubagentesNoPi(ComSubagentes):
         self.principal = [self.pede_agente(), "pronto", "de novo", "nada"]
         self.filha = [("bash", {"command": "git push"}), "fim"]
         rpc = self.rpc()
-        rpc.conversa("lance", lambda _: {"confirmed": False})
+        rpc.conversa("lance", lambda _: {"value": "No"})
         self.assertEqual(list((self.tmp / "run" / "claude-travas").glob("prebash-*")), [])
         (self.proj / "a.sh").write_text("echo de-outra-sessao\n")
-        rpc.conversa("e agora", lambda _: {"confirmed": False})
+        rpc.conversa("e agora", lambda _: {"value": "No"})
         self.assertNotIn("/verificar", textos(self.da_principal()[-1]["messages"], "user"))
 
     def test_a_escrita_aprovada_depois_do_turno_principal_ainda_e_cobrada(self):
@@ -734,14 +747,14 @@ class SubagentesNoPi(ComSubagentes):
         dialogo, acabou = None, False
         for line in rpc.proc.stdout:
             data = json.loads(line)
-            if data.get("type") == "extension_ui_request" and data.get("method") == "confirm":
+            if data.get("type") == "extension_ui_request" and data.get("method") == "select":
                 dialogo = data["id"]
             elif data.get("type") == "agent_settled":
                 acabou = True
             if dialogo and acabou:
                 break
         self.assertEqual((self.proj / "a.sh").read_text(), "echo a\n")
-        rpc.proc.stdin.write(json.dumps({"type": "extension_ui_response", "id": dialogo, "confirmed": True}) + "\n")
+        rpc.proc.stdin.write(json.dumps({"type": "extension_ui_response", "id": dialogo, "value": "Yes"}) + "\n")
         rpc.proc.stdin.flush()
         self.ate(rpc, lambda: "/verificar" in textos(self.da_principal()[-1]["messages"], "user"))
         self.assertEqual((self.proj / "a.sh").read_text(), "echo b\n")
@@ -752,7 +765,7 @@ class SubagentesNoPi(ComSubagentes):
                 self.principal = [self.pede_agente(run_in_background=True), "esperando"]
                 self.filha = [("bash", {"command": "sleep 300"})]
                 rpc = self.rpc()
-                rpc.conversa("lance", lambda _: {"confirmed": True})
+                rpc.conversa("lance", lambda _: {"value": "Yes"})
                 dormindo = lambda: [p for p, linha in processos(self.tmp) if linha == "sleep 300"]
                 self.assertTrue(espera_ate(dormindo), processos(self.tmp))
                 if jeito == "fecha o stdin":

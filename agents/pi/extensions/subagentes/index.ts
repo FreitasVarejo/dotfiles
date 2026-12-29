@@ -5,7 +5,8 @@
 // - No máximo quatro processos ao mesmo tempo; quem não acha vaga espera na fila.
 // - Em segundo plano (`run_in_background`), a ferramenta volta na hora e o relatório entra na conversa quando
 //   chega. Sem tela (print, json) nada fica em segundo plano: a sessão acabaria antes dele.
-// - O que o subagente perguntaria aparece na tela principal, com o nome dele. Sem tela, é recusado.
+// - O que o subagente perguntaria aparece na tela principal, com o nome dele. Sem tela, é recusado. O pedido de
+//   aprovação abre com "No" marcado, para o Enter de quem está digitando não aprovar.
 // - O que ele toca conta para as travas da sessão principal (`agents/pi/subagente.ts` e a extensão `travas`).
 // - Fechar, trocar ou recarregar a sessão encerra todos; o `vigia.py` faz o mesmo quando ela morre sem aviso.
 //
@@ -63,7 +64,12 @@ export default function (pi: ExtensionAPI) {
     if (!tela?.hasUI) return { cancelled: true }
     const titulo = "Subagente " + agente.id + " pede aprovação\n" + pedido.title
     if (pedido.method === "confirm") {
-      return { confirmed: await tela.ui.confirm(titulo, pedido.message ?? "", { signal: sinal }) }
+      // O `confirm` do pi abre em "Yes" e não aceita outro padrão; o `select` marca a primeira opção.
+      const escolha = await tela.ui.select(titulo + "\n" + (pedido.message ?? ""), ["No", "Yes"], {
+        signal: sinal,
+        blockedKind: "permission",
+      })
+      return { confirmed: escolha === "Yes" }
     }
     const valor =
       pedido.method === "select"
