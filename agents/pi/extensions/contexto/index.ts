@@ -4,8 +4,8 @@
 // Antes de cada turno, os arquivos de contexto do prompt de sistema são trocados pela lista completa, e a
 // memória e as instruções do pi (`agents/pi/instructions.md`) entram como seções. O pi só reenvia o que mudou.
 // Depois de `read`, `edit` ou `write`, a regra com `paths:` que casa vai no fim do resultado da ferramenta.
-// A confiança na pasta, que o `@import` de fora do repo exige, se lê de `agents/pi/confianca.ts`; quem a
-// pergunta é a extensão `travas`, antes do primeiro turno.
+// A confiança na pasta, que o `@import` de fora do repo e o link para fora dele exigem, se lê de
+// `agents/pi/confianca.ts`; quem a pergunta é a extensão `travas`, antes do primeiro turno.
 // Com `pi -nc` (`--no-context-files`), nada de arquivo de instrução nem regra entra: só a memória.
 //
 // A API vem de docs/extensions.md do pi (`before_agent_start`, `tool_result`, `session_compact`); uma versão
@@ -58,7 +58,7 @@ export default function (pi: ExtensionAPI) {
     pending.delete(event.toolCallId)
     if (!event.isError && !off) {
       const names: string[] = []
-      for (const rule of pathRules(ctx.cwd, home, event.toolName, event.input)) {
+      for (const rule of pathRules(ctx.cwd, home, event.toolName, event.input, trusted(ctx.cwd, home))) {
         if (given.has(rule.file)) continue
         given.add(rule.file)
         blocks.push(rule.text)

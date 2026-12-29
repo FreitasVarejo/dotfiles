@@ -137,6 +137,89 @@ class Logica(ComProjeto):
         achados = self.js("m.outsideImports(proj, home)")
         self.assertEqual(sorted(achados), ["@../atalho.md", "@~/ObsidianVault/nota.md"])
 
+    def links(self):
+        """Um repo cujos arquivos de instrução são link para fora dele, e um link que fica dentro."""
+        (self.proj / ".git").mkdir()
+        for rel, text in (("fora/claude.md", "LINK-CLAUDE @~/fora/filha.md\n"), ("fora/filha.md", "FILHA-DO-LINK\n"),
+                          ("fora/local.md", "LINK-LOCAL\n"), ("fora/dot.md", "LINK-DOT\n"),
+                          ("fora/regra.md", "LINK-REGRA\n"),
+                          ("fora/regras/py.md", '---\npaths: ["**/*.py"]\n---\nLINK-REGRA-PY\n')):
+            self.grava(rel, text)
+        fora = self.home / "fora"
+        for rel, alvo in (("CLAUDE.md", "claude.md"), ("CLAUDE.local.md", "local.md"), (".claude/CLAUDE.md", "dot.md"),
+                          (".claude/rules/sempre.md", "regra.md")):
+            (self.proj / rel).unlink()
+            os.symlink(fora / alvo, self.proj / rel)
+        # a pasta inteira que é link também conta
+        os.symlink(fora / "regras", self.proj / ".claude/rules/pasta")
+        os.symlink(self.proj / "docs/a.md", self.proj / ".claude/rules/de-dentro.md")
+        self.grava("proj/a.py", "x\n")
+
+    DE_FORA = ("LINK-CLAUDE", "FILHA-DO-LINK", "LINK-LOCAL", "LINK-DOT", "LINK-REGRA")
+
+    def test_o_link_para_fora_do_repo_so_entra_com_confianca(self):
+        self.links()
+        # o pi lê o `CLAUDE.md` sozinho, e a leitura dele também sai
+        tudo = self.texto(False, ["proj/CLAUDE.md"])
+        for trecho in self.DE_FORA + ("CRU-DO-PI",):
+            self.assertNotIn(trecho, tudo)
+        for rel in ("CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md"):
+            aviso = "[arquivo ignorado, link para fora do repo em pasta sem confiança: %s]" % (self.proj / rel)
+            self.assertIn(aviso, tudo)
+        # o link que não sai do repo, e o do usuário
+        self.assertIn("DOC-IMPORTADO", tudo)
+        self.assertIn("USUARIO-TEXTO", tudo)
+        tudo = self.texto(True, ["proj/CLAUDE.md"])
+        for trecho in self.DE_FORA:
+            self.assertIn(trecho, tudo)
+        self.assertNotIn("sem confiança", tudo)
+
+    def test_o_claude_md_do_usuario_e_o_da_config_do_pi_podem_ser_link(self):
+        (self.proj / ".git").mkdir()
+        dotfiles = self.tmp / "dotfiles"
+        dotfiles.mkdir()
+        (dotfiles / "user.md").write_text("DO-DONO-LINKADO\n")
+        (dotfiles / "regra.md").write_text("REGRA-DO-DONO-LINKADA\n")
+        (dotfiles / "pi.md").write_text("x\n")
+        for rel, alvo in ((".claude/CLAUDE.md", "user.md"), (".claude/rules/maquina.md", "regra.md")):
+            (self.home / rel).unlink()
+            os.symlink(dotfiles / alvo, self.home / rel)
+        (self.home / ".pi/agent").mkdir(parents=True)
+        os.symlink(dotfiles / "pi.md", self.home / ".pi/agent/CLAUDE.md")
+        tudo = self.texto(False, [".pi/agent/CLAUDE.md"])
+        for trecho in ("DO-DONO-LINKADO", "REGRA-DO-DONO-LINKADA", "CRU-DO-PI"):
+            self.assertIn(trecho, tudo)
+        self.assertNotIn("sem confiança", tudo)
+
+    def test_o_link_que_ficou_de_fora_nao_esconde_o_destino_que_o_pi_leu(self):
+        (self.proj / ".git").mkdir()
+        self.grava("AGENTS.md", "AGENTS-DA-HOME\n")
+        (self.proj / "CLAUDE.md").unlink()
+        os.symlink(self.home / "AGENTS.md", self.proj / "CLAUDE.md")
+        self.assertIn("CRU-DO-PI", self.texto(False, ["AGENTS.md"]))
+
+    def test_os_links_que_a_pergunta_cita(self):
+        self.links()
+        self.grava(".config/gh/hosts.yml", "SEGREDO-DE-MENTIRA\n")
+        os.symlink(self.home / ".config/gh/hosts.yml", self.proj / ".claude/rules/barrada.md")
+        achados = self.js("m.outsideLinks(proj, home)")
+        self.assertEqual(sorted(achados), [
+            "~/proj/.claude/CLAUDE.md -> ~/fora/dot.md",
+            "~/proj/.claude/rules/pasta/py.md -> ~/fora/regras/py.md",
+            "~/proj/.claude/rules/sempre.md -> ~/fora/regra.md",
+            "~/proj/CLAUDE.local.md -> ~/fora/local.md",
+            "~/proj/CLAUDE.md -> ~/fora/claude.md",
+        ])
+        # o `@import` de fora escrito no arquivo linkado entra com o "Sim": a pergunta o cita
+        self.assertEqual(self.js("m.outsideImports(proj, home)"), ["@~/fora/filha.md"])
+
+    def test_a_regra_com_paths_que_e_link_para_fora_so_entra_com_confianca(self):
+        self.links()
+        expr = 'm.pathRules(proj, home, "read", {path: "a.py"}, %s).map((r) => r.text).join()'
+        self.assertNotIn("LINK-REGRA-PY", self.js(expr % "false"))
+        self.assertIn("REGRA-PY-DO-USUARIO", self.js(expr % "false"))
+        self.assertIn("LINK-REGRA-PY", self.js(expr % "true"))
+
     def test_o_que_o_pi_leu_e_o_resto_nao_cobre_fica(self):
         self.grava("acima/CLAUDE.md", "DE-FORA\n")
         files = self.arquivos(["acima/CLAUDE.md"])
@@ -290,6 +373,23 @@ class NoPi(PiFalso):
                 self.assertNotIn("SEGREDO-DE-MENTIRA", json.dumps(self.provedor.pedidos))
                 self.assertIn("import barrado pelo deny.json", self.sistema())
                 self.assertEqual("NOTA-DO-VAULT" in self.sistema(), trusted)
+
+    def test_o_claude_md_que_e_link_para_fora_entra_so_na_pasta_confiada(self):
+        self.grava("ObsidianVault/nota.md", "NOTA-LINKADA\n")
+        self.grava("ObsidianVault/regra.md", '---\npaths: ["bash/**"]\n---\nREGRA-LINKADA\n')
+        # sem o `AGENTS.md`, é o `CLAUDE.md` que o pi lê sozinho
+        (self.proj / "AGENTS.md").unlink()
+        (self.proj / "CLAUDE.md").unlink()
+        os.symlink(self.home / "ObsidianVault/nota.md", self.proj / "CLAUDE.md")
+        os.symlink(self.home / "ObsidianVault/regra.md", self.proj / ".claude/rules/linkada.md")
+        for trusted in (False, True):
+            with self.subTest(trusted=trusted):
+                self.provedor.pedidos.clear()
+                self.grava(self.agent / "confianca-claude.json", json.dumps({str(self.proj): trusted}))
+                self.provedor.respostas = [("read", {"path": "bash/x.sh"})]
+                self.pi("-p", "--no-session", "leia")
+                self.assertEqual("NOTA-LINKADA" in json.dumps(self.provedor.pedidos), trusted)
+                self.assertEqual("REGRA-LINKADA" in self.resultados(1), trusted)
 
     def test_a_regra_vai_no_resultado_da_leitura_e_uma_vez_so(self):
         self.provedor.respostas = [("read", {"path": "bash/x.sh"}), ("read", {"path": "bash/y.sh"})]

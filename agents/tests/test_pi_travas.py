@@ -906,6 +906,16 @@ class ProjetoNoPi(ComPi):
         self.assertIn("@~/ObsidianVault/nota.md", dialogo["title"])
         self.assertIn("NOTA-DO-VAULT", self.enviado())
 
+    def test_o_link_para_fora_do_repo_tambem_pergunta_e_o_sim_ja_vale(self):
+        shutil.rmtree(self.proj / ".claude")
+        self.grava("ObsidianVault/nota.md", "NOTA-LINKADA\n")
+        os.symlink(self.home / "ObsidianVault" / "nota.md", self.proj / "CLAUDE.md")
+        self.provedor.respostas = ["pronto"]
+        (dialogo,) = [d for d in self.rpc().conversa("oi", lambda _: {"value": "Sim"}) if d["method"] == "select"]
+        self.assertIn("link para arquivo de fora do repo (~/proj/CLAUDE.md -> ~/ObsidianVault/nota.md)",
+                      dialogo["title"])
+        self.assertIn("NOTA-LINKADA", self.enviado())
+
     def test_sem_nada_a_confiar_nao_ha_pergunta(self):
         shutil.rmtree(self.proj / ".claude")
         dialogos, _ = self.conversa({"value": "Sim"})

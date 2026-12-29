@@ -11,7 +11,8 @@
 //   só o da pasta da cadeia: num worktree o arquivo não existe (está fora do git) e não se busca no clone principal.
 //
 // O que o `deny.json` barra em `read` não entra nunca: nem por `@import`, nem como `CLAUDE.md` ou regra que é
-// link para lá. No pi, o `@import` de fora do repo ainda depende da confiança na pasta (`ImportGate`).
+// link para lá. No pi, o `@import` de fora do repo, e o `CLAUDE.md` ou a regra de um repo que é link para fora dele,
+// ainda dependem da confiança na pasta (`ImportGate` e `linkedOutside`).
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join, relative, resolve, sep } from "node:path"
@@ -295,7 +296,17 @@ function isNativeImport(target: string, from: string, home: string, native: Read
   return native.has(realOr(resolveImport(target, from, home)))
 }
 
-/** A regra de confiança do pi sobre o import; o OpenCode não a passa. */
+/**
+ * O `CLAUDE.md` ou a regra que é link (ele ou uma pasta no caminho) para fora de `root`, a raiz do repo dele: o
+ * mesmo risco do `@import` de fora. O `~/.claude/CLAUDE.md` e as regras do usuário são do dono, e não de repo.
+ */
+export function linkedOutside(file: string, root: string, home: string): boolean {
+  const path = resolve(file)
+  if (path === join(home, ".claude", "CLAUDE.md") || inside(join(home, ".claude", "rules"), path)) return false
+  return !inside(realOr(root), realOr(path))
+}
+
+/** A regra de confiança do pi sobre o import e o link; o OpenCode não a passa. */
 export type ImportGate = {
   /** A pasta da sessão é confiável. */
   trusted: boolean
@@ -303,14 +314,16 @@ export type ImportGate = {
   root: string
   /** Chamada em cada import de fora dela, para quem pergunta saber o que está em jogo. */
   outside?: (target: string) => void
+  /** Chamada quando o próprio arquivo fica de fora por ser link para fora do repo. */
+  held?: (file: string) => void
 }
 
 /**
  * O `CLAUDE.md` com os `@imports` expandidos: cada arquivo vira um bloco "Contents of <caminho>",
  * o importado logo depois de quem o importou. Import que sai da home é ignorado, com aviso no texto; assim
  * também o que o `deny.json` barra, o que passa de 5 níveis e, com `gate` sem confiança, o que sai do repo (o
- * caminho comparado é o real, também na cadeia). Import de arquivo em `native` (caminho real do que o harness
- * já lê) é pulado em silêncio.
+ * caminho comparado é o real, também na cadeia e no próprio `file`). Import de arquivo em `native` (caminho real do
+ * que o harness já lê) é pulado em silêncio.
  */
 export function expandClaudeMd(
   file: string,
@@ -352,6 +365,12 @@ export function expandClaudeMd(
     }
   }
   visit(file, 0)
+  // O link que fica de fora também se percorre: os `@imports` de fora dele entram junto com o "Sim", e a pergunta
+  // os cita.
+  if (gate && !gate.trusted && linkedOutside(file, gate.root, home)) {
+    gate.held?.(file)
+    return "[arquivo ignorado, link para fora do repo em pasta sem confiança: " + file + "]"
+  }
   return capBytes(parts.join("\n\n"), "CLAUDE.md cortado")
 }
 
