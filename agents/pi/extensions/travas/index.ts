@@ -4,8 +4,9 @@
 // Aqui ficam os ganchos e o que é estado de sessão.
 //
 // - `tool_call`: primeiro o que barra (`deny.json`), sem aprovação possível; depois a trava que recusa; por fim o
-//   que pergunta (`permissions.ask` do pacote e trava com `ask`), num diálogo só. Sem tela, o que perguntaria é
-//   recusado. Sem conseguir conferir o `deny.json`, a chamada é recusada; a trava que falha não barra.
+//   que pergunta (`permissions.ask` do pacote, escrita no arquivo da confiança e trava com `ask`), num diálogo só.
+//   Sem tela, o que perguntaria é recusado. Sem conseguir conferir o `deny.json`, a chamada é recusada; a trava que
+//   falha não barra.
 // - `tool_result`: tira do `grep` as linhas de arquivo barrado, também da cópia que o `details.truncation` guarda
 //   na sessão, e roda os toques (`PostToolUse` e `PostToolUseFailure`).
 // - `input`: o `UserPromptSubmit`, a cada prompt do dono.
@@ -28,7 +29,7 @@ import { homedir } from "node:os"
 import { readTrust, saveTrust, trustFile, trustKey, trusted } from "../../confianca.ts"
 import { loadProject, needsTrust, projectSkills } from "./projeto.ts"
 import type { Project } from "./projeto.ts"
-import { askRules, denyRules, evaluate, filterGrep, onDisk } from "./regras.ts"
+import { askRules, denyRules, evaluate, filterGrep, onDisk, trustRules } from "./regras.ts"
 import type { Call, RuleSet, Verdict } from "./regras.ts"
 import { ask, commands, hasHook, merge } from "./travas.ts"
 import type { Request, Response } from "./travas.ts"
@@ -106,7 +107,7 @@ export default function (pi: ExtensionAPI) {
 
   /** As regras em vigor: relidas a cada chamada, e lançam quando o `deny.json` não se confere. */
   const rules = (tool: string, cwd: string): RuleSet[] => {
-    const sets = [denyRules()]
+    const sets = [denyRules(), trustRules(home)]
     try {
       sets.push(askRules())
     } catch (error) {

@@ -144,7 +144,8 @@ the repo declares; whatever the machine added stays.
   only the keys the repo declares are compared and replaced, so what `/mcp` saves in an entry stays.
   `extensions/travas/` is pi's permissions and travas (its header says on which events): `regras.ts`
   decides what bars and what asks, from `permissions/deny.json` and the `permissions.ask` of
-  `settings/claude.json`, never from a second list; `index.ts` is glue; `adaptador.py` reads a shell
+  `settings/claude.json`, never from a second list (its one rule of its own asks before a write to the
+  trust file, which only pi has); `index.ts` is glue; `adaptador.py` reads a shell
   command through `travas/comando.py`, translates the pi event into Claude Code's hook JSON and hands it
   to `comum/travas.py`: `~/dotfiles/agents/tests/test_pi_travas.py`. The same extension brings in a
   project's `.claude/` skills, `deny`, `ask` and hooks (`projeto.ts`, `hooks_do_projeto.py`), only in a

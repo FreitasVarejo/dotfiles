@@ -125,9 +125,9 @@ class Adaptador(unittest.TestCase):
 
 
 REGRAS_JS = """
-import { askRules, denyRules, evaluate } from "%s"
+import { askRules, denyRules, evaluate, trustRules } from "%s"
 import { commands } from "%s"
-const home = process.env.HOME, cwd = %s, sets = [denyRules(), askRules()], out = []
+const home = process.env.HOME, cwd = %s, sets = [denyRules(), askRules(), trustRules(home)], out = []
 for (const [tool, input] of %s) {
   const call = { tool, input, cwd }
   if (tool === "bash") call.commands = await commands(input.command, cwd)
@@ -154,8 +154,10 @@ class Regras(unittest.TestCase):
     def veredito(self, *calls):
         script = REGRAS_JS % ((EXTENSAO / "regras.ts").as_uri(), (EXTENSAO / "travas.ts").as_uri(),
                               json.dumps(str(self.proj)), json.dumps(calls))
+        env = dict(os.environ, HOME=str(self.home))
+        env.pop("PI_CODING_AGENT_DIR", None)
         done = subprocess.run([NODE, "--no-warnings", "--input-type=module", "-e", script], capture_output=True,
-                              text=True, env=dict(os.environ, HOME=str(self.home)), timeout=600)
+                              text=True, env=env, timeout=600)
         self.assertEqual(done.returncode, 0, done.stderr)
         return json.loads(done.stdout)
 
@@ -326,6 +328,39 @@ class Regras(unittest.TestCase):
         self.confere("pergunta", "gh pr -R a/b create --fill", "gh pr --repo=a/b create")
         self.confere("passa", "gh pr -R a/b view 3", "gh -R a/b pr list")
 
+    def test_escrever_o_arquivo_da_confianca_pergunta_e_ler_nao(self):
+        arquivo = "~/.pi/agent/confianca-claude.json"
+        (self.home / ".pi" / "agent").mkdir(parents=True)
+        os.symlink(self.home / ".pi" / "agent" / "confianca-claude.json", self.proj / "atalho")
+        calls = [("write", {"path": arquivo}), ("edit", {"path": arquivo}), ("write", {"path": "atalho"})]
+        for call, veredito in zip(calls, self.veredito(*calls)):
+            self.assertEqual(len(veredito["ask"]), 1, call)
+            self.assertIn("(confiança na pasta)", veredito["ask"][0])
+        self.assertEqual(self.veredito(("read", {"path": arquivo})), [{"ask": []}])
+        self.confere("pergunta", "echo '{}' > %s" % arquivo, "echo x >> $HOME/.pi/agent/confianca-claude.json",
+                     "echo '{}' | tee %s" % arquivo, "cp /tmp/x.json %s" % arquivo, "mv /tmp/x.json %s" % arquivo,
+                     "sed -i s/false/true/ %s" % arquivo, "cd ~/.pi/agent && echo x > confianca-claude.json",
+                     "cp /tmp/confianca-claude.json ~/.pi/agent/", "mv /tmp/confianca-claude.json ~/.pi/agent",
+                     "cp -t ~/.pi/agent /tmp/confianca-claude.json", "ln -sf /tmp/confianca-claude.json ~/.pi/agent",
+                     "bash -c 'echo x > %s'" % arquivo,
+                     "cp --target-directory=~/.pi/agent /tmp/confianca-claude.json",
+                     "mv --target-directory ~/.pi/agent /tmp/confianca-claude.json",
+                     "cp -vt ~/.pi/agent /tmp/confianca-claude.json", "cp -t~/.pi/agent /tmp/confianca-claude.json",
+                     "rsync -t /tmp/confianca-claude.json ~/.pi/agent/",
+                     "cp --target=~/.pi/agent /tmp/confianca-claude.json",
+                     "cp -Zt ~/.pi/agent /tmp/confianca-claude.json", "ln -sFt ~/.pi/agent /tmp/confianca-claude.json",
+                     "cd ~/.pi/agent && ln -s /tmp/confianca-claude.json")
+        self.confere("passa", "cat %s" % arquivo, "cp %s /tmp/copia.json" % arquivo, "cp /tmp/a ~/.pi/agent/",
+                     "cp /tmp/confianca-claude.json /tmp/outra", "ls ~/.pi/agent")
+
+    def test_copiar_para_dentro_da_pasta_escreve_o_arquivo_de_la(self):
+        (self.home / "ObsidianVault").mkdir()
+        (self.proj / "n.sync-conflict-1.md").write_text("x\n")
+        self.confere("barra", "cp n.sync-conflict-1.md ~/ObsidianVault/", "mv *.md ~/ObsidianVault",
+                     "cp --target-directory=~/ObsidianVault/daily a.md", "cp -vt ~/ObsidianVault/daily a.md",
+                     "rsync -t n.sync-conflict-1.md ~/ObsidianVault/")
+        self.confere("passa", "cp n.sync-conflict-1.md /tmp/", "cp ~/ObsidianVault/a.md .")
+
     def test_ler_pelas_ferramentas_o_barrado_e_o_link_para_ele(self):
         os.symlink(self.home / ".bashrc.local", self.proj / "link")
         calls = [("read", {"path": "link"}), ("read", {"path": (self.home / ".bashrc.local").as_uri()}),
@@ -464,6 +499,21 @@ class PermissoesNoPi(ComPi):
         dialogos, lido = self.dialogo(False, "ls ~/.config/claude")
         self.assertIn("chave de API", dialogos[0]["message"])
         self.assertIn("O dono não aprovou", lido)
+
+    def test_escrever_a_confianca_pede_o_sim_do_dono(self):
+        arquivo = self.agent / "confianca-claude.json"
+        escrita = ("write", {"path": str(arquivo), "content": json.dumps({str(self.proj): True})})
+        (lido,) = self.chamada(escrita)
+        self.assertIn("não há tela para perguntar", lido)
+        self.assertIn("(confiança na pasta)", lido)
+        self.assertFalse(arquivo.exists())
+        self.provedor.pedidos.clear()
+        self.provedor.respostas = [("bash", {"command": "echo '{}' > " + str(arquivo)})]
+        dialogos = self.rpc().conversa("faça", lambda _: {"confirmed": False})
+        self.assertEqual([d["method"] for d in dialogos], ["confirm"])
+        self.assertIn("(confiança na pasta)", dialogos[0]["message"])
+        self.assertIn("O dono não aprovou", self.resultado(1))
+        self.assertFalse(arquivo.exists())
 
     def test_o_que_barra_nao_chega_a_perguntar(self):
         dialogos, lido = self.dialogo(True, "git push && env")

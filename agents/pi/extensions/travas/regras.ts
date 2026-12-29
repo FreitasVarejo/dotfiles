@@ -1,6 +1,7 @@
 // As regras de permissão no pi, na gramática do Claude Code (`Bash(git push*)`, `Read(~/x/**)`), e o veredito de
 // uma chamada de ferramenta: barra, pergunta ou passa. O que barra vem de `agents/permissions/deny.json`; o que
-// pergunta, do `permissions.ask` de `agents/settings/claude.json`. Nenhuma das listas se repete aqui.
+// pergunta, do `permissions.ask` de `agents/settings/claude.json`. Nenhuma das listas se repete aqui; a única regra
+// daqui (`trustRules`) é a do arquivo da confiança, que só o pi tem.
 //
 // O comando de shell chega lido (o `adaptador.py` o quebra pelo `agents/travas/comando.py`). Não importa o pacote
 // do pi, para o teste de `agents/tests/` carregar este arquivo no Node: escreva só sintaxe que o Node apaga (sem
@@ -9,7 +10,8 @@
 // O que o `Read(...)` e o `Edit(...)` alcançam num Bash é o que o Claude Code alcança: o alvo de um
 // redirecionamento e o argumento de um comando de arquivo conhecido (as listas abaixo). Passa, lá e aqui, o que
 // lê o arquivo sem o nomear: um script, um `grep -r` ou `cp -r` sobre a pasta de cima. Aqui passam também o nome
-// feito por chaves (`{a,b}`) e o relativo depois de um `pushd`.
+// feito por chaves (`{a,b}`), o relativo depois de um `pushd` e a cópia que não nomeia o arquivo que escreve
+// (`cp -r`, `rsync pasta/ destino`).
 //
 // Em `READERS` entra quem lê, copia ou liga um arquivo nomeado num argumento. Fica de fora o resto, porque
 // qualquer programa abre um arquivo e a lista não tem fim: o que o recebe num subcomando, numa opção própria ou
@@ -18,6 +20,7 @@ import { readFileSync, realpathSync, statSync } from "node:fs"
 import { basename, dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { matches, readDeny } from "../../../comum/caminhos.ts"
+import { trustFile } from "../../confianca.ts"
 
 /** Um comando simples, como o `adaptador.py comandos` o devolve. */
 export type Command = {
@@ -45,6 +48,8 @@ const READERS = new Set(
 /** Escrevem em todo argumento; os de `WRITE_LAST`, só no destino. */
 const WRITERS = new Set("chmod chown mkdir mv rm rmdir shred tee touch truncate unlink".split(" "))
 const WRITE_LAST = new Set("cp install ln rsync".split(" "))
+/** Quem aceita a pasta de destino numa opção; o `-t` do `rsync` é outra coisa. */
+const TARGET_OPTION = new Set("cp install ln mv".split(" "))
 /** Opções antes do subcomando que levam um argumento à parte: `git -C x push` é um `git push`. */
 const GLOBAL_OPTS: Record<string, Set<string>> = {
   git: new Set("-C -c --git-dir --work-tree --namespace --super-prefix --config-env --attr-source".split(" ")),
@@ -90,6 +95,11 @@ export function askRules(file?: string): RuleSet {
   const path =
     file ?? join(dirname(realpathSync(fileURLToPath(import.meta.url))), "..", "..", "..", "settings", "claude.json")
   return settingsRules(JSON.parse(readFileSync(path, "utf8")), "agents/settings/claude.json")
+}
+
+/** Quem escreve o arquivo da confiança dá confiança a uma pasta para a sessão seguinte: a escrita pergunta. */
+export function trustRules(home: string): RuleSet {
+  return { origin: "confiança na pasta", deny: [], ask: ["Edit(" + resolve(trustFile(home)) + ")"] }
 }
 
 /** O caminho como o pi o abre: `~`, `file://` e relativo à pasta da sessão. */
@@ -140,6 +150,41 @@ function forms(command: Command): string[] {
   return [...out]
 }
 
+/**
+ * A pasta de destino dada por opção: `-t x`, `-vtx`, `--target-directory=x`, também abreviada. Antes do `t`, só
+ * opção sem valor.
+ */
+function targetOption(name: string, args: string[]): string | undefined {
+  if (!TARGET_OPTION.has(name)) return undefined
+  for (let at = 0; at < args.length; at++) {
+    const found = args[at].match(/^--t[a-z-]*(?:=([\s\S]*))?$|^-[abcdfiFHlLnPprRsuvxCDZ]*t([\s\S]*)$/)
+    if (found) return found[1] || found[2] || args[at + 1]
+  }
+  return undefined
+}
+
+/** Quando o destino de um `cp` ou `mv` é uma pasta, o que se escreve é o arquivo dentro dela. */
+function intoFolder(command: Command, home: string): string[] {
+  const name = basename(command.words[0] ?? "")
+  if (name !== "mv" && !WRITE_LAST.has(name)) return []
+  const args = command.words.slice(1)
+  const values = args.filter((arg) => !arg.startsWith("-"))
+  // O `ln` de um argumento só cria o link na pasta em que roda.
+  const here = name === "ln" && values.length === 1 ? "." : undefined
+  const target = targetOption(name, args) ?? here ?? values.at(-1)
+  if (!target) return []
+  const folder = onDisk(target, command.cwd, home)
+  try {
+    if (!statSync(folder).isDirectory()) return []
+  } catch {
+    return []
+  }
+  return values
+    .filter((value) => value !== target)
+    .flatMap((value) => command.globs[value] ?? [value])
+    .map((source) => join(folder, basename(source)))
+}
+
 function filesOf(command: Command, home: string): { reads: string[]; writes: string[] } {
   const name = basename(command.words[0] ?? "")
   const args = command.words.slice(1)
@@ -154,8 +199,8 @@ function filesOf(command: Command, home: string): { reads: string[]; writes: str
   if (WRITERS.has(name) || inPlace) writes = values
   else if (name === "dd") writes = args.filter((arg) => arg.startsWith("of=")).map((arg) => arg.slice(3))
   else if (WRITE_LAST.has(name)) {
-    const target = args.indexOf("-t")
-    writes = target >= 0 ? args.slice(target + 1, target + 2) : values.slice(-1)
+    const target = targetOption(name, args)
+    writes = target === undefined ? values.slice(-1) : [target]
   }
   const reads = READERS.has(name) ? values : []
   const full = (words: string[]) =>
@@ -163,7 +208,7 @@ function filesOf(command: Command, home: string): { reads: string[]; writes: str
       .flatMap((word) => [word, ...(command.globs[word] ?? [])])
       .filter((word) => word !== "")
       .map((word) => onDisk(word, command.cwd, home))
-  return { reads: full(reads), writes: full(writes) }
+  return { reads: full(reads), writes: [...full(writes), ...intoFolder(command, home)] }
 }
 
 type Subjects = { tool: string; forms: string[]; reads: string[]; writes: string[] }
