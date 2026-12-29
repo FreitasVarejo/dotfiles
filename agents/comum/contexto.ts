@@ -11,8 +11,8 @@
 //   só o da pasta da cadeia: num worktree o arquivo não existe (está fora do git) e não se busca no clone principal.
 //
 // O que o `deny.json` barra em `read` não entra nunca: nem por `@import`, nem como `CLAUDE.md` ou regra que é
-// link para lá. No pi, o `@import` de fora do repo, e o `CLAUDE.md` ou a regra de um repo que é link para fora dele,
-// ainda dependem da confiança na pasta (`ImportGate` e `linkedOutside`).
+// link para lá. No pi, o `@import` de fora do repo, e o `CLAUDE.md`, o `AGENTS.md` ou a regra de um repo que é link
+// para fora dele, ainda dependem da confiança na pasta (`ImportGate` e `linkedOutside`).
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join, relative, resolve, sep } from "node:path"

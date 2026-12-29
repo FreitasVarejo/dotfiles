@@ -3,9 +3,10 @@
 // o teste de `agents/tests/` carregar este arquivo no Node: escreva só sintaxe que o Node apaga (sem enum nem
 // parameter property) e importe com `.ts`.
 //
-// O `@import` de fora do repo, e o `CLAUDE.md`, o `CLAUDE.local.md` ou a regra de um repo que é link para fora dele,
-// só entram em pasta confiável (`agents/pi/confianca.ts`), também o que o próprio pi leu; os do `~/.claude/` e da
-// config do pi são do dono. O que o `deny.json` barra não entra, nem o que o próprio pi leu.
+// O `@import` de fora do repo, e o `CLAUDE.md`, o `CLAUDE.local.md`, o `AGENTS.md`, o `AGENTS.override.md` ou a regra
+// de um repo que é link para fora dele, só entram em pasta confiável (`agents/pi/confianca.ts`), também o que o próprio
+// pi leu; os do `~/.claude/` e da config do pi são do dono. O que o `deny.json` barra não entra, nem o que o próprio pi
+// leu.
 //
 // O pi lê sozinho, por pasta, só o primeiro entre `AGENTS.override.md`, `AGENTS.md` e `CLAUDE.md`, e não segue
 // `@import`. O que o Claude Code carrega na partida e entra aqui: o `~/.claude/CLAUDE.md` e as regras sem `paths:`
@@ -35,6 +36,7 @@ import { trustFile } from "../../confianca.ts"
 export type ContextFile = { path: string; content: string }
 
 const CLAUDE_NAME = /^claude(\.local)?\.md$/i
+const AGENTS_NAME = /^agents(\.override)?\.md$/i
 
 const PER_FOLDER = [
   { name: "CLAUDE.md", prefix: "claude-md" },
@@ -42,10 +44,24 @@ const PER_FOLDER = [
   { name: "CLAUDE.local.md", prefix: "claude-local-md" },
 ]
 
-/** Um `CLAUDE.md` que o pi leu sozinho e é link para fora do repo dele. O da config do pi é do dono. */
+/** O que o pi também lê sozinho numa pasta e a lista acima não tem. */
+const PI_ONLY_NAMES = ["CLAUDE.MD", "AGENTS.override.md", "AGENTS.md", "AGENTS.MD"]
+
+/** O arquivo da config do pi: é do dono. */
+function ofPiConfig(path: string, home: string): boolean {
+  return resolve(dirname(path)) === resolve(dirname(trustFile(home)))
+}
+
+/** Um arquivo de instrução que o pi leu sozinho e é link para fora do repo dele. */
 function nativeLink(path: string, home: string): boolean {
-  if (!CLAUDE_NAME.test(basename(path)) || resolve(dirname(path)) === resolve(dirname(trustFile(home)))) return false
+  const name = basename(path)
+  if ((!CLAUDE_NAME.test(name) && !AGENTS_NAME.test(name)) || ofPiConfig(path, home)) return false
   return linkedOutside(path, findProject(dirname(path)).root, home)
+}
+
+/** O aviso que fica no lugar do arquivo, na forma do que `expandClaudeMd` põe no do `CLAUDE.md`. */
+function heldNotice(path: string): string {
+  return "[arquivo ignorado, link para fora do repo em pasta sem confiança: " + path + "]"
 }
 
 /**
@@ -60,7 +76,10 @@ export function contextFiles(
   loaded: readonly ContextFile[],
   trusted: boolean = false,
 ): ContextFile[] {
-  const native = loaded.filter((file) => readable(file.path, home) && (trusted || !nativeLink(file.path, home)))
+  const allowed = loaded.filter((file) => readable(file.path, home))
+  const native = allowed.filter((file) => trusted || !nativeLink(file.path, home))
+  // O `AGENTS.md` que fica de fora: o pi parou nele, e o `CLAUDE.md` da mesma pasta ficou sem ler.
+  const stopped = allowed.filter((file) => !native.includes(file) && AGENTS_NAME.test(basename(file.path)))
   const read = new Set(native.filter((file) => !CLAUDE_NAME.test(basename(file.path))).map((file) => realOr(file.path)))
   const seen = new Set<string>()
   const user: ContextFile[] = []
@@ -86,7 +105,20 @@ export function contextFiles(
     if (trusted || !linkedOutside(rule.file, root, home)) add(project, rule.file, rule.body)
   }
 
-  return [...user, ...native.filter((file) => !seen.has(realOr(file.path))), ...project]
+  // A cadeia acima não alcança toda pasta que o pi alcança (fora da home) nem o `CLAUDE.MD`.
+  const above: ContextFile[] = []
+  for (const { path } of stopped) {
+    add(project, path, heldNotice(path), path)
+    const dir = dirname(path)
+    const file = ["CLAUDE.md", "CLAUDE.MD"]
+      .map((name) => join(dir, name))
+      .find((candidate) => readable(candidate, home) && readText(candidate) !== undefined)
+    if (!file) continue
+    const value = expandClaudeMd(file, home, read, { ...gate, root: findProject(dir).root })
+    add(above, file, value, held.has(file) ? file : undefined)
+  }
+
+  return [...user, ...native.filter((file) => !seen.has(realOr(file.path))), ...above, ...project]
 }
 
 /** Os `@imports` de fora do repo na cadeia da sessão, os que dependem da confiança. */
@@ -97,8 +129,8 @@ export function outsideImports(cwd: string, home: string): string[] {
 }
 
 /**
- * Os `CLAUDE.md` e as regras de repo que são link para fora dele, os que dependem da confiança, cada um com o
- * destino. Procura até a raiz do disco, como o pi.
+ * Os `CLAUDE.md`, os `AGENTS.md` e as regras de repo que são link para fora dele, os que dependem da confiança, cada
+ * um com o destino. Procura até a raiz do disco, como o pi.
  */
 export function outsideLinks(cwd: string, home: string): string[] {
   const found = new Set<string>()
@@ -107,7 +139,9 @@ export function outsideLinks(cwd: string, home: string): string[] {
   }
   for (let dir = resolve(cwd); ; dir = dirname(dir)) {
     const { root } = findProject(dir)
-    for (const name of [...PER_FOLDER.map((file) => file.name), "CLAUDE.MD"]) check(join(dir, name), root)
+    for (const name of [...PER_FOLDER.map((file) => file.name), ...PI_ONLY_NAMES]) {
+      if (!ofPiConfig(join(dir, name), home)) check(join(dir, name), root)
+    }
     if (dirname(dir) === dir) break
   }
   const { root } = findProject(cwd)

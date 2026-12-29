@@ -198,6 +198,89 @@ class Logica(ComProjeto):
         os.symlink(self.home / "AGENTS.md", self.proj / "CLAUDE.md")
         self.assertIn("CRU-DO-PI", self.texto(False, ["AGENTS.md"]))
 
+    def agents_link(self, nome="AGENTS.md", alvo="fora/agents.md"):
+        """O `nome` do repo é link para fora dele; o `CLAUDE.md` ao lado o importa."""
+        (self.proj / ".git").mkdir(exist_ok=True)
+        self.grava(alvo, "LINK-AGENTS\n")
+        (self.proj / "AGENTS.md").unlink()
+        os.symlink(self.home / alvo, self.proj / nome)
+        (self.proj / "CLAUDE.md").write_text("@%s\n\nCLAUDE-PROPRIO\n" % nome)
+
+    def aviso(self, path):
+        return "[arquivo ignorado, link para fora do repo em pasta sem confiança: %s]" % path
+
+    def test_o_agents_md_que_e_link_para_fora_so_entra_com_confianca(self):
+        for nome in ("AGENTS.md", "AGENTS.override.md", "AGENTS.MD"):
+            with self.subTest(nome=nome):
+                for sobra in ("AGENTS.md", "AGENTS.override.md", "AGENTS.MD"):
+                    (self.proj / sobra).unlink(missing_ok=True)
+                (self.proj / "AGENTS.md").write_text("x\n")
+                self.agents_link(nome)
+                # lido pelo pi sozinho, e pelo `@import` do `CLAUDE.md`
+                tudo = self.texto(False, ["proj/" + nome])
+                self.assertNotIn("CRU-DO-PI", tudo)
+                self.assertNotIn("LINK-AGENTS", tudo)
+                self.assertIn(self.aviso(self.proj / nome), tudo)
+                self.assertIn("[import ignorado, pasta sem confiança: @%s em " % nome, tudo)
+                self.assertIn("CLAUDE-PROPRIO", tudo)
+                tudo = self.texto(True, ["proj/" + nome])
+                self.assertEqual((tudo.count("CRU-DO-PI"), tudo.count("LINK-AGENTS")), (1, 0))
+                self.assertIn("CLAUDE-PROPRIO", tudo)
+                self.assertNotIn("sem confiança", tudo)
+                # sem o pi o ter lido, o `@import` é o único caminho
+                self.assertNotIn("LINK-AGENTS", self.texto(False))
+                self.assertIn("LINK-AGENTS", self.texto(True))
+
+    def test_o_claude_md_que_so_importa_o_agents_de_fora_fica_com_o_aviso(self):
+        self.agents_link()
+        (self.proj / "CLAUDE.md").write_text("@AGENTS.md\n")
+        tudo = self.texto(False, ["proj/AGENTS.md"])
+        self.assertNotIn("LINK-AGENTS", tudo)
+        self.assertIn("[import ignorado, pasta sem confiança: @AGENTS.md em ", tudo)
+
+    def test_o_agents_md_da_config_do_pi_e_o_link_de_dentro_do_repo_entram(self):
+        (self.proj / ".git").mkdir()
+        (self.tmp / "dotfiles.md").write_text("x\n")
+        (self.home / ".pi/agent").mkdir(parents=True)
+        os.symlink(self.tmp / "dotfiles.md", self.home / ".pi/agent/AGENTS.md")
+        (self.proj / "AGENTS.md").unlink()
+        os.symlink(self.proj / "docs/a.md", self.proj / "AGENTS.md")
+        for rel in (".pi/agent/AGENTS.md", "proj/AGENTS.md"):
+            tudo = self.texto(False, [rel])
+            self.assertIn("CRU-DO-PI", tudo, rel)
+            self.assertNotIn("sem confiança", tudo)
+        # nem a pergunta o cita, numa sessão aberta na própria config do pi
+        config = json.dumps(str(self.home / ".pi/agent"))
+        self.assertEqual(self.js("m.outsideLinks(%s, home)" % config), [])
+
+    def test_o_agents_md_de_fora_nao_leva_o_claude_md_da_pasta_que_a_cadeia_nao_alcanca(self):
+        # fora da home a cadeia só tem a pasta da sessão, e o pi sobe até a raiz; `CLAUDE.MD` ela não procura
+        for nome in ("CLAUDE.md", "CLAUDE.MD"):
+            with self.subTest(nome=nome):
+                repo = self.tmp / ("repo-" + nome)
+                (repo / ".git").mkdir(parents=True)
+                (repo / "sub").mkdir()
+                (repo / nome).write_text("CLAUDE-DE-CIMA\n")
+                (self.tmp / "segredo.md").write_text("LINK-AGENTS\n")
+                os.symlink(self.tmp / "segredo.md", repo / "AGENTS.md")
+                lido = json.dumps([{"path": str(repo / "AGENTS.md"), "content": "CRU-DO-PI"}])
+                expr = "m.contextFiles(%s, home, %s, %%s)" % (json.dumps(str(repo / "sub")), lido)
+                tudo = "\n".join(f["content"] for f in self.js(expr % "false"))
+                self.assertNotIn("CRU-DO-PI", tudo)
+                self.assertIn(self.aviso(repo / "AGENTS.md"), tudo)
+                self.assertEqual(tudo.count("CLAUDE-DE-CIMA"), 1)
+                # com confiança o pi ficou no `AGENTS.md`, como sempre
+                tudo = "\n".join(f["content"] for f in self.js(expr % "true"))
+                self.assertIn("CRU-DO-PI", tudo)
+                self.assertNotIn("CLAUDE-DE-CIMA", tudo)
+
+    def test_os_links_de_agents_md_que_a_pergunta_cita(self):
+        self.agents_link()
+        for nome in ("AGENTS.override.md", "AGENTS.MD"):
+            os.symlink(self.home / "fora/agents.md", self.proj / nome)
+        self.assertEqual(sorted(self.js("m.outsideLinks(proj, home)")),
+                         ["~/proj/%s -> ~/fora/agents.md" % n for n in ("AGENTS.MD", "AGENTS.md", "AGENTS.override.md")])
+
     def test_os_links_que_a_pergunta_cita(self):
         self.links()
         self.grava(".config/gh/hosts.yml", "SEGREDO-DE-MENTIRA\n")
@@ -390,6 +473,21 @@ class NoPi(PiFalso):
                 self.pi("-p", "--no-session", "leia")
                 self.assertEqual("NOTA-LINKADA" in json.dumps(self.provedor.pedidos), trusted)
                 self.assertEqual("REGRA-LINKADA" in self.resultados(1), trusted)
+
+    def test_o_agents_md_que_e_link_para_fora_entra_so_na_pasta_confiada(self):
+        self.grava("ObsidianVault/nota.md", "NOTA-LINKADA\n")
+        (self.proj / "AGENTS.md").unlink()
+        os.symlink(self.home / "ObsidianVault/nota.md", self.proj / "AGENTS.md")
+        # com o `@AGENTS.md` no `CLAUDE.md` e sem ele
+        for claude in ("@AGENTS.md\n\nCLAUDE-PROPRIO\n", "CLAUDE-PROPRIO\n"):
+            (self.proj / "CLAUDE.md").write_text(claude)
+            for trusted in (False, True):
+                with self.subTest(claude=claude, trusted=trusted):
+                    self.provedor.pedidos.clear()
+                    self.grava(self.agent / "confianca-claude.json", json.dumps({str(self.proj): trusted}))
+                    self.pi("-p", "--no-session", "oi")
+                    self.assertEqual(json.dumps(self.provedor.pedidos).count("NOTA-LINKADA"), int(trusted))
+                    self.assertIn("CLAUDE-PROPRIO", self.sistema())
 
     def test_a_regra_vai_no_resultado_da_leitura_e_uma_vez_so(self):
         self.provedor.respostas = [("read", {"path": "bash/x.sh"}), ("read", {"path": "bash/y.sh"})]

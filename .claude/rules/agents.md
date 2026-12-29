@@ -115,9 +115,9 @@ the repo declares; whatever the machine added stays.
   `extensions/contexto/` brings Claude Code's context to pi (its header says what): the logic is in
   `comum/contexto.ts` and its `contexto.ts` holds only what is pi's, free of the pi package, so it
   runs under Node. In pi, and only there, an `@import` from outside the repo needs the folder trust
-  below, and so does a repo's `CLAUDE.md`, `CLAUDE.local.md` or rule that is a link to a file outside
-  it. `instructions.md` is the instructions file only pi reads, with the rules for writing
-  the memory shared with Claude Code. A test that needs a model gets the fake provider of
+  below, and so does a repo's `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.override.md` or
+  rule that is a link to a file outside it. `instructions.md` is the instructions file only pi reads,
+  with the rules for writing the memory shared with Claude Code. A test that needs a model gets the fake provider of
   `~/dotfiles/agents/tests/pi_falso.py`, never a real one: `~/dotfiles/agents/tests/test_pi_contexto.py`.
   pi does not read `~/.claude`: the setup merges this package's `skills/` directory into its `skills`
   setting. `extensions/apelidos/` turns a skill's `/nome` into pi's `/skill:nome` and adds the
