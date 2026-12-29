@@ -13,9 +13,9 @@ _t_completion() {
   local sessions
   sessions=$(tmux -u list-sessions -F "#{session_name}" 2>/dev/null)
 
-  # Get list of hosts from ~/.ssh/config (skip wildcard patterns)
+  # Hosts do ssh, sem os curingas (_t_ssh_hosts vem do tmux-shortcuts.sh)
   local ssh_hosts
-  ssh_hosts=$(awk 'tolower($1) == "host" { for (i = 2; i <= NF; i++) if ($i !~ /[*?]/) print $i }' ~/.ssh/config 2>/dev/null)
+  ssh_hosts=$(_t_ssh_hosts | awk '!/[*?]/')
 
   # Determine context: first argument (command) or second+ argument (session/args)
   if [[ $cword -eq 1 ]]; then
@@ -42,7 +42,7 @@ _t_completion() {
         fi
         ;;
       ssh)
-        # t ssh <session> <host> [path]: session has no completion, host comes from ~/.ssh/config
+        # t ssh <session> <host> [path]: session has no completion, host comes from _t_ssh_hosts
         if [[ $cword -eq 3 ]]; then
           mapfile -t COMPREPLY < <(compgen -W "$ssh_hosts" -- "$cur")
         else
