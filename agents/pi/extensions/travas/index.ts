@@ -21,12 +21,16 @@
 // - As regras do projeto se somam às do `deny.json`, e os hooks dele rodam depois das travas. Sem conseguir ler
 //   um arquivo de settings de uma pasta confiável, o que as regras alcançam passa a perguntar.
 //
+// Num subagente (`agents/pi/subagente.ts`), as travas anotam com o id da sessão principal; o `UserPromptSubmit`, o
+// `SessionStart`, o Stop e a pergunta da confiança ficam com ela.
+//
 // A API vem de docs/extensions.md do pi (`tool_call`, `tool_result`, `input`, `session_start`,
 // `resources_discover`, `before_agent_start`, `agent_before_settle`, `agent_settled`, `ctx.hasUI`,
 // `ctx.ui.confirm`, `ctx.ui.select`); uma versão nova se confere lá.
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent"
 import { homedir } from "node:os"
 import { readTrust, saveTrust, trustFile, trustKey, trusted } from "../../confianca.ts"
+import { subagente } from "../../subagente.ts"
 import { loadProject, needsTrust, projectSkills } from "./projeto.ts"
 import type { Project } from "./projeto.ts"
 import { askRules, denyRules, evaluate, filterGrep, onDisk, trustRules } from "./regras.ts"
@@ -39,6 +43,9 @@ const GATED = new Set(["bash", "read", "grep", "find", "ls", "edit", "write"])
 
 export default function (pi: ExtensionAPI) {
   const home = homedir()
+  // Num subagente, o que ele toca conta para a sessão principal, e o que é do prompt do dono e do fim do turno dele
+  // fica com ela.
+  const filho = subagente()
   // O Stop já pediu mais um turno neste prompt.
   let stopActive = false
   // O `.claude/` do projeto confiado, lido uma vez por sessão: editá-lo no meio dela não muda o que vale.
@@ -50,6 +57,8 @@ export default function (pi: ExtensionAPI) {
   let startContext: string | undefined
   let promptContext: string | undefined
   const pending = new Map<string, string[]>()
+  // Num subagente, os `bash` que as travas fotografaram e que ainda não voltaram.
+  const fotografados = new Map<string, Record<string, unknown>>()
 
   const current = (cwd: string): Project | undefined => {
     if (snapshot) return snapshot
@@ -57,7 +66,7 @@ export default function (pi: ExtensionAPI) {
   }
 
   const askTrust = async (ctx: ExtensionContext) => {
-    if (!ctx.hasUI) return
+    if (!ctx.hasUI || filho) return
     const answer = readTrust(ctx.cwd, home)
     if (answer === "torta" && !asked.has(answer)) {
       asked.add(answer)
@@ -83,8 +92,17 @@ export default function (pi: ExtensionAPI) {
     }
   }
 
+  const asRequest = (ctx: ExtensionContext, request: Omit<Request, "sessao" | "cwd">): Request => {
+    const full: Request = { ...request, sessao: filho?.pai ?? ctx.sessionManager.getSessionId(), cwd: ctx.cwd }
+    // Dois processos na mesma sessão podem repetir o id de uma chamada: o do subagente leva o nome dele.
+    if (filho && full.chamada) full.chamada = filho.id + "-" + full.chamada
+    // O Bash dele pode seguir rodando quando o turno principal acaba, e a trava precisa saber que vive.
+    if (filho) full.agente_pid = process.pid
+    return full
+  }
+
   const run = async (ctx: ExtensionContext, request: Omit<Request, "sessao" | "cwd">): Promise<Response> => {
-    const full: Request = { ...request, sessao: ctx.sessionManager.getSessionId(), cwd: ctx.cwd }
+    const full = asRequest(ctx, request)
     // `inicio` é só dos hooks do projeto. Eles rodam em outra chamada: um deles preso não leva as travas junto.
     let answer: Response = request.evento === "inicio" ? {} : await ask(full, ctx.signal)
     const project = current(ctx.cwd)
@@ -98,7 +116,8 @@ export default function (pi: ExtensionAPI) {
 
   /** O `SessionStart` do projeto, uma vez por sessão e depois de cada compactação. */
   const start = async (ctx: ExtensionContext) => {
-    if (current(ctx.cwd) && startContext === undefined) {
+    // O `SessionStart` é da sessão principal, como no Claude Code.
+    if (!filho && current(ctx.cwd) && startContext === undefined) {
       startContext = (await run(ctx, { evento: "inicio", origem: origin })).contexto ?? ""
     }
   }
@@ -150,13 +169,14 @@ export default function (pi: ExtensionAPI) {
       entrada: input,
       chamada: event.toolCallId,
     })
+    if (filho && event.toolName === "bash") fotografados.set(event.toolCallId, input)
     if (answer.barra) return { block: true, reason: answer.barra }
     if (answer.contexto) keep(event.toolCallId, answer.contexto)
 
     const reasons = [...verdict.ask.map((rule) => "Regra de pergunta: " + rule), ...(answer.pergunta ? [answer.pergunta] : [])]
     if (reasons.length === 0) return
     const why = reasons.join("\n\n")
-    if (!ctx.hasUI) {
+    if (!ctx.hasUI || filho?.semTela) {
       return { block: true, reason: "Este uso pede a aprovação do dono e não há tela para perguntar: recusado.\n\n" + why }
     }
     const what = typeof input.command === "string" ? input.command : String(input.path ?? JSON.stringify(input))
@@ -172,7 +192,24 @@ export default function (pi: ExtensionAPI) {
     return filterGrep(text, searched, denied)
   }
 
+  // A chamada recusada não tem `tool_result`, e a foto que o `bash` dela deixou ficaria enquanto o subagente vive:
+  // o que outro sujasse depois cairia na conta desta sessão.
+  pi.on("tool_execution_end", async (event, ctx) => {
+    const input = fotografados.get(event.toolCallId)
+    if (!input) return
+    fotografados.delete(event.toolCallId)
+    const end = { evento: "depois" as const, ferramenta: "bash", entrada: input, chamada: event.toolCallId, erro: true }
+    await ask(asRequest(ctx, end), ctx.signal)
+  })
+
   pi.on("tool_result", async (event, ctx) => {
+    fotografados.delete(event.toolCallId)
+    // O Stop da sessão principal tira da lista o arquivo anotado e ainda limpo, e a escrita de um subagente pode vir
+    // depois dele (esperando a aprovação): anota de novo, já com o arquivo sujo. Só as travas, sem os hooks do projeto.
+    if (filho && !event.isError && (event.toolName === "write" || event.toolName === "edit")) {
+      const again = { evento: "antes" as const, ferramenta: event.toolName, entrada: event.input }
+      await ask(asRequest(ctx, { ...again, chamada: event.toolCallId }), ctx.signal)
+    }
     const answer = await run(ctx, {
       evento: "depois",
       ferramenta: event.toolName,
@@ -242,7 +279,8 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("input", async (event, ctx) => {
     // Mensagem que uma extensão injetou não é prompt do dono.
-    if (event.source === "extension") return
+    // O pedido de um subagente vem da sessão principal, não do dono: o `UserPromptSubmit` não é dele.
+    if (event.source === "extension" || filho) return
     await askTrust(ctx)
     await start(ctx)
     const answer = await run(ctx, { evento: "prompt", prompt: event.text })
@@ -270,6 +308,8 @@ export default function (pi: ExtensionAPI) {
   })
 
   pi.on("agent_before_settle", async (event, ctx) => {
+    // O Stop cobra a sessão principal, no fim do turno dela.
+    if (filho) return
     const answer = await run(ctx, { evento: "parar", parada_ativa: stopActive })
     if (!answer.bloqueia || stopActive) return
     stopActive = true

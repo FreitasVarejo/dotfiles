@@ -151,6 +151,11 @@ the repo declares; whatever the machine added stays.
   project's `.claude/` skills, `deny`, `ask` and hooks (`projeto.ts`, `hooks_do_projeto.py`), only in a
   folder the owner trusted: `pi/confianca.ts` is the one place that answers and stores that trust, and
   anything else that needs it asks there.
+  `extensions/subagentes/` runs a subagent as a `pi` in RPC mode (its header says how): `lancador.ts`
+  holds the processes, free of the pi package, `vigia.py` keeps any of them from outliving the
+  session, and `index.ts` is glue: `~/dotfiles/agents/tests/test_pi_subagentes.py`, with the fake
+  `pi` of `tests/pi_rpc_falso.py`. What a `pi` that is a subagent does differently it learns from
+  `pi/subagente.ts`, never from the variables themselves.
 - `bateria/`: the cross-CLI cohesion battery, run by hand against real models (it spends quota).
   `~/dotfiles/agents/bateria/bateria --help` has the syntax and where it writes; `normaliza.py` turns
   each CLI's stream into common events and `cenarios.py` holds the scenarios. Never in `precommit.sh`

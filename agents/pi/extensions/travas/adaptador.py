@@ -10,6 +10,8 @@ A extensão (`index.ts`, por `travas.ts`) manda um pedido em JSON no stdin e lê
   {"evento": "parar",  "sessao": <id>, "cwd": <pasta>, "parada_ativa": <bool>}
   {"evento": "inicio", "sessao": <id>, "cwd": <pasta>, "origem": "startup|resume|clear|compact"}
 
+Num subagente, o pedido leva `"agente_pid"`, o processo dele, que a trava da verificação lê.
+
 Com `"projeto": {"raiz": <pasta>, "hooks": {...}}` rodam os hooks do projeto e não as travas, pelo
 `hooks_do_projeto.py` (o docstring dele diz o protocolo e a resposta); `inicio` só vale para eles.
 
@@ -358,6 +360,8 @@ def handle(request, spec=None, travas_dir=None):
     cwd = request.get("cwd") or os.getcwd()
     calls = [(None, {}, cwd)] if event in ("Stop", "UserPromptSubmit", "SessionStart") else claude_calls(request)
     extra = {"prompt": str(request.get("prompt") or "")} if event == "UserPromptSubmit" else None
+    if isinstance(request.get("agente_pid"), int):
+        extra = {"agente_pid": request["agente_pid"]}
     miolo = load("travas_comum", "..", "..", "..", "comum", "travas.py")
     project = request.get("projeto")
     if project is not None:

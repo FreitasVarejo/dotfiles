@@ -14,6 +14,8 @@ export type Request = {
   ferramenta?: string
   entrada?: unknown
   chamada?: string
+  /** Num subagente, o processo dele. */
+  agente_pid?: number
   erro?: boolean
   prompt?: string
   parada_ativa?: boolean

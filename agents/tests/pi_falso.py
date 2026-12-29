@@ -41,10 +41,12 @@ def resposta(item):
 
 
 class Provedor:
-    """Responde, na ordem, o que está em `respostas`; acabou, responde "ok". Guarda cada pedido."""
+    """Responde, na ordem, o que está em `respostas`; acabou, responde "ok". Guarda cada pedido.
+
+    Com mais de um `pi` pedindo ao mesmo tempo (um subagente), `escolhe(pedido)` diz o que cada um recebe."""
 
     def __init__(self):
-        self.pedidos, self.respostas = [], []
+        self.pedidos, self.respostas, self.escolhe = [], [], None
         provedor = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -52,8 +54,13 @@ class Provedor:
                 pass
 
             def do_POST(self):
-                provedor.pedidos.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
-                corpo = resposta(provedor.respostas.pop(0) if provedor.respostas else "ok") + "data: [DONE]\n\n"
+                pedido = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                provedor.pedidos.append(pedido)
+                if provedor.escolhe:
+                    item = provedor.escolhe(pedido)
+                else:
+                    item = provedor.respostas.pop(0) if provedor.respostas else "ok"
+                corpo = resposta(item) + "data: [DONE]\n\n"
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.end_headers()

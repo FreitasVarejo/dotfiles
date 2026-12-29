@@ -70,6 +70,27 @@ class Pendente(unittest.TestCase):
         self.assertEqual(self.pendente(), "")
         self.assertEqual([p.read_text() for p in lists], before)
 
+    def bash(self, *args, **extra):
+        return self.run_script(*args, event=dict({"session_id": SESSION, "tool_use_id": "c1", "cwd": self.root,
+                                                  "tool_name": "Bash", "tool_input": {"command": "x"}}, **extra))
+
+    def stop(self):
+        return self.run_script(event={"session_id": SESSION})
+
+    def test_o_stop_no_meio_do_bash_de_um_subagente_vivo_nao_perde_o_que_ele_suja_depois(self):
+        self.bash("marca", agente_pid=os.getpid())
+        self.assertEqual(self.stop(), "")
+        Path(self.root, "a.txt").write_text("dois\n")
+        self.bash("pos-bash")
+        self.assertIn('"decision": "block"', self.stop())
+
+    def test_a_foto_de_um_subagente_morto_o_stop_assenta_e_apaga(self):
+        proc = subprocess.Popen([sys.executable, "-c", "pass"])
+        proc.wait()
+        self.bash("marca", agente_pid=proc.pid)
+        self.stop()
+        self.assertEqual(list(Path(self.env["XDG_RUNTIME_DIR"], "claude-travas").glob("prebash-*")), [])
+
 
 if __name__ == "__main__":
     unittest.main()

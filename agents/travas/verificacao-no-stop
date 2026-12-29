@@ -26,6 +26,10 @@ repo, e o que outra sessão suja no mesmo repo não entra nela. O que já estava
 sujo antes da sessão só entra se ela tocar o arquivo, e aí ela responde por ele
 inteiro. O Bash conta no repo do cwd e nos que a sessão já tocou.
 
+O Bash de um subagente pode seguir rodando quando o turno principal acaba. Quando o
+pedido diz o processo dele (`agente_pid`, que só o pi manda), o Stop assenta a
+foto e a deixa enquanto ele vive, e o PostToolUse assenta o resto.
+
 O carimbo não tem dono: a `verificar` lê o diff inteiro e roda os portões na
 árvore toda, então cobre o que estava sujo antes do primeiro portão: o script dela
 tira a `foto` ali e a grava no fim, e o que mudou no meio segue cobrado. Impressão
@@ -233,7 +237,7 @@ def snapshot(data):
         return
     os.makedirs(runtime_dir(), exist_ok=True)
     with open(snapshot_path(data["session_id"], data.get("tool_use_id")), "w") as fh:
-        json.dump({"sujos": sujos}, fh)
+        json.dump({"sujos": sujos, "agente_pid": data.get("agente_pid")}, fh)
 
 
 def mtime(root, rel):
@@ -244,12 +248,26 @@ def mtime(root, rel):
         return -1
 
 
-def settle(session_id, path):
+def alive(pid):
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def settle(session_id, path, at_stop=False):
     """Atribui à sessão o que um Bash mudou, a partir da foto tirada antes dele."""
     try:
         with open(path) as fh:
             snap = json.load(fh)
-        os.remove(path)
+        # No Stop, a foto de um subagente vivo fica: o Bash dele pode não ter acabado.
+        if not (at_stop and alive(snap.get("agente_pid"))):
+            os.remove(path)
     except (OSError, ValueError):
         return
     for root, before in snap["sujos"].items():
@@ -337,7 +355,7 @@ def stop(data):
     # Bash em segundo plano, interrompido ou negado antes de rodar deixa a foto para
     # trás. Assentá-la aqui cobra desta sessão o que sujou até agora: erra para cobrar.
     for path in session_files("prebash", session_id):
-        settle(session_id, path)
+        settle(session_id, path, at_stop=True)
     pending = unverified(session_id, tidy=True)
     if not pending or data.get("stop_hook_active"):
         return
