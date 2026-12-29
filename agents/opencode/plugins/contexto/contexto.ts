@@ -1,10 +1,22 @@
-// A parte do contexto que é do OpenCode: os `AGENTS.md` que ele já lê sozinho. O resto está em
+// A parte do contexto que é do OpenCode: os `AGENTS.md` que ele já lê sozinho, e de que repo vêm os `CLAUDE.md` de
+// subpasta, que aqui não têm confiança a pedir. O resto está em
 // `agents/comum/contexto.ts`, que o pi também importa; este arquivo o reexporta, para `server.ts` ter uma
 // porta só, e não importa o pacote do OpenCode, para o teste de `agents/tests/` carregá-lo no Node.
 // Escreva só sintaxe que o Node apaga (sem enum nem parameter property) e importe com `.ts`.
 import { dirname, join, resolve } from "node:path"
-import { claudeMdEntries as entradas, findProject, inside, readText, realOr } from "../../../comum/contexto.ts"
-import type { Entry } from "../../../comum/contexto.ts"
+import {
+  claudeMdEntries as entradas,
+  findProject,
+  foldersBelow,
+  inside,
+  isDir,
+  nestedClaudeMd,
+  readText,
+  realOr,
+  repoOf,
+  touchedPaths,
+} from "../../../comum/contexto.ts"
+import type { Entry, Nested } from "../../../comum/contexto.ts"
 
 export * from "../../../comum/contexto.ts"
 
@@ -23,6 +35,31 @@ export function nativeAgentsMd(cwd: string, home: string, env: Record<string, st
     if (current === stop || dirname(current) === current) break
   }
   return new Set(files.filter((file) => readText(file) !== undefined).map(realOr))
+}
+
+/** O `read` do OpenCode carrega sozinho o `AGENTS.md` das pastas até a do arquivo, ou até a pasta lida. */
+export function loadedByRead(cwd: string, tool: string, input: unknown): string[] {
+  if (tool !== "read") return []
+  // Uma pasta lida conta como o `AGENTS.md` dela.
+  const files = touchedPaths(tool, input).map((path) => (isDir(resolve(cwd, path)) ? join(path, "AGENTS.md") : path))
+  return foldersBelow(cwd, files).map((dir) => realOr(join(dir, "AGENTS.md")))
+}
+
+/**
+ * Os `CLAUDE.md` e `CLAUDE.local.md` de subpasta que o arquivo tocado traz (`nestedClaudeMd`), só os do repo da
+ * sessão. `inContext` é o que já entrou nela; o `@import` do que o `read` carrega sozinho não se repete.
+ */
+export function folderEntries(
+  cwd: string,
+  home: string,
+  tool: string,
+  input: unknown,
+  inContext: ReadonlySet<string> = new Set(),
+): Nested[] {
+  const touched = touchedPaths(tool, input)
+  if (touched.length === 0) return []
+  const native = new Set([...nativeAgentsMd(cwd, home), ...inContext, ...loadedByRead(cwd, tool, input)])
+  return nestedClaudeMd(cwd, home, touched, native, { only: repoOf(cwd, cwd) })
 }
 
 /** As entradas dos `CLAUDE.md`, sem o `@import` dos `AGENTS.md` que o OpenCode já lê. */

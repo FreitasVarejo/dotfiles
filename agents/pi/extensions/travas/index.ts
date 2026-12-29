@@ -9,7 +9,9 @@
 //   que não se lê, com o motivo); a trava que falha não barra.
 // - `tool_result`: tira do `grep` as linhas de arquivo barrado, também da cópia que o `details.truncation` guarda
 //   na sessão, e roda os toques (`PostToolUse` e `PostToolUseFailure`).
-// - `input`: o `UserPromptSubmit`, a cada prompt do dono.
+// - `input`: o `UserPromptSubmit`, a cada prompt do dono; aceito o prompt, o `/nome` de uma skill vira o texto pronto
+//   dela (`agents/pi/extensions/skill/pedir.ts`).
+// - `pedir.ts`: o `bash` que outra extensão roda passa pelo mesmo que o `tool_call` e o `tool_result` de um do modelo.
 // - `agent_before_settle`: o Stop. Cobra uma vez por prompt (`stop_hook_active` na segunda passada).
 //
 // O `.claude/` do projeto (`projeto.ts`) só entra em pasta confiável (`agents/pi/confianca.ts`). A pergunta é
@@ -26,11 +28,15 @@
 //
 // A API vem de docs/extensions.md do pi (`tool_call`, `tool_result`, `input`, `session_start`,
 // `resources_discover`, `before_agent_start`, `agent_before_settle`, `agent_settled`, `ctx.hasUI`,
-// `ctx.ui.confirm`, `ctx.ui.select`); uma versão nova se confere lá.
+// `ctx.ui.confirm`, `ctx.ui.select`, `createBashToolDefinition`, `getActiveTools`); uma versão nova se confere lá.
+import { createBashToolDefinition } from "@earendil-works/pi-coding-agent"
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent"
+import { randomUUID } from "node:crypto"
 import { homedir } from "node:os"
 import { readTrust, saveTrust, trustFile, trustKey, trusted } from "../../confianca.ts"
 import { subagente } from "../../subagente.ts"
+import { expandirSkill } from "../skill/pedir.ts"
+import { EVENTO as RODAR, type Envelope, type PedidoDeBash, type Saida } from "./pedir.ts"
 import { loadProject, needsTrust, projectSkills } from "./projeto.ts"
 import type { Project } from "./projeto.ts"
 import { askRules, denyRules, evaluate, filterGrep, onDisk, trustRules } from "./regras.ts"
@@ -39,7 +45,9 @@ import { adapter, ask, commands, hasHook, merge, TIMEOUT_MS, Unreadable } from "
 import type { Request, Response } from "./travas.ts"
 
 /** As ferramentas que as regras alcançam, além das de MCP (`mcp__...`). */
-const GATED = new Set(["bash", "read", "grep", "find", "ls", "edit", "write", "web_fetch"])
+const GATED = new Set(["bash", "read", "grep", "find", "ls", "edit", "write", "web_fetch", "skill"])
+/** O teto de um comando que outra extensão roda, em segundos: o padrão do Bash do Claude Code. */
+const PRAZO = 120
 
 export default function (pi: ExtensionAPI) {
   const home = homedir()
@@ -159,41 +167,48 @@ export default function (pi: ExtensionAPI) {
     return verdict
   }
 
-  pi.on("tool_call", async (event, ctx) => {
-    const input = event.input as Record<string, unknown>
+  /**
+   * O que decide se uma chamada roda: o que barra, a trava e o que pergunta, nesta ordem. Devolve o motivo da recusa.
+   * `quem` abre o texto do diálogo quando não é o modelo que pede.
+   */
+  const conferir = async (
+    ctx: ExtensionContext,
+    tool: string,
+    input: Record<string, unknown>,
+    call: string,
+    quem?: string,
+  ): Promise<string | undefined> => {
     let verdict: Verdict
     try {
-      verdict = await permission(ctx, event.toolName, input)
+      verdict = await permission(ctx, tool, input)
     } catch (error) {
-      if (error instanceof Unreadable) return { block: true, reason: error.message }
+      if (error instanceof Unreadable) return error.message
       const why = error instanceof Error ? error.message : String(error)
-      return { block: true, reason: "Não foi possível conferir o deny.json, então a chamada foi recusada: " + why }
+      return "Não foi possível conferir o deny.json, então a chamada foi recusada: " + why
     }
     if (verdict.deny) {
-      return {
-        block: true,
-        reason: "Barrado pela regra " + verdict.deny + ". Não há aprovação para este uso, e não o faça por outro caminho.",
-      }
+      return "Barrado pela regra " + verdict.deny + ". Não há aprovação para este uso, e não o faça por outro caminho."
     }
-    const answer = await run(ctx, {
-      evento: "antes",
-      ferramenta: event.toolName,
-      entrada: input,
-      chamada: event.toolCallId,
-    })
-    if (filho && event.toolName === "bash") fotografados.set(event.toolCallId, input)
-    if (answer.barra) return { block: true, reason: answer.barra }
-    if (answer.contexto) keep(event.toolCallId, answer.contexto)
+    const answer = await run(ctx, { evento: "antes", ferramenta: tool, entrada: input, chamada: call })
+    if (filho && tool === "bash") fotografados.set(call, input)
+    if (answer.barra) return answer.barra
+    if (answer.contexto) keep(call, answer.contexto)
 
     const reasons = [...verdict.ask.map((rule) => "Regra de pergunta: " + rule), ...(answer.pergunta ? [answer.pergunta] : [])]
     if (reasons.length === 0) return
     const why = reasons.join("\n\n")
     if (!ctx.hasUI || filho?.semTela) {
-      return { block: true, reason: "Este uso pede a aprovação do dono e não há tela para perguntar: recusado.\n\n" + why }
+      return "Este uso pede a aprovação do dono e não há tela para perguntar: recusado.\n\n" + why
     }
     const what = typeof input.command === "string" ? input.command : String(input.path ?? JSON.stringify(input))
-    const approved = await ctx.ui.confirm("Aprovar " + event.toolName + "?", what + "\n\n" + why, { signal: ctx.signal })
-    if (!approved) return { block: true, reason: "O dono não aprovou este uso.\n\n" + why }
+    const asked = (quem ? quem + ":\n" : "") + what
+    const approved = await ctx.ui.confirm("Aprovar " + tool + "?", asked + "\n\n" + why, { signal: ctx.signal })
+    if (!approved) return "O dono não aprovou este uso.\n\n" + why
+  }
+
+  pi.on("tool_call", async (event, ctx) => {
+    const reason = await conferir(ctx, event.toolName, event.input as Record<string, unknown>, event.toolCallId)
+    if (reason) return { block: true, reason }
   })
 
   /** O `grep` varre pastas: o que ele achou em arquivo barrado sai do resultado. */
@@ -206,12 +221,52 @@ export default function (pi: ExtensionAPI) {
 
   // A chamada recusada não tem `tool_result`, e a foto que o `bash` dela deixou ficaria enquanto o subagente vive:
   // o que outro sujasse depois cairia na conta desta sessão.
-  pi.on("tool_execution_end", async (event, ctx) => {
-    const input = fotografados.get(event.toolCallId)
+  const soltar = async (ctx: ExtensionContext, call: string) => {
+    const input = fotografados.get(call)
     if (!input) return
-    fotografados.delete(event.toolCallId)
-    const end = { evento: "depois" as const, ferramenta: "bash", entrada: input, chamada: event.toolCallId, erro: true }
+    fotografados.delete(call)
+    const end = { evento: "depois" as const, ferramenta: "bash", entrada: input, chamada: call, erro: true }
     await ask(asRequest(ctx, end), ctx.signal)
+  }
+  pi.on("tool_execution_end", (event, ctx) => soltar(ctx, event.toolCallId))
+
+  /** Um `bash` que outra extensão pede (`pedir.ts`), do `tool_call` ao `tool_result`, como um do modelo. */
+  const rodar = async ({ ctx, comando, quem, env, sinal }: PedidoDeBash<ExtensionContext>): Promise<Saida> => {
+    // Quem não pode rodar shell (um subagente sem `bash`) também não roda por aqui.
+    if (!pi.getActiveTools().includes("bash")) return { texto: "Esta sessão não tem a ferramenta bash.", erro: true }
+    const call = "skill_" + randomUUID()
+    const input = { command: comando, timeout: PRAZO }
+    const reason = await conferir(ctx, "bash", input, call, quem)
+    if (reason) {
+      pending.delete(call)
+      await soltar(ctx, call)
+      return { texto: reason, erro: true }
+    }
+    let texto: string
+    let erro = false
+    try {
+      const bash = createBashToolDefinition(ctx.cwd, {
+        spawnHook: (spawn) => ({ ...spawn, env: { ...spawn.env, ...env } }),
+      })
+      const result = await bash.execute(call, input, sinal, undefined, ctx as Parameters<typeof bash.execute>[4])
+      texto = result.content.map((part) => (part.type === "text" ? part.text : "")).join("")
+      erro = Boolean((result as { isError?: boolean }).isError)
+    } catch (error) {
+      texto = error instanceof Error ? error.message : String(error)
+      erro = true
+    }
+    fotografados.delete(call)
+    const answer = await run(ctx, { evento: "depois", ferramenta: "bash", entrada: input, chamada: call, erro })
+    if (answer.contexto) keep(call, answer.contexto)
+    const notes = pending.get(call) ?? []
+    pending.delete(call)
+    if (notes.length > 0) texto += "\n\nHook do projeto:\n" + notes.join("\n\n")
+    return { texto: texto.trimEnd(), erro }
+  }
+
+  pi.events.on(RODAR, (dados) => {
+    const { pedido, responde } = dados as Envelope<ExtensionContext>
+    responde(rodar(pedido))
   })
 
   pi.on("tool_result", async (event, ctx) => {
@@ -300,14 +355,19 @@ export default function (pi: ExtensionAPI) {
       if (ctx.hasUI) ctx.ui.notify("Prompt recusado por um hook do projeto: " + answer.barra, "warning")
       return { action: "handled" as const }
     }
-    if (!answer.contexto) return
     // No meio de um turno não há `before_agent_start`: o texto entra junto da mensagem na fila.
-    if (event.streamingBehavior) {
+    if (answer.contexto && event.streamingBehavior) {
       pi.sendMessage(
         { customType: "travas-hooks", content: answer.contexto, display: false },
         { deliverAs: event.streamingBehavior },
       )
-    } else promptContext = answer.contexto
+    }
+    const skill = await expandirSkill(pi, { ctx, digitado: event.text, emTurno: Boolean(event.streamingBehavior) })
+    // Sem texto, o prompt não abre turno: o contexto do hook não sobra para o próximo.
+    if (skill && skill.texto === undefined) return { action: "handled" as const }
+    if (answer.contexto && !event.streamingBehavior) promptContext = answer.contexto
+    if (!skill) return
+    return { action: "transform" as const, text: skill.texto, images: event.images }
   })
 
   pi.on("before_agent_start", async (event, ctx) => {

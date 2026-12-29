@@ -11,7 +11,8 @@
 // O pi lê sozinho, por pasta, só o primeiro entre `AGENTS.override.md`, `AGENTS.md` e `CLAUDE.md`, e não segue
 // `@import`. O que o Claude Code carrega na partida e entra aqui: o `~/.claude/CLAUDE.md` e as regras sem `paths:`
 // do usuário; o `CLAUDE.md`, o `.claude/CLAUDE.md` e o `CLAUDE.local.md` da home até a pasta, com os `@imports`; as
-// regras sem `paths:` do projeto; a memória. As regras com `paths:` entram quando uma ferramenta toca um arquivo.
+// regras sem `paths:` do projeto; a memória. As regras com `paths:`, e o `CLAUDE.md` e o `CLAUDE.local.md` das
+// subpastas, entram quando uma ferramenta toca um arquivo.
 import { basename, dirname, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import {
@@ -24,9 +25,11 @@ import {
   matchRules,
   memoryDir,
   memoryEntry,
+  nestedClaudeMd,
   readable,
   readText,
   realOr,
+  repoOf,
   ruleEntry,
   touchedPaths,
 } from "../../../comum/contexto.ts"
@@ -186,8 +189,30 @@ export function pathRules(
   return [...found].map(([file, text]) => ({ file, text }))
 }
 
-/** O nome curto de um arquivo de regra, para o aviso na tela. */
+/**
+ * Os `CLAUDE.md` e `CLAUDE.local.md` de subpasta que o arquivo tocado traz (`nestedClaudeMd`). `outra` é o de um
+ * repo que não é o da sessão. O que sai do repo de cada um só entra com a confiança nele (`trusted`).
+ */
+export function folderDocs(
+  cwd: string,
+  home: string,
+  tool: string,
+  input: unknown,
+  inContext: ReadonlySet<string>,
+  trusted: (dir: string) => boolean,
+): { file: string; text: string; outra: boolean }[] {
+  const touched = touchedPaths(tool, input).map((path) => onDisk(path, home))
+  if (touched.length === 0) return []
+  const session = realOr(repoOf(cwd, cwd))
+  return nestedClaudeMd(cwd, home, touched, inContext, { trusted }).map(({ file, value, repo }) => ({
+    file,
+    text: value,
+    outra: realOr(repo) !== session,
+  }))
+}
+
+/** O nome curto de um arquivo de regra ou de instrução, para o aviso na tela. */
 export function shown(file: string, cwd: string): string {
-  const rel = relative(findProject(cwd).root, file)
+  const rel = relative(findProject(realOr(cwd)).root, file)
   return rel.startsWith("..") ? file : rel
 }

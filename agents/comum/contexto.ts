@@ -8,15 +8,17 @@
 // - o `CLAUDE.md` com `@imports`, menos o import de um `AGENTS.md` que o harness já lê sozinho;
 // - o `CLAUDE.local.md` ao lado de cada `CLAUDE.md`, logo depois dele e com os mesmos `@imports`: é onde
 //   os ponteiros pessoais de um repo cujo `AGENTS.md` é do time moram, fora do git. Como no Claude Code,
-//   só o da pasta da cadeia: num worktree o arquivo não existe (está fora do git) e não se busca no clone principal.
+//   só o da pasta da cadeia: num worktree o arquivo não existe (está fora do git) e não se busca no clone principal;
+// - os dois de uma subpasta, quando uma ferramenta de arquivo toca algo nela (`nestedClaudeMd`).
 //
 // O que o `deny.json` barra em `read` não entra nunca: nem por `@import`, nem como `CLAUDE.md` ou regra que é
 // link para lá. No pi, o `@import` de fora do repo, e o `CLAUDE.md`, o `AGENTS.md` ou a regra de um repo que é link
 // para fora dele, ainda dependem da confiança na pasta (`ImportGate` e `linkedOutside`).
+import { createHash } from "node:crypto"
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join, relative, resolve, sep } from "node:path"
-import { globToRegExp, inside, readDenied, realOr } from "./caminhos.ts"
+import { globToRegExp, inside, readDenied, realDeep, realOr } from "./caminhos.ts"
 
 export { globToRegExp, inside, realOr }
 
@@ -38,7 +40,7 @@ export function readText(file: string): string | undefined {
   }
 }
 
-function isDir(path: string): boolean {
+export function isDir(path: string): boolean {
   try {
     return statSync(path).isDirectory()
   } catch {
@@ -89,6 +91,15 @@ export function findProject(dir: string): Project {
     if (existsSync(git)) return { root: current, canonical: canonicalOf(current, git) }
     if (dirname(current) === current) return { root: resolve(dir), canonical: resolve(dir) }
   }
+}
+
+/**
+ * A pasta que vale como o repo de `dir` para uma sessão em `cwd`: a raiz do git dela ou, sem git nenhum, a pasta
+ * da sessão quando `dir` está abaixo dela.
+ */
+export function repoOf(dir: string, cwd: string): string {
+  const { root } = findProject(dir)
+  return existsSync(join(root, ".git")) || !inside(resolve(cwd), resolve(dir)) ? root : resolve(cwd)
 }
 
 function canonicalOf(root: string, git: string): string {
@@ -419,17 +430,97 @@ export function claudeMdFiles(
     if (current === base || dirname(current) === current) break
   }
   const dirs = inside(base, start) ? chain : [start]
-  const entries: (Entry & { file: string })[] = []
-  for (const dir of dirs) {
-    for (const { name, prefix } of names) {
-      const file = join(dir, name)
-      if (!isFile(file)) continue
-      const text = readable(file, home) ? readText(file) : undefined
-      if (text !== undefined && onlyNativeImports(text, file, home, native)) continue
-      const where = inside(base, dir) ? relative(base, dir) : dir
-      const value = expandClaudeMd(file, home, native, gate && { ...gate, root: findProject(dir).root })
-      entries.push({ file, key: keyOf(prefix, where === "" ? "home" : where), value })
+  return dirs.flatMap((dir) => {
+    const where = inside(base, dir) ? relative(base, dir) : dir
+    const whole = gate && { ...gate, root: findProject(dir).root }
+    return claudeMdIn(dir, home, native, names, whole).map(({ file, prefix, value }) => ({
+      file,
+      key: keyOf(prefix, where === "" ? "home" : where),
+      value,
+    }))
+  })
+}
+
+/** Os arquivos de instrução de uma pasta, expandidos. */
+function claudeMdIn(
+  dir: string,
+  home: string,
+  native: ReadonlySet<string>,
+  names: typeof CLAUDE_FILES,
+  gate?: ImportGate,
+): { file: string; prefix: string; value: string }[] {
+  return names.flatMap(({ name, prefix }) => {
+    const file = join(dir, name)
+    if (!isFile(file)) return []
+    const text = readable(file, home) ? readText(file) : undefined
+    if (text !== undefined && onlyNativeImports(text, file, home, native)) return []
+    return [{ file, prefix, value: expandClaudeMd(file, home, native, gate) }]
+  })
+}
+
+// ---------------------------------------------------------------------------------------------
+// CLAUDE.md de subpasta
+
+/** Os caminhos reais dos arquivos que um texto expandido por `expandClaudeMd` traz. */
+export function includedFiles(value: string): string[] {
+  return [...value.matchAll(/^Contents of (.+?)(?: \(imported from .+\))?:$/gm)].map((match) => realOr(match[1]))
+}
+
+/**
+ * As pastas abaixo da sessão até a de cada arquivo tocado, a mais geral primeiro. Vale o caminho real: o link para
+ * um arquivo de fora da pasta da sessão não traz nada.
+ */
+export function foldersBelow(cwd: string, touched: string[]): string[] {
+  const start = realOr(cwd)
+  const found = new Set<string>()
+  for (const path of touched) {
+    const file = realDeep(resolve(cwd, path))
+    if (!inside(start, file) || isDir(file)) continue
+    const chain: string[] = []
+    for (let dir = dirname(file); dir !== start && inside(start, dir); dir = dirname(dir)) chain.unshift(dir)
+    for (const dir of chain) found.add(dir)
+  }
+  return [...found]
+}
+
+export type Nested = Entry & {
+  file: string
+  /** A raiz do repo da pasta (`repoOf`): nem sempre o da sessão. */
+  repo: string
+}
+
+/**
+ * Os `CLAUDE.md` e `CLAUDE.local.md` das pastas entre a da sessão e a de cada arquivo tocado, como o Claude Code os
+ * carrega. `native` é o que já está no contexto: não se traz de novo. Com `trusted`, o que sai do repo de um deles,
+ * por `@import` ou por link, só entra se aquele repo for confiável. Com `only`, só as pastas desse repo.
+ */
+export function nestedClaudeMd(
+  cwd: string,
+  home: string,
+  touched: string[],
+  native: ReadonlySet<string> = new Set(),
+  { trusted, only }: { trusted?: (repo: string) => boolean; only?: string } = {},
+): Nested[] {
+  const start = realOr(cwd)
+  const seen = new Set(native)
+  const found: Nested[] = []
+  for (const dir of foldersBelow(cwd, touched)) {
+    const repo = repoOf(dir, start)
+    if (only !== undefined && realOr(repo) !== realOr(only)) continue
+    const sure = trusted?.(repo)
+    const where = relative(start, dir)
+    // Sem o resumo, `a-b/c` e `a/b-c` dariam a mesma chave.
+    const hash = createHash("sha1").update(where).digest("hex").slice(0, 6)
+    // Um arquivo por vez: o que o anterior trouxe não se repete.
+    for (const name of CLAUDE_FILES) {
+      let held = false
+      const gate = sure === undefined ? undefined : { trusted: sure, root: repo, held: () => (held = true) }
+      for (const { file, prefix, value } of claudeMdIn(dir, home, seen, [name], gate)) {
+        if (!held && seen.has(realOr(file))) continue
+        for (const path of includedFiles(value)) seen.add(path)
+        found.push({ file, repo, key: keyOf("sub-" + prefix, where + "-" + hash), value })
+      }
     }
   }
-  return entries
+  return found
 }

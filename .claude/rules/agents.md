@@ -82,7 +82,8 @@ the repo declares; whatever the machine added stays.
   the source of the installed version (`~/dotfiles/agents/opencode/plugins/apelidos/tui.tsx`
   says where). `plugins/contexto/` is the server plugin that brings Claude Code's context
   to OpenCode (its header says what); the logic is in `comum/contexto.ts` and its `contexto.ts`
-  holds only what is OpenCode's, free of the OpenCode package so
+  holds only what is OpenCode's (the subfolder `CLAUDE.md` comes only from the session's repo: there is
+  no trust to ask there), free of the OpenCode package so
   `~/dotfiles/agents/tests/test_opencode_contexto.py` runs it under Node.
   `plugins/travas/` is the server plugin that runs `travas/` in OpenCode: `server.ts` is only
   glue and `adaptador.py` translates the OpenCode event into Claude Code's hook JSON, hands it
@@ -114,7 +115,8 @@ the repo declares; whatever the machine added stays.
   shrinks (the pi section of `~/dotfiles/agents/hooks/agent_config.py`).
   `extensions/contexto/` brings Claude Code's context to pi (its header says what): the logic is in
   `comum/contexto.ts` and its `contexto.ts` holds only what is pi's, free of the pi package, so it
-  runs under Node. In pi, and only there, an `@import` from outside the repo needs the folder trust
+  runs under Node. The `CLAUDE.md` of a subfolder comes with the first file a tool touches there
+  (`nestedClaudeMd`), and pi asks it the trust in that file's own repo. In pi, and only there, an `@import` from outside the repo needs the folder trust
   below, and so does a repo's `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.override.md` or
   rule that is a link to a file outside it. `instructions.md` is the instructions file only pi reads,
   with the rules for writing the memory shared with Claude Code. A test that needs a model gets the fake provider of
@@ -159,6 +161,10 @@ the repo declares; whatever the machine added stays.
   `~/dotfiles/agents/tests/test_pi_subagentes.py`, with the fake
   `pi` of `tests/pi_rpc_falso.py`. What a `pi` that is a subagent does differently it learns from
   `pi/subagente.ts`, never from the variables themselves.
+  `extensions/skill/` delivers a skill's text ready, as Claude Code builds it, to the typed `/nome` and to the
+  `skill` tool (its header says what), with the logic in `skills.ts`, free of the pi package. A `context: fork`
+  skill runs through `extensions/subagentes/pedir.ts`. A skill's script runs through `extensions/travas/pedir.ts`, never
+  through a process of its own: `~/dotfiles/agents/tests/test_pi_skills.py`.
   `pi/saida.ts` wraps long lines before pi truncates a tool's output.
   `extensions/web/` is the `web_fetch` tool, pi's WebFetch: `abrir.py` downloads with the rules of
   `~/dotfiles/bash/.local/bin/agy-busca`, loaded from there and never copied:

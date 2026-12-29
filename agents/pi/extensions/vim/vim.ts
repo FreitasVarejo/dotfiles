@@ -253,6 +253,11 @@ export class Vim {
     return { linhas: false, de, ate: { linha: ate.linha, col: ate.col + 1 } }
   }
 
+  /** O Esc muda o modo ou larga um comando pela metade; sem isso ele passa ao pi. */
+  usaOEsc(): boolean {
+    return this.modo !== "normal" || this.pendente()
+  }
+
   /**
    * `tecla` é o caractere digitado, ou `escape`, `ctrl+r`, `left`, `right`, `up`, `down`, `backspace`, `delete`.
    * `linhas` e `cursor` não são alterados.

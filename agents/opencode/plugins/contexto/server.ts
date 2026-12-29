@@ -11,7 +11,17 @@
 // assim o teste de `agents/tests/` carrega este arquivo no Node, sem o pacote do OpenCode.
 import type { Plugin } from "@opencode/plugin"
 import { homedir } from "node:os"
-import { claudeMdEntries, findProject, memoryDir, memoryEntry, rulesFor, touchedPaths } from "./contexto.ts"
+import {
+  claudeMdEntries,
+  findProject,
+  folderEntries,
+  includedFiles,
+  loadedByRead,
+  memoryDir,
+  memoryEntry,
+  rulesFor,
+  touchedPaths,
+} from "./contexto.ts"
 import type { Entry, Project } from "./contexto.ts"
 
 type Where = { cwd: string; project: Project }
@@ -24,6 +34,18 @@ const plugin = {
     const places = new Map<string, Where>()
     const started = new Set<string>()
     const given = new Map<string, Set<string>>()
+    // Por sessão, os arquivos que já estão no contexto, para um `@import` não os repetir.
+    const inContext = new Map<string, Set<string>>()
+
+    const include = (sessionID: string, entries: Entry[], others: string[] = []) => {
+      const files = inContext.get(sessionID) ?? new Set<string>()
+      inContext.set(sessionID, files)
+      for (const file of others) files.add(file)
+      // Só o que entrou: o `put` que falhou é tentado de novo.
+      for (const entry of entries) {
+        if (given.get(sessionID)?.has(entry.key)) for (const file of includedFiles(entry.value)) files.add(file)
+      }
+    }
 
     const whereIs = async (sessionID: string): Promise<Where | undefined> => {
       const known = places.get(sessionID)
@@ -65,10 +87,13 @@ const plugin = {
       started.add(sessionID)
       const place = await whereIs(sessionID)
       if (!place) return
-      await put(sessionID, [memoryEntry(memoryDir(home, place.project), home), ...claudeMdEntries(place.cwd, home)])
+      const instructions = claudeMdEntries(place.cwd, home)
+      await put(sessionID, [memoryEntry(memoryDir(home, place.project), home), ...instructions])
+      include(sessionID, instructions)
     })
 
-    // Depois de uma ferramenta de arquivo, as regras de `.claude/rules/` que casam com o caminho.
+    // Depois de uma ferramenta de arquivo, os `CLAUDE.md` das subpastas até a dele e as regras de `.claude/rules/`
+    // que casam com o caminho.
     await ctx.tool.hook("execute.after", async (event) => {
       if (event.status !== "completed") return
       const touched = touchedPaths(event.tool, event.input)
@@ -76,7 +101,11 @@ const plugin = {
       const sessionID = String(event.sessionID)
       const place = await whereIs(sessionID)
       if (!place) return
-      await put(sessionID, rulesFor(place.project, place.cwd, touched))
+      const folders = folderEntries(place.cwd, home, event.tool, event.input, inContext.get(sessionID))
+      // Antes do `put`: outra ferramenta que termine no meio já vê o que o `read` carregou.
+      include(sessionID, [], loadedByRead(place.cwd, event.tool, event.input))
+      await put(sessionID, [...folders, ...rulesFor(place.project, place.cwd, touched)])
+      include(sessionID, folders)
     })
   },
 } satisfies Plugin.Plugin
