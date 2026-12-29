@@ -188,6 +188,23 @@ console.log(JSON.stringify(erro))
         self.assertNotIn("SEGREDO", out)
 
 
+@unittest.skipUnless(NODE, "node não encontrado: a lógica só se testa com ele")
+class FerramentaDoAgente(unittest.TestCase):
+    def test_o_skill_do_frontmatter_de_um_agente_vira_a_ferramenta_skill(self):
+        agentes = PKG / "pi" / "extensions" / "subagentes" / "agentes.ts"
+        script = """import * as m from "%s"
+const def = (extra) => ({ nome: "a", descricao: "d", corpo: "", semFerramentas: [], origem: "pacote", ...extra })
+const args = (extra) => m.argumentos(def(extra), { esforco: "low", mapa: {} }, "/").args
+console.log(JSON.stringify([args({ ferramentas: ["Read", "Skill"] }), args({ semFerramentas: ["Skill"] })]))
+""" % agentes.as_uri()
+        done = subprocess.run([NODE, "--no-warnings", "--input-type=module", "-e", script], capture_output=True,
+                              text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        com, sem = json.loads(done.stdout)
+        self.assertEqual(com[com.index("--tools") + 1], "read,skill")
+        self.assertEqual(sem[sem.index("--exclude-tools") + 1], "skill")
+
+
 class ComSkills(PiFalso):
     """O `pi` real com as extensões que dividem o caminho de uma skill, num repo com skills em `.claude/skills/`."""
 
@@ -368,6 +385,95 @@ class DigitadaNoPi(ComSkills):
         # sem as travas ninguém pede a expansão: quem expande é o pi, que não roda nada
         self.assertIn("CORPO", self.digita("/skill:s"))
         self.assertFalse((self.proj / "rodou").exists())
+
+
+class FerramentaNoPi(ComSkills):
+    def chama(self, nome, **args):
+        """O que o modelo falso lê da ferramenta `skill` chamada com este nome."""
+        self.provedor.pedidos.clear()
+        self.provedor.respostas = [("skill", dict({"name": nome}, **args))]
+        self.pi("-p", "--no-session", "--session-id", "sessao-de-teste", "faça")
+        return textos([m for m in self.provedor.pedidos[1]["messages"] if m["role"] == "tool"], "tool")
+
+    def test_a_secao_do_prompt_manda_usar_a_ferramenta_e_nao_lista_a_so_do_dono(self):
+        self.nova("do-modelo", "x\n")
+        self.nova("do-dono", "x\n", "disable-model-invocation: true")
+        self.pi("-p", "--no-session", "oi")
+        sistema = textos(self.provedor.pedidos[0]["messages"], "system", "developer")
+        self.assertIn("<skills>\nAs skills abaixo", sistema)
+        self.assertIn("com a ferramenta `skill`", sistema)
+        self.assertNotIn("Use the read tool to load a skill", sistema)
+        self.assertNotIn("SKILL.md</location>", sistema)
+        self.assertIn("<name>do-modelo</name>", sistema)
+        self.assertIn("<name>freitask</name>", sistema)
+        self.assertNotIn("<name>do-dono</name>", sistema)
+        self.assertNotIn("<name>fechar</name>", sistema)
+
+    def test_a_freitask_chamada_pelo_modelo_traz_os_projetos_e_os_escopos(self):
+        self.vault()
+        lido = self.chama("freitask", args="regar a horta")
+        self.assertIn("## projetos do vault e o escopo de cada um", lido)
+        self.assertIn("- `horta` — ESCOPO-DA-HORTA", lido)
+        self.assertIn("O pedido do dono: regar a horta", lido)
+
+    def test_o_nome_com_barra_vale_e_o_id_e_o_da_sessao(self):
+        self.nova("s", "id ${CLAUDE_SESSION_ID} $ARGUMENTS\n")
+        for nome in ("s", "/s", "skill:s"):
+            with self.subTest(nome=nome):
+                self.assertIn("id sessao-de-teste um pedido", self.chama(nome, args="um pedido"))
+
+    def test_a_so_do_dono_e_recusada_e_nao_roda_script(self):
+        self.confia()
+        self.nova("s", "!`touch rodou`\nCORPO-SECRETO\n", "disable-model-invocation: true")
+        lido = self.chama("s")
+        self.assertIn("só o dono abre, digitando /s", lido)
+        self.assertNotIn("CORPO-SECRETO", lido)
+        self.assertFalse((self.proj / "rodou").exists())
+        self.assertIn("só o dono abre", self.chama("fechar"))
+        self.provedor.pedidos.clear()
+        self.assertIn("CORPO-SECRETO", self.digita("/s"))
+
+    def test_o_script_da_ferramenta_passa_pelas_regras(self):
+        self.confia()
+        self.nova("s", "!`git push; touch rodou`\n")
+        lido = self.chama("s")
+        self.assertIn("não há tela para perguntar", lido)
+        self.assertFalse((self.proj / "rodou").exists())
+
+    def test_o_deny_de_skill_do_projeto_barra_a_ferramenta(self):
+        self.confia()
+        self.grava("proj/.claude/settings.json", json.dumps({"permissions": {"deny": ["Skill(s)"]}}))
+        self.nova("s", "CORPO-SECRETO\n")
+        self.nova("sobra", "OUTRA\n")
+        for nome, args in (("s", ""), ("/s", "um pedido"), ("skill:s", "")):
+            with self.subTest(nome=nome):
+                lido = self.chama(nome, args=args)
+                self.assertIn("Barrado pela regra Skill(s)", lido)
+                self.assertNotIn("CORPO-SECRETO", lido)
+        self.assertIn("OUTRA", self.chama("sobra"))
+
+    def test_o_hook_de_matcher_skill_do_projeto_ve_o_nome_e_barra(self):
+        self.confia()
+        anota = 'cat > "$CLAUDE_PROJECT_DIR/hook.json"; echo NAO >&2; exit 2'
+        grupo = [{"matcher": "Skill", "hooks": [{"type": "command", "command": anota}]}]
+        self.grava("proj/.claude/settings.json", json.dumps({"hooks": {"PreToolUse": grupo}}))
+        self.nova("s", "CORPO-SECRETO\n")
+        lido = self.chama("/s", args="um pedido")
+        self.assertIn("NAO", lido)
+        self.assertNotIn("CORPO-SECRETO", lido)
+        visto = json.loads((self.proj / "hook.json").read_text())
+        self.assertEqual((visto["tool_name"], visto["tool_input"]), ("Skill", {"skill": "s", "args": "um pedido"}))
+
+    def test_sem_a_ferramenta_ativa_fica_a_secao_do_pi(self):
+        self.pi("-p", "--no-session", "--tools", "read", "oi")
+        sistema = textos(self.provedor.pedidos[0]["messages"], "system", "developer")
+        self.assertIn("Use the read tool to load a skill", sistema)
+        self.assertNotIn("com a ferramenta `skill`", sistema)
+
+    def test_skill_que_nao_existe_diz_quais_ha(self):
+        lido = self.chama("nada")
+        self.assertIn("não há skill nada (há: ", lido)
+        self.assertIn("freitask", lido)
 
 
 if __name__ == "__main__":

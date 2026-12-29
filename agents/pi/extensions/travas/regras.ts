@@ -58,7 +58,7 @@ const GLOBAL_OPTS: Record<string, Set<string>> = {
 /** Ferramenta do pi → nome na regra do Claude Code. */
 const TOOL_NAMES: Record<string, string> = {
   bash: "Bash", read: "Read", edit: "Edit", write: "Write", grep: "Grep", find: "Glob", ls: "LS",
-  web_fetch: "WebFetch",
+  web_fetch: "WebFetch", skill: "Skill",
 }
 
 export function denyRules(file?: string): RuleSet {
@@ -230,6 +230,12 @@ function subjectsOf(call: Call, home: string): Subjects {
     }
     return subjects
   }
+  if (call.tool === "skill") {
+    // `Skill(nome)` vale com e sem argumentos, e `Skill(nome *)` os pode citar.
+    const name = String(call.input.name ?? "")
+    subjects.forms.push(name, (name + " " + String(call.input.args ?? "")).trim())
+    return subjects
+  }
   if (call.tool === "web_fetch") {
     try {
       subjects.host = hostOf(String(call.input.url))
@@ -272,7 +278,10 @@ function hits(rule: string, subjects: Subjects, set: RuleSet, cwd: string, home:
   if (spec === undefined || spec === "*") {
     return TOOL_NAMES[subjects.tool] === tool || (tool === "Edit" && subjects.tool === "write")
   }
-  if (tool === "Bash") return subjects.forms.some((form) => commandMatches(spec, form))
+  // As formas são do shell ou da skill: cada regra só olha as da ferramenta dela.
+  if (tool === "Bash" || tool === "Skill") {
+    return TOOL_NAMES[subjects.tool] === tool && subjects.forms.some((form) => commandMatches(spec, form))
+  }
   if (tool === "WebFetch") {
     if (subjects.tool !== "web_fetch" || !spec.startsWith("domain:")) return false
     const given = spec.slice("domain:".length)

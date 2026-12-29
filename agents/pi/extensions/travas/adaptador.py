@@ -287,7 +287,7 @@ def commands(text, cwd, depth=0):
 
 # Ferramenta do pi → nome que as travas e os hooks conhecem; as outras vão com o nome do pi (MCP).
 TOOL_NAMES = {"bash": "Bash", "edit": "Edit", "write": "Write", "read": "Read", "grep": "Grep",
-              "find": "Glob", "ls": "LS", "web_fetch": "WebFetch"}
+              "find": "Glob", "ls": "LS", "web_fetch": "WebFetch", "skill": "Skill"}
 
 
 def absolute(path, cwd):
@@ -317,6 +317,8 @@ def claude_calls(request):
         if name == "Edit" and isinstance(edits, list) and edits and isinstance(edits[0], dict):
             tool_input.update(old_string=edits[0].get("oldText"), new_string=edits[0].get("newText"))
         return [(name, tool_input, cwd)]
+    if name == "Skill":
+        return [(name, {"skill": data.get("name"), "args": data.get("args") or ""}, cwd)]
     return [(name, data, cwd)]
 
 

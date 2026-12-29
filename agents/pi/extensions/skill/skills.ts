@@ -23,14 +23,48 @@ export type Parse = (content: string) => { frontmatter: Record<string, unknown>;
 /** Uma skill que o pi carregou: o nome e o `SKILL.md` dela. */
 export type Achada = { nome: string; arquivo: string }
 
-export type Skill = Achada & { corpo: string }
+export type Skill = Achada & {
+  corpo: string
+  /** `disable-model-invocation`: só o `/nome` digitado a abre. */
+  soDoDono: boolean
+}
 
 /** O `SKILL.md` lido; lança quando o `deny.json` o barra ou ele não se lê. */
 export function ler(achada: Achada, home: string, parse: Parse): Skill {
   if (!readable(achada.arquivo, home)) throw new Error("o deny.json barra a leitura de " + achada.arquivo)
   const texto = readText(achada.arquivo)
   if (texto === undefined) throw new Error("não se lê " + achada.arquivo)
-  return { ...achada, corpo: parse(texto).body.trim() }
+  const { frontmatter, body } = parse(texto)
+  return { ...achada, corpo: body.trim(), soDoDono: frontmatter["disable-model-invocation"] === true }
+}
+
+/** Uma skill como o pi a lista no prompt de sistema. */
+export type Listada = { name: string; description: string; disableModelInvocation?: boolean }
+
+const escapa = (texto: string) => texto.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+
+/** A seção de skills do prompt, no lugar da do pi, que manda abrir o `SKILL.md` com `read`; vazia sem skill. */
+export function secaoDeSkills(skills: readonly Listada[]): string {
+  const visiveis = skills.filter((skill) => !skill.disableModelInvocation)
+  if (visiveis.length === 0) return ""
+  return [
+    "As skills abaixo trazem instruções para tarefas específicas. Quando o pedido casar com a descrição de uma, " +
+      "carregue-a com a ferramenta `skill` (nome e argumentos) antes de agir. Não abra o `SKILL.md` com `read`: só a " +
+      "ferramenta entrega o texto pronto.",
+    "",
+    "<available_skills>",
+    ...visiveis.map(
+      (skill) =>
+        "  <skill>\n    <name>" + escapa(skill.name) + "</name>\n    <description>" + escapa(skill.description) +
+        "</description>\n  </skill>",
+    ),
+    "</available_skills>",
+  ].join("\n")
+}
+
+/** O nome como o modelo às vezes o escreve: `/nome` e `skill:nome` são `nome`. */
+export function nomeDaSkill(escrito: string): string {
+  return escrito.trim().replace(/^\//, "").replace(/^skill:/, "")
 }
 
 /** `/skill:nome pedido`, partido como o pi parte; `undefined` quando não é isso. */

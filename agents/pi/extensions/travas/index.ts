@@ -45,7 +45,7 @@ import { adapter, ask, commands, hasHook, merge, TIMEOUT_MS, Unreadable } from "
 import type { Request, Response } from "./travas.ts"
 
 /** As ferramentas que as regras alcançam, além das de MCP (`mcp__...`). */
-const GATED = new Set(["bash", "read", "grep", "find", "ls", "edit", "write", "web_fetch"])
+const GATED = new Set(["bash", "read", "grep", "find", "ls", "edit", "write", "web_fetch", "skill"])
 /** O teto de um comando que outra extensão roda, em segundos: o padrão do Bash do Claude Code. */
 const PRAZO = 120
 

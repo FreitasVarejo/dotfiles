@@ -61,6 +61,7 @@ const FERRAMENTAS: Record<string, string> = {
   MultiEdit: "edit",
   Write: "write",
   WebFetch: "web_fetch",
+  Skill: "skill",
 }
 /** As do pi que já vêm ligadas não incluem estas três, que o Claude Code dá a quem não declara `tools`. */
 const ALEM_DAS_PADRAO = ["grep", "find", "ls"]
