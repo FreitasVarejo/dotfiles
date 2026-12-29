@@ -4,17 +4,24 @@ A lógica (`skills.ts`) roda no Node, num HOME temporário, com um executor de s
 No `pi` de verdade, contra o provedor falso de `pi_falso.py`, o que se confere é o que ele mandaria ao modelo e o que
 rodou no disco."""
 
+import fcntl
 import json
 import os
+import pty
+import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
+import termios
 import textwrap
+import threading
 import unittest
 from pathlib import Path
 
 sys.dont_write_bytecode = True
+import test_pi_subagentes as subagentes
 from pi_falso import PiFalso, textos
 
 PKG = Path(__file__).resolve().parents[1]
@@ -378,6 +385,25 @@ class DigitadaNoPi(ComSkills):
         self.assertIn("Esta sessão não tem a ferramenta bash.", lido)
         self.assertFalse((self.proj / "rodou").exists())
 
+    def test_o_contexto_do_hook_de_uma_skill_interrompida_nao_sobra_para_o_prompt_seguinte(self):
+        self.confia()
+        diz = """python3 -c 'import json,sys; p = json.load(sys.stdin)["prompt"]; print("CONTEXTO-DA-SKILL" if p.startswith("/") else "")'"""
+        grupo = [{"hooks": [{"type": "command", "command": diz}]}]
+        self.grava("proj/.claude/settings.json", json.dumps({"hooks": {"UserPromptSubmit": grupo}}))
+        self.grava(self.agent / "extensions" / "para" / "index.ts", """
+            export default function (pi) {
+              pi.events.on("skills:expandir", (dados) => {
+                dados.responde(Promise.resolve(dados.digitado.startsWith("/") ? {} : undefined))
+              })
+            }
+        """)
+        (self.agent / "extensions" / "skill").unlink()
+        rpc = self.rpc()
+        rpc.pede("prompt", message="/s")
+        rpc.conversa("depois", None)
+        (pedido,) = self.provedor.pedidos
+        self.assertNotIn("CONTEXTO-DA-SKILL", textos(pedido["messages"], "user", "system", "developer"))
+
     def test_sem_a_extensao_travas_o_script_nao_roda(self):
         self.confia()
         (self.agent / "extensions" / "travas").unlink()
@@ -474,6 +500,183 @@ class FerramentaNoPi(ComSkills):
         lido = self.chama("nada")
         self.assertIn("não há skill nada (há: ", lido)
         self.assertIn("freitask", lido)
+
+
+class Tela:
+    """O `pi` de tela cheia num pseudoterminal."""
+
+    def __init__(self, argv, env, cwd):
+        mestre, escravo = pty.openpty()
+        fcntl.ioctl(escravo, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
+        self.proc = subprocess.Popen(argv, env=dict(env, TERM="xterm-256color"), cwd=cwd, stdin=escravo,
+                                     stdout=escravo, stderr=escravo, start_new_session=True)
+        os.close(escravo)
+        self.mestre, self.lido = mestre, bytearray()
+        self.leitor = threading.Thread(target=self._le, daemon=True)
+        self.leitor.start()
+
+    def _le(self):
+        try:
+            while pedaco := os.read(self.mestre, 65536):
+                self.lido += pedaco
+        except OSError:
+            pass
+
+    def texto(self):
+        return re.sub(r"\x1b(\[[0-9;?<>=]*[ -/]*[@-~]|[\]_P][^\x07\x1b]*(\x07|\x1b\\))", "",
+                      self.lido.decode(errors="replace"))
+
+    def esc(self):
+        os.write(self.mestre, b"\x1b")
+
+    def fecha(self):
+        self.proc.kill()
+        self.proc.wait()
+        self.leitor.join(5)
+        os.close(self.mestre)
+
+
+class SkillSeparada(ComSkills):
+    """A skill com `context: fork`: roda num subagente, com o `pi` de verdade dos dois lados. O provedor falso
+    responde pelo roteiro de quem pede: o do subagente começa pelo bloco da skill, ou por `FILHA`."""
+
+    extensoes = ("apelidos", "contexto", "skill", "subagentes", "travas")
+
+    def setUp(self):
+        super().setUp()
+        self.principal, self.filha = [], []
+        self.provedor.escolhe = self.escolhe
+        self.addCleanup(subagentes.Central.mata_sobras, self)
+        self.grava(".config/opencode/modelos.json", json.dumps({"opus": "falso/outro"}))
+        self.grava(self.agent / "models.json", json.dumps({"providers": {"falso": {
+            "baseUrl": self.provedor.url, "apiKey": "nada", "api": "openai-completions",
+            "models": [{"id": "m"}, {"id": "outro", "reasoning": True}]}}}))
+
+    def e_da_filha(self, pedido):
+        return subagentes.primeiro_pedido(pedido).startswith(("<skill ", "FILHA"))
+
+    def escolhe(self, pedido):
+        roteiro = self.filha if self.e_da_filha(pedido) else self.principal
+        return roteiro.pop(0) if roteiro else "ok"
+
+    def da_filha(self):
+        return [p for p in self.provedor.pedidos if self.e_da_filha(p)]
+
+    def da_principal(self):
+        return [p for p in self.provedor.pedidos if not self.e_da_filha(p)]
+
+    def conversa_de(self, pedido):
+        """Tudo o que o modelo lê neste pedido, menos o prompt de sistema."""
+        return textos(pedido["messages"], "user", "assistant", "tool")
+
+    def test_a_verificar_digitada_roda_num_subagente_sem_a_conversa(self):
+        self.principal = ["ok", "LI-O-RELATORIO"]
+        self.filha = ["RELATORIO-DA-FILHA"]
+        rpc = self.rpc()
+        rpc.conversa("SEGREDO-DA-CONVERSA", None)
+        rpc.conversa("/verificar /uma/raiz", None)
+        antes, filha, depois = self.provedor.pedidos
+        self.assertEqual([self.e_da_filha(p) for p in (antes, filha, depois)], [False, True, False])
+        self.assertIn("# Verificar a mudança", self.conversa_de(filha))
+        self.assertIn("/uma/raiz", self.conversa_de(filha))
+        self.assertNotIn("SEGREDO", self.conversa_de(filha))
+        self.assertEqual((filha["model"], depois["model"]), ("outro", "m"))
+        self.assertEqual(filha["reasoning_effort"], "high")
+        recebido = textos(depois["messages"][-1:], "user")
+        self.assertIn("`/verificar /uma/raiz` rodou num subagente, sem ver esta conversa", recebido)
+        self.assertIn("RELATORIO-DA-FILHA", recebido)
+        self.assertNotIn("# Verificar a mudança", self.conversa_de(depois))
+
+    def test_a_trava_do_stop_pede_a_verificar_e_ela_roda_separada(self):
+        self.grava("proj/docs/agents/verificacao.md", "# Portões\n")
+        self.principal = [("bash", {"command": "echo x > novo.py"}), "pronto", ("skill", {"name": "verificar"}), "fim"]
+        self.filha = ["RELATORIO-DA-FILHA"]
+        self.pi("-p", "--no-session", "faça SEGREDO-DA-CONVERSA")
+        (filha,) = self.da_filha()
+        self.assertNotIn("SEGREDO", self.conversa_de(filha))
+        cobranca = textos(self.da_principal()[2]["messages"][-1:], "user")
+        self.assertIn("verificar", cobranca)
+        self.assertIn("RELATORIO-DA-FILHA", textos(self.da_principal()[-1]["messages"], "tool"))
+
+    def test_pela_ferramenta_o_que_volta_e_o_relatorio(self):
+        self.nova("s", "CORPO-DA-SKILL $ARGUMENTS\n", "context: fork")
+        self.principal = [("skill", {"name": "s", "args": "so isto"}), "fim"]
+        self.filha = ["RELATORIO-DA-FILHA"]
+        self.pi("-p", "--no-session", "faça SEGREDO-DA-CONVERSA")
+        (filha,) = self.da_filha()
+        self.assertIn("CORPO-DA-SKILL so isto", self.conversa_de(filha))
+        self.assertNotIn("SEGREDO", self.conversa_de(filha))
+        self.assertEqual(filha["model"], "m")
+        lido = textos(self.da_principal()[-1]["messages"], "tool")
+        self.assertEqual(lido, "RELATORIO-DA-FILHA")
+
+    def test_a_aprovacao_do_subagente_aparece_na_tela_principal(self):
+        self.confia()
+        self.nova("s", "rode\n", "context: fork")
+        for escolha in ("No", "Yes"):
+            with self.subTest(escolha=escolha):
+                self.provedor.pedidos.clear()
+                self.principal = [("skill", {"name": "s"}), "fim"]
+                self.filha = [("bash", {"command": "git push; touch rodou"}), "fim"]
+                (dialogo,) = self.rpc().conversa("faça", lambda _: {"value": escolha})
+                self.assertIn("git push", dialogo["title"])
+                self.assertEqual((self.proj / "rodou").exists(), escolha == "Yes")
+
+    def test_num_subagente_que_nao_lanca_outro_a_skill_e_seguida_ali(self):
+        self.nova("s", "CORPO-DA-SKILL\n", "context: fork")
+        self.principal = [("agent", {"subagent_type": "implementador", "description": "d", "prompt": "FILHA faça"}), "fim"]
+        self.filha = [("skill", {"name": "s"}), "fim"]
+        self.pi("-p", "--no-session", "lance")
+        self.assertIn("CORPO-DA-SKILL", textos(self.da_filha()[-1]["messages"], "tool"))
+        self.assertEqual({subagentes.primeiro_pedido(p) for p in self.da_filha()}, {"FILHA faça"})
+
+    def tela(self, mensagem):
+        tela = Tela(["pi", "--provider", "falso", "--model", "m", "--no-session", mensagem], self.env, str(self.proj))
+        self.addCleanup(tela.fecha)
+        return tela
+
+    def ve(self, tela, condicao):
+        self.assertTrue(subagentes.espera_ate(condicao, 60), tela.texto()[-3000:])
+
+    def dormindo(self):
+        return [linha for _, linha in subagentes.processos(self.tmp) if "sleep 60" in linha]
+
+    def test_na_tela_o_esc_para_o_subagente_da_skill_digitada(self):
+        self.confia()
+        self.nova("s", "rode\n", "context: fork")
+        self.filha = [("bash", {"command": "sleep 60"}), "fim"]
+        tela = self.tela("/s")
+        self.ve(tela, self.dormindo)
+        tela.esc()
+        self.ve(tela, lambda: "Skill s interrompida." in tela.texto())
+        self.ve(tela, lambda: not self.dormindo())
+        self.assertEqual(self.da_principal(), [])
+
+    def test_na_tela_o_esc_do_insert_do_vim_nao_para_o_subagente(self):
+        (self.agent / "extensions" / "vim").symlink_to(PKG / "pi" / "extensions" / "vim")
+        self.confia()
+        self.nova("s", "rode\n", "context: fork")
+        self.filha = [("bash", {"command": "sleep 60"}), "fim"]
+        tela = self.tela("/s")
+        self.ve(tela, self.dormindo)
+        tela.esc()
+        self.ve(tela, lambda: "NORMAL" in tela.texto())
+        self.assertNotIn("interrompida", tela.texto())
+        self.assertTrue(self.dormindo())
+        tela.esc()
+        self.ve(tela, lambda: "Skill s interrompida." in tela.texto())
+        self.ve(tela, lambda: not self.dormindo())
+
+    def test_na_tela_o_esc_de_um_pedido_de_aprovacao_e_dele(self):
+        self.confia()
+        self.nova("s", "rode\n", "context: fork")
+        self.filha = [("bash", {"command": "git push; touch rodou"}), "RELATORIO-DA-FILHA"]
+        tela = self.tela("/s")
+        self.ve(tela, lambda: "git push; touch rodou" in tela.texto() and "Yes" in tela.texto())
+        tela.esc()
+        self.ve(tela, self.da_principal)
+        self.assertIn("RELATORIO-DA-FILHA", self.conversa_de(self.da_principal()[0]))
+        self.assertFalse((self.proj / "rodou").exists())
 
 
 if __name__ == "__main__":

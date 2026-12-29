@@ -20,10 +20,11 @@
 // Um subagente não lança outro: nele a extensão não registra nada.
 //
 // A API vem de docs/extensions.md do pi (`registerTool`, `session_start`, `session_shutdown`, `sendMessage`,
-// `before_agent_start`, `appendUsage`, `parseFrontmatter`, `ctx.ui`, `ctx.ui.setWidget`); uma versão nova se confere lá.
+// `before_agent_start`, `appendUsage`, `parseFrontmatter`, `ctx.ui`, `ctx.ui.setWidget`, `ctx.ui.onTerminalInput`); uma
+// versão nova se confere lá.
 import { parseFrontmatter, truncateHead } from "@earendil-works/pi-coding-agent"
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent"
-import { truncateToWidth } from "@earendil-works/pi-tui"
+import { isKeyRelease, matchesKey, truncateToWidth } from "@earendil-works/pi-tui"
 import { existsSync } from "node:fs"
 import { homedir } from "node:os"
 import { Type } from "typebox"
@@ -34,6 +35,7 @@ import { argumentos, barrado, carregar, catalogo, mapaDeModelos, type Definicao,
 import { Central, type Agente, type Dialogo, type Resposta, type Resultado } from "./lancador.ts"
 import { corta, Painel } from "./painel.ts"
 import { EVENTO, type Envelope } from "./pedir.ts"
+import { escEDoEditor } from "../vim/pedir.ts"
 
 /** O `pi` desta sessão, para o subagente ser da mesma instalação e versão. */
 function comandoDoPi(): string[] {
@@ -277,7 +279,19 @@ export default function (pi: ExtensionAPI) {
     try {
       const { ctx, agente: nome, descricao, tarefa, modelo, esforco } = pedido
       tela = ctx
-      responde(aguardar(lancar(ctx, nome, descricao, tarefa, { modelo, esforco }), pedido.sinal))
+      const agente = lancar(ctx, nome, descricao, tarefa, { modelo, esforco })
+      const fim = aguardar(agente, pedido.sinal)
+      if (pedido.esc && ctx.mode === "tui") {
+        const solta = ctx.ui.onTerminalInput((data) => {
+          if (isKeyRelease(data) || !matchesKey(data, "escape")) return
+          // Com um pedido de aprovação aberto, o Esc é dele; no INSERT do vim, do editor.
+          if (central?.lista().some((outro) => outro.perguntando > 0) || escEDoEditor()) return
+          central?.interromper(agente.id)
+          return { consume: true }
+        })
+        void fim.finally(solta)
+      }
+      responde(fim)
     } catch (error) {
       responde(Promise.reject(error))
     }

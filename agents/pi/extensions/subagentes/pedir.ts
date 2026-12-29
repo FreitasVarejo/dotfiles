@@ -20,6 +20,8 @@ export type PedidoDeSubagente<Contexto> = {
   esforco?: string
   /** Para o subagente quando aborta. */
   sinal?: AbortSignal
+  /** Quem espera não tem `sinal` (um comando digitado): o Esc na tela para o subagente. */
+  esc?: boolean
 }
 
 export type Envelope<Contexto> = { pedido: PedidoDeSubagente<Contexto>; responde: (resultado: Promise<Resultado>) => void }

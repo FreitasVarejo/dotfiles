@@ -5,17 +5,24 @@
 
 export const EVENTO = "skills:expandir"
 
-/** `texto` entra no lugar do que o dono digitou. */
-export type Expansao = { texto: string }
+/** `texto` entra no lugar do que o dono digitou; sem ele, o comando já foi atendido e nada segue ao modelo. */
+export type Expansao = { texto?: string }
 
-export type Envelope<Contexto> = { ctx: Contexto; digitado: string; responde: (expansao: Promise<Expansao | undefined>) => void }
+export type Pedido<Contexto> = {
+  ctx: Contexto
+  digitado: string
+  /** Digitado no meio de um turno: o texto entra na fila dele. */
+  emTurno: boolean
+}
+
+export type Envelope<Contexto> = Pedido<Contexto> & { responde: (expansao: Promise<Expansao | undefined>) => void }
 
 type Barramento = { events: { emit: (canal: string, dados: unknown) => void } }
 
 /** `undefined` quando o texto não é de skill, ou a extensão `skill` não está carregada. */
-export function expandirSkill<Contexto>(pi: Barramento, ctx: Contexto, digitado: string): Promise<Expansao | undefined> {
+export function expandirSkill<Contexto>(pi: Barramento, pedido: Pedido<Contexto>): Promise<Expansao | undefined> {
   let resposta: Promise<Expansao | undefined> | undefined
   // O barramento entrega na hora: quem atende responde antes de `emit` voltar.
-  pi.events.emit(EVENTO, { ctx, digitado, responde: (expansao) => (resposta = expansao) } satisfies Envelope<Contexto>)
+  pi.events.emit(EVENTO, { ...pedido, responde: (expansao) => (resposta = expansao) } satisfies Envelope<Contexto>)
   return resposta ?? Promise.resolve(undefined)
 }

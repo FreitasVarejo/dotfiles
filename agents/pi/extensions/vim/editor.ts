@@ -108,6 +108,11 @@ export function editorComVim(Base: any, tui: Tui): any {
       this.novoPrompt()
     }
 
+    /** O Esc que chegar agora fica no editor: o menu de completar ou o vim. */
+    usaOEsc(): boolean {
+      return this.isShowingAutocomplete() || this.vim.usaOEsc()
+    }
+
     handleInput(data: string): void {
       const tecla = this.isInPaste || data.includes("\x1b[200~") ? undefined : this.tecla(data)
       const doPi = tecla === undefined

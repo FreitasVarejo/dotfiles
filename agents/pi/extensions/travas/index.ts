@@ -361,9 +361,13 @@ export default function (pi: ExtensionAPI) {
         { customType: "travas-hooks", content: answer.contexto, display: false },
         { deliverAs: event.streamingBehavior },
       )
-    } else if (answer.contexto) promptContext = answer.contexto
-    const skill = await expandirSkill(pi, ctx, event.text)
-    if (skill) return { action: "transform" as const, text: skill.texto, images: event.images }
+    }
+    const skill = await expandirSkill(pi, { ctx, digitado: event.text, emTurno: Boolean(event.streamingBehavior) })
+    // Sem texto, o prompt não abre turno: o contexto do hook não sobra para o próximo.
+    if (skill && skill.texto === undefined) return { action: "handled" as const }
+    if (answer.contexto && !event.streamingBehavior) promptContext = answer.contexto
+    if (!skill) return
+    return { action: "transform" as const, text: skill.texto, images: event.images }
   })
 
   pi.on("before_agent_start", async (event, ctx) => {

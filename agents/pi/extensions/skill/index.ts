@@ -4,19 +4,28 @@
 // O modelo a carrega pela ferramenta `skill`, e a seção de skills do prompt manda usá-la. Ela recusa a skill com
 // `disable-model-invocation`.
 //
+// A skill com `context: fork` roda num subagente (`agents/pi/extensions/subagentes/pedir.ts`), que recebe o texto
+// pronto sem a conversa, com o `model` e o `effort` dela; quem chamou espera o relatório. Num subagente, que não
+// lança outro, o texto é seguido ali mesmo. Digitada, o relatório é a mensagem que o modelo recebe: nada responde
+// antes, e o Esc para o subagente.
+//
 // O `/nome` digitado chega por `pedir.ts`, que a extensão `travas` chama no gancho `input` depois do
 // `UserPromptSubmit`: os hooks e o histórico veem o comando digitado, e não o texto da skill, e prompt recusado não
 // roda script. O script roda por `agents/pi/extensions/travas/pedir.ts`, o mesmo caminho de um `bash` do modelo.
 //
-// A API vem de docs/extensions.md do pi (`registerTool`, `before_agent_start`, `getCommands`, `ctx.sessionManager`) e
-// dos exports do pacote dele (`parseFrontmatter`); uma versão nova se confere lá.
-import { parseFrontmatter } from "@earendil-works/pi-coding-agent"
+// A API vem de docs/extensions.md do pi (`registerTool`, `before_agent_start`, `getCommands`, `sendMessage`,
+// `ctx.sessionManager`, `ctx.isIdle`) e dos exports do pacote dele (`parseFrontmatter`, `truncateHead`); uma versão
+// nova se confere lá.
+import { parseFrontmatter, truncateHead } from "@earendil-works/pi-coding-agent"
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent"
 import { homedir } from "node:os"
 import { Type } from "typebox"
+import { quebraLinhas } from "../../saida.ts"
 import { subagente } from "../../subagente.ts"
+import type { Resultado } from "../subagentes/lancador.ts"
+import { lancarSubagente } from "../subagentes/pedir.ts"
 import { rodarPelasTravas } from "../travas/pedir.ts"
-import { EVENTO, type Envelope, type Expansao } from "./pedir.ts"
+import { EVENTO, type Envelope, type Expansao, type Pedido } from "./pedir.ts"
 import { comandoDeSkill, ler, nomeDaSkill, rodaScript, secaoDeSkills, textoPronto } from "./skills.ts"
 import type { Achada, Parse, Rodar, Skill } from "./skills.ts"
 
@@ -48,13 +57,44 @@ export default function (pi: ExtensionAPI) {
     })
   }
 
+  /** O subagente da skill de contexto separado, com o texto pronto e sem a conversa. */
+  const separado = async (
+    ctx: ExtensionContext,
+    skill: Skill,
+    tarefa: string,
+    espera: { sinal?: AbortSignal; esc?: boolean },
+  ): Promise<Resultado> => {
+    const descricao = "skill " + skill.nome
+    return lancarSubagente(pi, { ctx, tarefa, descricao, modelo: skill.modelo, esforco: skill.esforco, ...espera })
+  }
+
+  const relato = ({ texto, erro }: Resultado): string => {
+    const corpo = truncateHead(quebraLinhas(texto || "(sem texto)"))
+    const cortado = corpo.truncated ? "\n\n[relatório cortado: passou do limite de uma ferramenta]" : ""
+    return (erro ? "O subagente não terminou: " + erro + "\n\n" : "") + corpo.content + cortado
+  }
+
   /** O que entra no lugar do `/skill:nome` digitado. */
-  const expandir = async (ctx: ExtensionContext, digitado: string): Promise<Expansao | undefined> => {
+  const expandir = async ({ ctx, digitado, emTurno }: Pedido<ExtensionContext>): Promise<Expansao | undefined> => {
     const pedido = comandoDeSkill(digitado)
     const achada = pedido && achadas().find((skill) => skill.nome === pedido.nome)
     if (!achada) return undefined
     try {
-      return { texto: await pronto(ctx, ler(achada, home, parseFrontmatter as Parse), pedido.args) }
+      const skill = ler(achada, home, parseFrontmatter as Parse)
+      const texto = await pronto(ctx, skill, pedido.args)
+      if (!skill.separada || filho) return { texto }
+      const resultado = await separado(ctx, skill, texto, { esc: true })
+      // Quem parou o subagente (ou fechou a sessão) não pede uma resposta sobre ele.
+      if (resultado.erro === "interrompido" || resultado.erro === "a sessão fechou") {
+        if (ctx.hasUI) ctx.ui.notify("Skill " + skill.nome + " interrompida.", "warning")
+        return {}
+      }
+      const comando = "/" + skill.nome + (pedido.args ? " " + pedido.args : "")
+      const content = "`" + comando + "` rodou num subagente, sem ver esta conversa. O relatório dele:\n\n" + relato(resultado)
+      if (emTurno || ctx.isIdle()) return { texto: content }
+      // Outro turno começou enquanto o subagente trabalhava (o relatório de um em segundo plano).
+      pi.sendMessage({ customType: "skill", content, display: true }, { deliverAs: "followUp", triggerTurn: true })
+      return {}
     } catch (error) {
       // Devolver nada deixaria o pi expandir o arquivo cru, com o que o `deny.json` barra.
       return { texto: "[a skill " + achada.nome + " não abriu: " + (error as Error).message + "]" }
@@ -65,7 +105,9 @@ export default function (pi: ExtensionAPI) {
     name: "skill",
     label: "Skill",
     description:
-      "Carrega uma skill pelo nome e devolve as instruções dela prontas, com os argumentos. Siga o que ela devolver.",
+      "Carrega uma skill pelo nome e devolve as instruções dela prontas, com os argumentos, para você seguir. A skill " +
+      "que pede contexto separado roda num subagente, que sabe da conversa só o que `args` disser, e o que volta é o " +
+      "relatório dele.",
     promptSnippet: "Carrega uma skill pelo nome",
     parameters: Type.Object({
       name: Type.String({ description: "A skill, uma das listadas no prompt de sistema" }),
@@ -88,7 +130,10 @@ export default function (pi: ExtensionAPI) {
         throw new Error("A skill " + nome + " só o dono abre, digitando /" + nome + ". Não a abra por outro caminho.")
       }
       const texto = await pronto(ctx, skill, params.args?.trim() ?? "", signal)
-      return { content: [{ type: "text" as const, text: texto }], details: { skill: nome } }
+      if (!skill.separada || filho) return { content: [{ type: "text" as const, text: texto }], details: { skill: nome } }
+      const resultado = await separado(ctx, skill, texto, { sinal: signal })
+      const content = [{ type: "text" as const, text: relato(resultado) }]
+      return { content, details: { skill: nome }, isError: Boolean(resultado.erro) }
     },
   })
 
@@ -101,7 +146,7 @@ export default function (pi: ExtensionAPI) {
   })
 
   pi.events.on(EVENTO, (dados) => {
-    const { ctx, digitado, responde } = dados as Envelope<ExtensionContext>
-    responde(expandir(ctx, digitado))
+    const { responde, ...pedido } = dados as Envelope<ExtensionContext>
+    responde(expandir(pedido))
   })
 }

@@ -27,6 +27,11 @@ export type Skill = Achada & {
   corpo: string
   /** `disable-model-invocation`: só o `/nome` digitado a abre. */
   soDoDono: boolean
+  /** `context: fork`: roda num subagente, sem a conversa. */
+  separada: boolean
+  /** O `model` e o `effort`, que só valem para o subagente. */
+  modelo?: string
+  esforco?: string
 }
 
 /** O `SKILL.md` lido; lança quando o `deny.json` o barra ou ele não se lê. */
@@ -35,7 +40,15 @@ export function ler(achada: Achada, home: string, parse: Parse): Skill {
   const texto = readText(achada.arquivo)
   if (texto === undefined) throw new Error("não se lê " + achada.arquivo)
   const { frontmatter, body } = parse(texto)
-  return { ...achada, corpo: body.trim(), soDoDono: frontmatter["disable-model-invocation"] === true }
+  const campo = (nome: string) => (typeof frontmatter[nome] === "string" ? String(frontmatter[nome]) : undefined)
+  return {
+    ...achada,
+    corpo: body.trim(),
+    soDoDono: frontmatter["disable-model-invocation"] === true,
+    separada: campo("context") === "fork",
+    modelo: campo("model"),
+    esforco: campo("effort"),
+  }
 }
 
 /** Uma skill como o pi a lista no prompt de sistema. */
