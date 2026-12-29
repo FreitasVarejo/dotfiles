@@ -307,6 +307,24 @@ class Regras(unittest.TestCase):
                                   text=True, timeout=60)
             self.assertNotEqual(done.returncode, 0, command)
 
+    def test_o_comando_que_nao_se_le_responde_o_motivo_sem_os_comandos(self):
+        casos = {
+            "echo 'sem fechar": ("aspas simples (') sem fechar", False),
+            "echo $(ls": ("parêntese (() sem fechar", False),
+            "bash -c \"echo 'a\"": ("aspas simples (') sem fechar", False),
+            "echo " + "$(" * 14 + "ls" + ")" * 14: ("comando dentro de comando além do que se lê", True),
+            "eval " * 14 + "ls": ("comando dentro de comando além do que se lê", True),
+            "echo " + "$(" * 101 + "ls" + ")" * 101: ("substituição aninhada além do que se lê", True),
+        }
+        for command, (motivo, aninhado) in casos.items():
+            with self.subTest(command=command):
+                done = subprocess.run([sys.executable, "-I", str(EXTENSAO / "adaptador.py"), "comandos"],
+                                      input=json.dumps({"command": command, "cwd": str(self.proj)}),
+                                      capture_output=True, text=True, timeout=60)
+                self.assertEqual(json.loads(done.stdout), {"ilegivel": {"motivo": motivo, "aninhado": aninhado}},
+                                 done.stderr)
+                self.assertEqual((done.returncode, done.stderr), (1, ""))
+
     def test_ler_e_escrever_o_barrado_pelo_shell(self):
         os.symlink(self.home / ".bashrc.local", self.proj / "link")
         os.symlink(self.home / ".config" / "claude", self.proj / "pasta")
@@ -445,6 +463,20 @@ class PermissoesNoPi(ComPi):
     def tudo_que_o_modelo_leu(self):
         return json.dumps(self.provedor.pedidos)
 
+    def test_o_comando_que_nao_se_le_e_recusado_com_o_motivo(self):
+        comeco = "O comando não pôde ser lido: %s. A chamada foi recusada porque, sem ler, não dá para conferir as regras. "
+        corrija, parta = comeco + "Corrija e mande de novo.", comeco + "Parta em comandos menores."
+        casos = [
+            ("echo RODOU 'a", corrija % "aspas simples (') sem fechar"),
+            ('echo RODOU "a', corrija % 'aspas duplas (") sem fechar'),
+            ("echo RODOU $(ls", corrija % "parêntese (() sem fechar"),
+            ("echo RODOU `ls", corrija % "crase (`) sem fechar"),
+            ("echo RODOU " + "$(" * 14 + "ls" + ")" * 14, parta % "comando dentro de comando além do que se lê"),
+            ("echo RODOU " + "$(" * 101 + "ls" + ")" * 101, parta % "substituição aninhada além do que se lê"),
+        ]
+        lidos = self.chamada(*[("bash", {"command": command}) for command, _ in casos])
+        self.assertEqual(lidos, [recusa for _, recusa in casos])
+
     def test_sem_tela_o_que_perguntaria_e_recusado_e_o_resto_passa(self):
         lidos = self.chamada(("bash", {"command": "cd . && git push"}), ("bash", {"command": "cf-write x"}),
                              ("bash", {"command": "gh pr create --fill"}), ("bash", {"command": "echo PASSOU-$((1+1))"}))
@@ -563,6 +595,23 @@ class FalhasNoPi(ComPi):
         self.assertIn("Não foi possível conferir", bash)
         self.assertIn("CONTEUDO-DO-A", read)
         self.assertTrue((self.proj / "b.txt").exists())
+
+    def test_o_adaptador_quebrado_diz_a_ultima_linha_do_erro(self):
+        calado = "o adaptador das travas respondeu o que não é JSON"
+        quebras = {
+            "travas/comando.py": ("raise RuntimeError('quebrado')\n",
+                                  "o adaptador das travas falhou: RuntimeError: quebrado"),
+            "pi/extensions/travas/adaptador.py": ("raise SystemExit(1)\n", calado),
+        }
+        original = {rel: (self.pkg / rel).read_text() for rel in quebras}
+        for rel, (text, why) in quebras.items():
+            with self.subTest(rel):
+                self.provedor.pedidos.clear()
+                for other, content in original.items():
+                    self.estraga(other, content)
+                self.estraga(rel, text)
+                (lido,) = self.chamada(("bash", {"command": "ls"}))
+                self.assertEqual(lido, "Não foi possível conferir o deny.json, então a chamada foi recusada: " + why)
 
     def test_sem_ler_o_comando_o_shell_para(self):
         self.estraga("travas/comando.py", "raise RuntimeError('quebrado')\n")

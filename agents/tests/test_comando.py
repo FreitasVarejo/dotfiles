@@ -239,6 +239,20 @@ class Torto(Leitor):
                 self.assertNotIn("b", [w[0] for w in words])
                 self.assertNotIn(["rm", "b"], words)
 
+    def test_o_motivo_diz_qual_sinal_ficou_aberto(self):
+        casos = {
+            "aspas simples (')": ["echo 'a", "echo $'a", 'echo "$(ls \'a', "echo `ls 'a", "bash <<E\nls 'a\nE"],
+            'aspas duplas (")': ['echo "a', 'echo "$(git push"', "echo \"it's", "echo `ls \"a`"],
+            "parêntese (()": ["echo $(ls", 'echo "$(ls)" $(ls', "echo $(echo ')'", "echo $((1+1)", "cat <<E\n$(ls\nE"],
+            "crase (`)": ["echo `ls", 'echo "a" `ls', "echo $(echo `ls)"],
+        }
+        for sinal, comandos in casos.items():
+            for command in comandos:
+                with self.subTest(command=command):
+                    with self.assertRaises(comando.Unreadable) as caught:
+                        comando.clean(command, [])
+                    self.assertEqual(str(caught.exception), sinal + " sem fechar")
+
     def test_o_heredoc_torto_nao_para_o_que_vem_depois(self):
         self.check("bash <<E\nrm a\necho 'x\nE\nrm b", [["bash"], ["rm", "a"], ["rm", "b"]])
         self.check("cat <<E\n$(\nE\nrm b", [["cat"], ["rm", "b"]])

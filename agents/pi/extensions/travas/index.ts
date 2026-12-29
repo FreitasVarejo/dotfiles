@@ -5,8 +5,8 @@
 //
 // - `tool_call`: primeiro o que barra (`deny.json`), sem aprovação possível; depois a trava que recusa; por fim o
 //   que pergunta (`permissions.ask` do pacote, escrita no arquivo da confiança e trava com `ask`), num diálogo só.
-//   Sem tela, o que perguntaria é recusado. Sem conseguir conferir o `deny.json`, a chamada é recusada; a trava que
-//   falha não barra.
+//   Sem tela, o que perguntaria é recusado. Sem conseguir conferir o `deny.json`, a chamada é recusada (o comando
+//   que não se lê, com o motivo); a trava que falha não barra.
 // - `tool_result`: tira do `grep` as linhas de arquivo barrado, também da cópia que o `details.truncation` guarda
 //   na sessão, e roda os toques (`PostToolUse` e `PostToolUseFailure`).
 // - `input`: o `UserPromptSubmit`, a cada prompt do dono.
@@ -35,7 +35,7 @@ import { loadProject, needsTrust, projectSkills } from "./projeto.ts"
 import type { Project } from "./projeto.ts"
 import { askRules, denyRules, evaluate, filterGrep, onDisk, trustRules } from "./regras.ts"
 import type { Call, RuleSet, Verdict } from "./regras.ts"
-import { adapter, ask, commands, hasHook, merge, TIMEOUT_MS } from "./travas.ts"
+import { adapter, ask, commands, hasHook, merge, TIMEOUT_MS, Unreadable } from "./travas.ts"
 import type { Request, Response } from "./travas.ts"
 
 /** As ferramentas que as regras alcançam, além das de MCP (`mcp__...`). */
@@ -165,6 +165,7 @@ export default function (pi: ExtensionAPI) {
     try {
       verdict = await permission(ctx, event.toolName, input)
     } catch (error) {
+      if (error instanceof Unreadable) return { block: true, reason: error.message }
       const why = error instanceof Error ? error.message : String(error)
       return { block: true, reason: "Não foi possível conferir o deny.json, então a chamada foi recusada: " + why }
     }

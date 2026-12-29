@@ -90,6 +90,8 @@ CUT = "\x05"
 CONTROL = re.compile("[\x00-\x05]")
 # Substituições e contas umas dentro das outras: além disto a leitura para (a pilha do Python acaba perto de mil).
 MAX_NEST = 100
+# O que o `Unreadable` diz do sinal que ficou aberto: a aspa em que o texto parou ou o que o trecho esperava.
+OPEN = {"'": "aspas simples (')", '"': 'aspas duplas (")', ")": "parêntese (()", "`": "crase (`)"}
 # `case` e `esac` em posição de comando; o `)` e o `(` de um padrão vêm depois de `in`, `;;` ou `;&`.
 CASE = re.compile(r"(?:^|[;&|(){\n]|\b(?:then|do|else)\s)\s*case\s")
 ESAC = re.compile(r"(?:^|[;&|)\n]|\bin\s)\s*esac\b")
@@ -320,7 +322,7 @@ def scan(text, inners, i=0, close=None, arithmetic=False, nest=0, lenient=False)
                 out.append(ch.replace("#", HASH))
             i += 1
         if quote or close:
-            raise Unreadable("aspas ou parêntese sem fechar")
+            raise Unreadable(OPEN[quote or close] + " sem fechar")
     except Unreadable as error:
         error.partial = "".join(out)
         raise
