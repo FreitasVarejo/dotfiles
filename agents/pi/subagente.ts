@@ -8,11 +8,17 @@ export const ENV_PAI = "PI_SUBAGENTE_DE"
 export const ENV_ID = "PI_SUBAGENTE_ID"
 /** A sessão principal não tem tela: o que perguntaria é recusado. */
 export const ENV_SEM_TELA = "PI_SUBAGENTE_SEM_TELA"
+/** Os hooks do frontmatter do agente, em JSON: `{"raiz": <pasta do projeto>, "hooks": {...}}`. */
+export const ENV_HOOKS = "PI_SUBAGENTE_HOOKS"
 
-export type Subagente = { pai: string; id: string; semTela: boolean }
+export type Hooks = { raiz: string; hooks: Record<string, unknown> }
+export type Subagente = { pai: string; id: string; semTela: boolean; hooks?: Hooks }
 
 /** `undefined` na sessão principal. */
 export function subagente(env: Record<string, string | undefined> = process.env): Subagente | undefined {
   const pai = env[ENV_PAI]
-  return pai ? { pai, id: env[ENV_ID] ?? "", semTela: Boolean(env[ENV_SEM_TELA]) } : undefined
+  if (!pai) return undefined
+  // Quem escreve a variável é a sessão principal: o que não se lê lança, e a extensão que dependia dela não entra.
+  const hooks = env[ENV_HOOKS] ? (JSON.parse(env[ENV_HOOKS]) as Hooks) : undefined
+  return { pai, id: env[ENV_ID] ?? "", semTela: Boolean(env[ENV_SEM_TELA]), hooks }
 }

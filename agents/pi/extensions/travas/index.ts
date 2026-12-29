@@ -35,7 +35,7 @@ import { loadProject, needsTrust, projectSkills } from "./projeto.ts"
 import type { Project } from "./projeto.ts"
 import { askRules, denyRules, evaluate, filterGrep, onDisk, trustRules } from "./regras.ts"
 import type { Call, RuleSet, Verdict } from "./regras.ts"
-import { ask, commands, hasHook, merge } from "./travas.ts"
+import { adapter, ask, commands, hasHook, merge, TIMEOUT_MS } from "./travas.ts"
 import type { Request, Response } from "./travas.ts"
 
 /** As ferramentas que as regras alcançam, além das de MCP (`mcp__...`). */
@@ -101,6 +101,16 @@ export default function (pi: ExtensionAPI) {
     return full
   }
 
+  /** Os hooks do frontmatter do agente, num subagente. Um `PreToolUse` que não roda recusa: é ele que restringe. */
+  const agentHooks = async (ctx: ExtensionContext, full: Request): Promise<Response> => {
+    if (!filho?.hooks || !hasHook(filho.hooks.hooks, full)) return {}
+    try {
+      return (await adapter([], { ...full, projeto: filho.hooks }, TIMEOUT_MS, ctx.signal)) as Response
+    } catch {
+      return full.evento === "antes" ? { barra: "O hook do agente não rodou, e sem ele a chamada é recusada." } : {}
+    }
+  }
+
   const run = async (ctx: ExtensionContext, request: Omit<Request, "sessao" | "cwd">): Promise<Response> => {
     const full = asRequest(ctx, request)
     // `inicio` é só dos hooks do projeto. Eles rodam em outra chamada: um deles preso não leva as travas junto.
@@ -110,6 +120,7 @@ export default function (pi: ExtensionAPI) {
       const own = await ask({ ...full, projeto: { raiz: project.root, hooks: project.hooks } }, ctx.signal)
       answer = merge(answer, own)
     }
+    if (!answer.barra) answer = merge(answer, await agentHooks(ctx, full))
     if (answer.aviso && ctx.hasUI) ctx.ui.notify(answer.aviso, "warning")
     return answer
   }
@@ -308,9 +319,9 @@ export default function (pi: ExtensionAPI) {
   })
 
   pi.on("agent_before_settle", async (event, ctx) => {
-    // O Stop cobra a sessão principal, no fim do turno dela.
-    if (filho) return
-    const answer = await run(ctx, { evento: "parar", parada_ativa: stopActive })
+    // O Stop cobra a sessão principal, no fim do turno dela; no subagente só roda o do frontmatter dele.
+    const stop = { evento: "parar" as const, parada_ativa: stopActive }
+    const answer = filho ? await agentHooks(ctx, asRequest(ctx, stop)) : await run(ctx, stop)
     if (!answer.bloqueia || stopActive) return
     stopActive = true
     return {

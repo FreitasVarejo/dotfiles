@@ -18,11 +18,13 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 from pi_falso import PiFalso, textos
+from pi_instalado import modulos
 
 PKG = Path(__file__).resolve().parents[1]
 EXTENSAO = PKG / "pi" / "extensions" / "subagentes"
 PI_RPC_FALSO = Path(__file__).resolve().parent / "pi_rpc_falso.py"
 NODE = shutil.which("node")
+PI = modulos()
 
 CENTRAL_JS = """
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
@@ -261,6 +263,149 @@ class Central(unittest.TestCase):
                 self.assertEqual([vivo(p) for p in abertos], [False, False])
 
 
+AGENTES_JS = """
+import { parseFrontmatter } from "%s"
+import { argumentos, barrado, carregar, mapaDeModelos } from "%s"
+import { needsTrust } from "%s"
+const [cwd, home, sessao] = JSON.parse(process.argv[1])
+const { agentes, avisos } = carregar(cwd, home, parseFrontmatter)
+const out = {}
+for (const [nome, def] of agentes) {
+  const { args, modelo, hooks, avisos } = argumentos(def, { ...sessao, mapa: mapaDeModelos(process.env, home) }, cwd)
+  out[nome] = { args, modelo, hooks, avisos, origem: def.origem, barrado: barrado(nome, cwd, home) ?? null }
+}
+const barrados = Object.fromEntries(["general-purpose", "claude"].map((n) => [n, barrado(n, cwd, home) ?? null]))
+console.log(JSON.stringify({ agentes: out, avisos, barrados, confianca: needsTrust(cwd, home) }))
+"""
+
+
+def agente(nome, extra="", corpo="Corpo."):
+    return "---\nname: %s\ndescription: Faz algo.\n%s---\n\n%s\n" % (nome, extra, corpo)
+
+
+@unittest.skipUnless(NODE and PI, "node ou o pi instalado não encontrado: os agentes se leem com o parser dele")
+class Agentes(unittest.TestCase):
+    """`agentes.ts`: cada definição vira os argumentos do `pi` do subagente."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="pi-agentes-")).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.home, self.proj = self.tmp / "home", self.tmp / "home" / "proj"
+        (self.proj / ".git").mkdir(parents=True)
+        self.grava(".config/opencode/modelos.json",
+                   json.dumps({"opus": "p/grande", "sonnet": "p/medio", "haiku": "p/pequeno"}))
+
+    def grava(self, rel, text):
+        path = self.home / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def confia(self):
+        self.grava(".pi/agent/confianca-claude.json", json.dumps({str(self.proj): True}))
+
+    def carrega(self):
+        frontmatter = (PI["agente"] / "dist" / "utils" / "frontmatter.js").as_uri()
+        script = AGENTES_JS % (frontmatter, (EXTENSAO / "agentes.ts").as_uri(),
+                               (EXTENSAO.parent / "travas" / "projeto.ts").as_uri())
+        dados = json.dumps([str(self.proj), str(self.home), {"modelo": "p/da-sessao", "esforco": "medium"}])
+        env = {"PATH": os.environ["PATH"], "HOME": str(self.home)}
+        done = subprocess.run([NODE, "--no-warnings", "--input-type=module", "-e", script, dados],
+                              capture_output=True, text=True, env=env, cwd=str(self.proj), timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)
+
+    def opcao(self, args, nome):
+        return args[args.index(nome) + 1] if nome in args else None
+
+    def test_os_do_pacote_com_modelo_ferramentas_e_hooks(self):
+        saida = self.carrega()
+        agentes = saida["agentes"]
+        nomes = sorted(p.stem for p in (PKG / "subagents").glob("*.md"))
+        self.assertEqual((sorted(agentes), saida["avisos"]), (nomes, []))
+        auditor = agentes["auditor"]["args"]
+        self.assertEqual(self.opcao(auditor, "--tools"), "read,grep,find,bash")
+        self.assertIn("--no-mcp", auditor)
+        self.assertEqual(self.opcao(auditor, "--model"), "p/grande")
+        self.assertEqual(self.opcao(auditor, "--thinking"), "medium")
+        self.assertIn("Você audita", self.opcao(auditor, "--append-system-prompt"))
+        explore = agentes["Explore"]["args"]
+        self.assertEqual(self.opcao(explore, "--tools"), "+grep,+find,+ls")
+        self.assertEqual(self.opcao(explore, "--exclude-tools"), "edit,write")
+        self.assertEqual(self.opcao(explore, "--model"), "p/pequeno")
+        self.assertNotIn("--no-mcp", explore)
+        self.assertEqual(self.opcao(agentes["implementador"]["args"], "--model"), "p/medio")
+        (gancho,) = agentes["coletor-web"]["hooks"]["hooks"]["PreToolUse"]
+        self.assertEqual((gancho["matcher"], gancho["hooks"][0]["command"]),
+                         ("Bash", "agy-busca --valida-hook || exit 2"))
+        self.assertEqual(agentes["coletor-web"]["hooks"]["raiz"], str(self.proj))
+        self.assertIsNone(agentes["auditor"].get("hooks"))
+
+    def test_os_do_projeto_so_em_pasta_confiavel(self):
+        self.grava("proj/.claude/agents/sub/meu.md", agente("meu"))
+        self.grava("proj/.claude/agents/auditor.md", agente("auditor", "tools: Read\n"))
+        antes = self.carrega()
+        self.assertNotIn("meu", antes["agentes"])
+        self.assertEqual(antes["agentes"]["auditor"]["origem"], "pacote")
+        self.assertIn("agentes (auditor, meu)", antes["confianca"])
+        self.confia()
+        depois = self.carrega()["agentes"]
+        self.assertEqual(depois["meu"]["origem"], "projeto")
+        self.assertEqual(self.opcao(depois["auditor"]["args"], "--tools"), "read")
+
+    def test_o_que_o_frontmatter_pede(self):
+        self.confia()
+        casos = {
+            "inteiro": "model: outro/modelo\neffort: max\n",
+            "herda": "model: inherit\n",
+            "nome-inteiro": "model: claude-haiku-4-5\n",
+            "sem-traducao": "model: fable\neffort: muito\n",
+            "so-mcp": "tools: mcp__a, mcp__b__c, Read\n",
+            "nada": "tools: WebSearch, Task\n",
+            "especificador": "tools: Read, Bash(git log:*)\ndisallowedTools: Edit(docs/**)\n",
+            "todas": "tools: '*'\n",
+        }
+        for nome, extra in casos.items():
+            self.grava("proj/.claude/agents/%s.md" % nome, agente(nome, extra, corpo=""))
+        self.grava("proj/.claude/agents/torto.md", "---\nname: torto\ndescription: d\ntools: [a, b\n---\n")
+        saida = self.carrega()
+        a = {nome: saida["agentes"][nome] for nome in casos}
+        self.assertEqual(a["inteiro"]["args"][-4:], ["--model", "outro/modelo", "--thinking", "max"])
+        self.assertEqual(self.opcao(a["herda"]["args"], "--model"), "p/da-sessao")
+        self.assertEqual(self.opcao(a["nome-inteiro"]["args"], "--model"), "p/pequeno")
+        self.assertEqual(a["sem-traducao"]["args"][-4:], ["--model", "p/da-sessao", "--thinking", "medium"])
+        self.assertIn("`fable`", a["sem-traducao"]["avisos"][0])
+        self.assertEqual(self.opcao(a["so-mcp"]["args"], "--tools"), "mcp__a__*,mcp__b__c,read,codemode")
+        self.assertNotIn("--no-mcp", a["so-mcp"]["args"])
+        self.assertEqual(a["nada"]["args"][:2], ["--no-tools", "--no-mcp"])
+        self.assertEqual(self.opcao(a["especificador"]["args"], "--tools"), "read")
+        self.assertEqual(self.opcao(a["especificador"]["args"], "--exclude-tools"), "edit")
+        self.assertEqual(self.opcao(a["todas"]["args"], "--tools"), "+grep,+find,+ls")
+        self.assertTrue(any("torto.md" in aviso for aviso in saida["avisos"]))
+
+    def test_a_descricao_com_dois_pontos_que_o_claude_code_aceita(self):
+        self.confia()
+        self.grava("proj/.claude/agents/frouxo.md", (
+            "---\nname: frouxo\ndescription: Use este: revisa \"o diff\".\ntools: Read\n"
+            "hooks:\n  PreToolUse:\n    - matcher: \"Bash\"\n      hooks:\n        - type: command\n"
+            "          command: \"echo a: b\"\n---\n\nCorpo.\n"))
+        saida = self.carrega()
+        self.assertEqual(saida["avisos"], [])
+        frouxo = saida["agentes"]["frouxo"]
+        self.assertEqual(self.opcao(frouxo["args"], "--tools"), "read")
+        (gancho,) = frouxo["hooks"]["hooks"]["PreToolUse"]
+        self.assertEqual(gancho["hooks"][0]["command"], "echo a: b")
+
+    def test_o_deny_e_o_agent_do_projeto_barram(self):
+        self.grava("proj/.claude/settings.json", json.dumps({"permissions": {"deny": ["Agent(auditor)"]}}))
+        antes = self.carrega()
+        self.assertIn("deny.json", antes["barrados"]["general-purpose"])
+        self.assertIn("deny.json", antes["barrados"]["claude"])
+        self.assertIsNone(antes["agentes"]["auditor"]["barrado"])
+        self.confia()
+        self.assertIn("settings.json do projeto", self.carrega()["agentes"]["auditor"]["barrado"])
+
+
 def primeiro_pedido(pedido):
     """O texto da primeira mensagem do dono (ou de quem lançou) na conversa deste pedido."""
     return next((textos([m], "user") for m in pedido["messages"] if m["role"] == "user"), "")
@@ -301,8 +446,8 @@ class ComSubagentes(PiFalso):
         """O texto dos resultados de ferramenta que o modelo lê neste pedido."""
         return textos(pedido["messages"], "tool")
 
-    def pede_agente(self, prompt="FILHA faça", **extra):
-        return ("agent", dict({"description": "tarefa", "prompt": prompt}, **extra))
+    def pede_agente(self, prompt="FILHA faça", tipo="implementador", **extra):
+        return ("agent", dict({"subagent_type": tipo, "description": "tarefa", "prompt": prompt}, **extra))
 
     def ate(self, rpc, condicao, responde=lambda _: {"confirmed": True}):
         """Lê o `pi` em RPC, respondendo os diálogos, até um `agent_settled` com `condicao()` verdadeira."""
@@ -349,7 +494,7 @@ class SubagentesNoPi(ComSubagentes):
 
     def test_em_segundo_plano_pede_aprovacao_na_tela_e_recebe_outra_mensagem_sem_recomecar(self):
         self.principal = [self.pede_agente(run_in_background=True), "esperando",
-                          "li o relatorio", ("send_message", {"to": "subagente-1", "message": "SEGUNDA"}), "mandei"]
+                          "li o relatorio", ("send_message", {"to": "implementador-1", "message": "SEGUNDA"}), "mandei"]
         # sem remoto, quem responde ao push aprovado é o próprio git
         self.filha = [("bash", {"command": "git push"}), "PRIMEIRO-RELATORIO", "SEGUNDO-RELATORIO"]
         rpc = self.rpc()
@@ -358,10 +503,10 @@ class SubagentesNoPi(ComSubagentes):
         dialogos = self.ate(rpc, lambda: entregue("PRIMEIRO-RELATORIO"))
         (dialogo,) = dialogos
         self.assertEqual(dialogo["method"], "confirm")
-        self.assertIn("subagente-1 pede aprovação", dialogo["title"])
+        self.assertIn("implementador-1 pede aprovação", dialogo["title"])
         self.assertIn("git push", dialogo["message"])
         self.assertIn("fatal:", self.lidos(self.da_filha()[1]))
-        antes = self.de_pe("subagente-1")
+        antes = self.de_pe("implementador-1")
         self.assertEqual(len(antes), 2, "o vigia e o pi do subagente continuam de pé")
 
         rpc.manda("prompt", message="mais uma")
@@ -369,7 +514,7 @@ class SubagentesNoPi(ComSubagentes):
         ultima = self.da_filha()[-1]
         self.assertIn("SEGUNDA", textos(ultima["messages"], "user"))
         self.assertIn("PRIMEIRO-RELATORIO", textos(ultima["messages"], "assistant"))
-        self.assertEqual(self.de_pe("subagente-1"), antes)
+        self.assertEqual(self.de_pe("implementador-1"), antes)
 
     def test_o_nao_do_dono_recusa_no_subagente(self):
         self.principal = [self.pede_agente()]
@@ -385,18 +530,18 @@ class SubagentesNoPi(ComSubagentes):
         dormindo = lambda: [p for p, linha in processos(self.tmp) if linha == "sleep 300"]
         self.assertTrue(espera_ate(dormindo), processos(self.tmp))
         rpc.manda("abort")
-        self.assertEqual(espera_ate(lambda: not dormindo() and not self.de_pe("subagente-1")), True)
+        self.assertEqual(espera_ate(lambda: not dormindo() and not self.de_pe("implementador-1")), True)
 
     def test_o_erro_do_subagente_chega_como_erro_e_o_custo_dele_fica_na_sessao(self):
         self.principal = [self.pede_agente(), self.pede_agente("FILHA outra")]
         self.filha = ["ok", ("bash", {"command": "kill -KILL $PPID"})]
         self.pi("-p", "lance")
-        self.assertIn("Subagente subagente-2 não terminou", self.lidos(self.da_principal()[-1]))
+        self.assertIn("Subagente implementador-2 não terminou", self.lidos(self.da_principal()[-1]))
         (sessao,) = (self.tmp / "agent" / "sessions").rglob("*.jsonl")
         linhas = [json.loads(line) for line in sessao.read_text().splitlines()]
         erros = [e["message"]["isError"] for e in linhas if e.get("message", {}).get("role") == "toolResult"]
         self.assertEqual(erros, [False, True])
-        self.assertIn("subagente-1", [e.get("note") for e in linhas if e.get("kind") == "subagent"])
+        self.assertIn("implementador-1", [e.get("note") for e in linhas if e.get("kind") == "subagent"])
 
     def repo_que_cobra(self):
         self.grava("proj/a.sh", "echo a\n")
@@ -499,6 +644,108 @@ class SubagentesNoPi(ComSubagentes):
                     rpc.proc.send_signal(getattr(signal, jeito))
                 rpc.proc.wait(timeout=30)
                 self.assertEqual(espera_ate(lambda: not processos(self.tmp)) or processos(self.tmp), True)
+
+
+class AgentesNoPi(ComSubagentes):
+    """A ferramenta `agent` com as definições de agente, no `pi` real."""
+
+    def confia(self):
+        self.grava(self.agent / "confianca-claude.json", json.dumps({str(self.proj): True}))
+
+    def sistema(self, pedido):
+        return textos(pedido["messages"], "system", "developer")
+
+    def ferramentas(self, pedido):
+        return sorted(t["function"]["name"] for t in pedido.get("tools", []))
+
+    def test_o_catalogo_vai_no_prompt_e_o_subagente_leva_ferramentas_corpo_e_modelo(self):
+        self.grava(".config/opencode/modelos.json", json.dumps({"opus": "falso/outro"}))
+        self.grava(self.agent / "models.json", json.dumps({"providers": {"falso": {
+            "baseUrl": self.provedor.url, "apiKey": "nada", "api": "openai-completions",
+            "models": [{"id": "m"}, {"id": "outro"}]}}}))
+        self.principal = [self.pede_agente(tipo="auditor"), self.pede_agente(tipo="general-purpose"),
+                          self.pede_agente(tipo="nao-existe")]
+        self.filha = ["auditado"]
+        self.pi("-p", "--no-session", "lance")
+        principal = self.da_principal()
+        self.assertIn("- coletor-web: ", self.sistema(principal[0]))
+        self.assertNotIn("- general-purpose", self.sistema(principal[0]))
+        (filha,) = self.da_filha()
+        self.assertEqual(self.ferramentas(filha), ["bash", "find", "grep", "read"])
+        self.assertIn("Você audita para quem te chamou decidir", self.sistema(filha))
+        self.assertEqual(filha["model"], "outro")
+        self.assertIn("Barrado pela regra Agent(general-purpose)", self.lidos(principal[2]))
+        self.assertIn("não há agente nao-existe", self.lidos(principal[3]))
+
+    def test_o_agente_do_projeto_roda_os_hooks_do_frontmatter_dele(self):
+        hooks = (
+            "hooks:\n"
+            "  PreToolUse:\n"
+            "    - matcher: Bash\n"
+            "      hooks:\n"
+            "        - type: command\n"
+            "          command: 'echo SO-LEITURA >&2; exit 2'\n"
+            "  SubagentStop:\n"
+            "    - hooks:\n"
+            "        - type: command\n"
+            "          command: 'echo FALTA-O-RESUMO >&2; exit 2'\n")
+        self.grava("proj/.claude/agents/revisor.md", agente("revisor", hooks))
+        self.confia()
+        self.principal = [self.pede_agente(tipo="revisor")]
+        self.filha = [("bash", {"command": "echo rodou"}), "sem resumo", "com resumo"]
+        self.pi("-p", "--no-session", "lance")
+        self.assertIn("SO-LEITURA", self.lidos(self.da_filha()[1]))
+        self.assertNotIn("rodou\n", self.lidos(self.da_filha()[1]))
+        # o Stop dele pede mais um passo, uma vez só, e o relatório é o do fim
+        self.assertEqual(len(self.da_filha()), 3)
+        self.assertIn("FALTA-O-RESUMO", textos(self.da_filha()[-1]["messages"], "user"))
+        self.assertIn("com resumo", self.lidos(self.da_principal()[-1]))
+
+    def test_o_bash_do_coletor_web_so_roda_o_agy_busca(self):
+        # o `--valida-hook` é o de verdade; a busca é um substituto, sem gastar cota
+        real = PKG.parent / "bash" / ".local" / "bin" / "agy-busca"
+        falso = self.tmp / "bin" / "agy-busca"
+        falso.parent.mkdir()
+        falso.write_text('#!/bin/sh\nif [ "$1" = --valida-hook ]; then exec python3 -I %s --valida-hook; fi\n'
+                         'echo SUBSTITUTO-DA-BUSCA\n' % real)
+        falso.chmod(0o755)
+        self.env["PATH"] = str(falso.parent) + os.pathsep + self.env["PATH"]
+        self.principal = [self.pede_agente(tipo="coletor-web")]
+        self.filha = [("bash", {"command": "echo SOLTO-%s" % "x"}), ("bash", {"command": 'agy-busca "o que e"'}), "fim"]
+        self.pi("-p", "--no-session", "lance")
+        primeiro, segundo = self.da_filha()[1], self.da_filha()[2]
+        self.assertNotIn("SOLTO-x\n", self.lidos(primeiro))
+        self.assertIn("agy-busca", self.lidos(primeiro))
+        self.assertIn("SUBSTITUTO-DA-BUSCA", self.lidos(segundo))
+
+    def test_a_ferramenta_mcp_nomeada_no_agente_se_alcanca(self):
+        falso = str(Path(__file__).resolve().parent / "mcp_falso.py")
+        self.grava(self.agent / "mcp.json", json.dumps({"mcpServers": {"falso": {
+            "type": "stdio", "command": sys.executable, "args": ["-I", falso]}}}))
+        self.grava("proj/.claude/agents/navega.md", agente("navega", "tools: Read, mcp__falso__ping\n"))
+        self.confia()
+        self.principal = [self.pede_agente(tipo="navega")]
+        self.filha = [("codemode", {"code": "return await tools.mcp__falso__ping({})"}), "fim"]
+        self.pi("-p", "--no-session", "lance")
+        self.assertIn("PONG-ping", self.lidos(self.da_filha()[-1]))
+        self.assertEqual(espera_ate(lambda: not processos(self.tmp)) or processos(self.tmp), True)
+
+    def test_o_hook_que_nao_se_roda_recusa(self):
+        self.grava("proj/.claude/agents/preso.md", agente("preso", (
+            "hooks:\n  PreToolUse:\n    - hooks:\n        - type: command\n          command: 'exit 0'\n")))
+        self.confia()
+        copia = self.tmp / "repo" / "agents"
+        shutil.copytree(PKG, copia, ignore=shutil.ignore_patterns("tests", "skills", "mods", "bateria", "__pycache__"))
+        for nome in self.extensoes:
+            link = self.agent / "extensions" / nome
+            link.unlink()
+            link.symlink_to(copia / "pi" / "extensions" / nome)
+        (copia / "pi" / "extensions" / "travas" / "adaptador.py").write_text("raise SystemExit(1)\n")
+        self.principal = [self.pede_agente(tipo="preso")]
+        self.filha = [("write", {"path": "x.txt", "content": "x"}), "fim"]
+        self.pi("-p", "--no-session", "lance")
+        self.assertIn("O hook do agente não rodou", self.lidos(self.da_filha()[-1]))
+        self.assertFalse((self.proj / "x.txt").exists())
 
 
 if __name__ == "__main__":

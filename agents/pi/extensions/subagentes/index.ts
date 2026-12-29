@@ -9,14 +9,21 @@
 // - O que ele toca conta para as travas da sessão principal (`agents/pi/subagente.ts` e a extensão `travas`).
 // - Fechar, trocar ou recarregar a sessão encerra todos; o `vigia.py` faz o mesmo quando ela morre sem aviso.
 //
+// Os agentes são os de `agentes.ts`, lidos uma vez por sessão (e de novo quando a pasta passa a ser confiável); a
+// lista deles vai no prompt de sistema.
+//
 // Um subagente não lança outro: nele a extensão não registra nada.
 //
 // A API vem de docs/extensions.md do pi (`registerTool`, `session_start`, `session_shutdown`, `sendMessage`,
-// `appendUsage`, `ctx.ui`); uma versão nova se confere lá.
-import { truncateHead, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent"
+// `before_agent_start`, `appendUsage`, `parseFrontmatter`, `ctx.ui`); uma versão nova se confere lá.
+import { parseFrontmatter, truncateHead } from "@earendil-works/pi-coding-agent"
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent"
 import { existsSync } from "node:fs"
+import { homedir } from "node:os"
 import { Type } from "typebox"
-import { ENV_PAI, ENV_SEM_TELA, subagente } from "../../subagente.ts"
+import { trusted } from "../../confianca.ts"
+import { ENV_HOOKS, ENV_PAI, ENV_SEM_TELA, subagente } from "../../subagente.ts"
+import { argumentos, barrado, carregar, catalogo, mapaDeModelos, type Definicao, type Parse } from "./agentes.ts"
 import { Central, type Agente, type Dialogo, type Resposta, type Resultado } from "./lancador.ts"
 
 /** O `pi` desta sessão, para o subagente ser da mesma instalação e versão. */
@@ -35,6 +42,7 @@ export function relatorio(agente: Agente, resultado: Resultado): string {
 export default function (pi: ExtensionAPI) {
   if (subagente()) return
 
+  const home = homedir()
   let tela: ExtensionContext | undefined
   let central: Central | undefined
   /** Os de segundo plano, e o que cada um ainda vai entregar, para não entregar duas vezes. */
@@ -74,6 +82,50 @@ export default function (pi: ExtensionAPI) {
         },
       },
     }))
+
+  let lidos: { confiada: boolean; agentes: Map<string, Definicao> } | undefined
+
+  const agentesDe = (ctx: ExtensionContext): Map<string, Definicao> => {
+    const confiada = trusted(ctx.cwd, home)
+    if (lidos?.confiada !== confiada) {
+      const { agentes, avisos } = carregar(ctx.cwd, home, parseFrontmatter as Parse)
+      if (ctx.hasUI) for (const aviso of avisos) ctx.ui.notify(aviso, "warning")
+      lidos = { confiada, agentes }
+    }
+    return lidos.agentes
+  }
+
+  /** Lança o agente `nome`, ou um `pi` sem agente, que só quem chama por código alcança. */
+  const lancar = (ctx: ExtensionContext, nome: string | undefined, descricao: string, tarefa: string) => {
+    const sessao = {
+      modelo: ctx.model ? ctx.model.provider + "/" + ctx.model.id : undefined,
+      esforco: pi.getThinkingLevel(),
+      mapa: mapaDeModelos(process.env, home),
+    }
+    let def: Definicao = { nome: "subagente", descricao: "", corpo: "", semFerramentas: [], origem: "pacote" }
+    if (nome !== undefined) {
+      const regra = barrado(nome, ctx.cwd, home)
+      if (regra) throw new Error("Barrado pela regra " + regra + ": não lance este agente nem o contorne.")
+      const achado = agentesDe(ctx).get(nome)
+      if (!achado) throw new Error("não há agente " + nome + " (há: " + [...agentesDe(ctx).keys()].join(", ") + ")")
+      def = achado
+    }
+    const pedido = argumentos(def, sessao, ctx.cwd)
+    if (ctx.hasUI) for (const aviso of pedido.avisos) ctx.ui.notify(aviso, "warning")
+    return daSessao().lancar({
+      tipo: def.nome,
+      descricao,
+      tarefa,
+      cwd: ctx.cwd,
+      args: pedido.args,
+      env: {
+        [ENV_PAI]: ctx.sessionManager.getSessionId(),
+        [ENV_SEM_TELA]: ctx.hasUI ? "" : "1",
+        [ENV_HOOKS]: pedido.hooks ? JSON.stringify(pedido.hooks) : "",
+      },
+      modelo: pedido.modelo?.slice(pedido.modelo.indexOf("/") + 1),
+    })
+  }
 
   const podeSegundoPlano = (ctx: ExtensionContext) => ctx.mode === "tui" || ctx.mode === "rpc"
 
@@ -122,11 +174,6 @@ export default function (pi: ExtensionAPI) {
     return { content: [{ type: "text" as const, text: texto }], details: { id: agente.id } }
   }
 
-  const ambiente = (ctx: ExtensionContext): Record<string, string> => ({
-    [ENV_PAI]: ctx.sessionManager.getSessionId(),
-    [ENV_SEM_TELA]: ctx.hasUI ? "" : "1",
-  })
-
   pi.registerTool({
     name: "agent",
     label: "Subagente",
@@ -135,6 +182,7 @@ export default function (pi: ExtensionAPI) {
       "um relatório. Até quatro rodam ao mesmo tempo.",
     promptSnippet: "Delega uma tarefa a um subagente com contexto próprio",
     parameters: Type.Object({
+      subagent_type: Type.String({ description: "O agente, um dos listados no prompt de sistema" }),
       description: Type.String({ description: "A tarefa em poucas palavras; aparece no painel" }),
       prompt: Type.String({ description: "O pedido inteiro ao subagente" }),
       run_in_background: Type.Optional(
@@ -143,18 +191,7 @@ export default function (pi: ExtensionAPI) {
     }),
     async execute(_id, params, signal, _onUpdate, ctx) {
       tela = ctx
-      const model = ctx.model
-      const args = model ? ["--model", model.provider + "/" + model.id] : []
-      args.push("--thinking", pi.getThinkingLevel())
-      const agente = daSessao().lancar({
-        tipo: "subagente",
-        descricao: params.description,
-        tarefa: params.prompt,
-        cwd: ctx.cwd,
-        args,
-        env: ambiente(ctx),
-        modelo: model?.id,
-      })
+      const agente = lancar(ctx, params.subagent_type, params.description, params.prompt)
       if (params.run_in_background && podeSegundoPlano(ctx)) return noFundo(agente, "lançado")
       return esperar(agente, signal)
     },
@@ -184,7 +221,13 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("session_start", (_event, ctx) => {
     tela = ctx
+    lidos = undefined
     emSegundoPlano.clear()
+  })
+
+  pi.on("before_agent_start", (event, ctx) => {
+    const permitido = (nome: string) => !barrado(nome, ctx.cwd, home)
+    event.systemPromptOptions.sections.agentes = catalogo(agentesDe(ctx), permitido)
   })
 
   pi.on("session_shutdown", async () => {

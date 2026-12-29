@@ -1,5 +1,5 @@
-// O que o projeto traz e só entra em pasta confiável (`agents/pi/confianca.ts`): do `.claude/`, as skills, o
-// `permissions.deny` e o `permissions.ask` e os hooks do `settings.json` e do `settings.local.json`, lidos aqui da
+// O que o projeto traz e só entra em pasta confiável (`agents/pi/confianca.ts`): do `.claude/`, as skills, os
+// agentes, o `permissions.deny` e o `permissions.ask` e os hooks do `settings.json` e do `settings.local.json`, lidos aqui da
 // cópia de trabalho e, num worktree, também o local da raiz do clone principal, que é onde o Claude Code o lê; e os
 // `@imports` de fora do repo e os links para fora dele, que a extensão `contexto` leva. Não importa o pacote do pi,
 // para o teste de `agents/tests/` carregar este arquivo no Node: escreva só sintaxe que o Node apaga (sem enum nem
@@ -106,6 +106,23 @@ export function projectSkills(cwd: string, home: string): string[] {
     .filter((dir) => existsSync(join(dir, "SKILL.md")) && !barred(join(dir, "SKILL.md"), cwd, home))
 }
 
+/** Os `.md` de `.claude/agents/`, também em subpastas, sem os que levam a arquivo barrado. */
+export function projectAgents(cwd: string, home: string): string[] {
+  const root = projectRoot(cwd, home)
+  if (!root) return []
+  const base = join(root, ".claude", "agents")
+  let names: string[]
+  try {
+    names = readdirSync(base, { recursive: true, encoding: "utf8" }).sort()
+  } catch {
+    return []
+  }
+  return names
+    .filter((name) => name.endsWith(".md"))
+    .map((name) => join(base, name))
+    .filter((file) => !barred(file, cwd, home))
+}
+
 /** O que neste projeto depende da confiança, em palavras para a pergunta; vazio, não há o que perguntar. */
 export function needsTrust(cwd: string, home: string): string[] {
   const found: string[] = []
@@ -120,6 +137,8 @@ export function needsTrust(cwd: string, home: string): string[] {
   }
   const skills = projectSkills(cwd, home).map((dir) => dir.slice(dir.lastIndexOf("/") + 1))
   if (skills.length > 0) found.push("skills (" + skills.join(", ") + ")")
+  const agents = projectAgents(cwd, home).map((file) => file.slice(file.lastIndexOf("/") + 1, -3))
+  if (agents.length > 0) found.push("agentes (" + agents.join(", ") + ")")
   const imports = outsideImports(cwd, home)
   if (imports.length > 0) found.push("@import de arquivo de fora do repo (" + imports.join(", ") + ")")
   const links = outsideLinks(cwd, home)

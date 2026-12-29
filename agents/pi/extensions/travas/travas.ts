@@ -48,7 +48,7 @@ export function merge(first: Response, second: Response): Response {
 // Do caminho real deste arquivo: a extensão entra na config do pi por symlink.
 const ADAPTER = join(dirname(realpathSync(fileURLToPath(import.meta.url))), "adaptador.py")
 /** Teto da chamada inteira; cada hook tem o seu no `travas.json`. */
-const TIMEOUT_MS = 20 * 60_000
+export const TIMEOUT_MS = 20 * 60_000
 
 /** Roda o adaptador e devolve o JSON que ele disser; rejeita se ele não rodar ou não responder um objeto. */
 export function adapter(args: string[], request: unknown, timeout: number, signal?: AbortSignal): Promise<unknown> {
