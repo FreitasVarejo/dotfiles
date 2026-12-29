@@ -2,7 +2,8 @@
 # shellcheck shell=bash
 # Check do pacote 'git': identidade global, helper de credenciais e o portão de
 # commit deste repo. READ-ONLY. Identidade e credencial só avisam (a
-# configuração interativa vive em git/hooks/setup.sh); portão faltando é vermelho.
+# configuração interativa vive em git/hooks/setup.sh); delta ou portão faltando é
+# vermelho.
 
 DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=../../lib/common.sh
@@ -18,6 +19,12 @@ else
   log_warn "Git identity não configurada (user.name / user.email ausentes)."
   echo "    -> Execute ./setup.sh (git/hooks/setup.sh pergunta e configura)."
 fi
+
+echo ""
+log_info "--- Delta ---"
+# O git/config manda o diff do 'git add -p' passar pelo delta: sem ele o comando
+# falha. O pacote se chama git-delta, o binário delta.
+check_cmd "delta" "$PM_INSTALL git-delta"
 
 echo ""
 log_info "--- Credential helper ---"
