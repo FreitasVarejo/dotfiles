@@ -6,12 +6,13 @@ diretório, carrega como subagentes visíveis exatamente os de `agents/subagents
 sem diferenciar maiúscula de minúscula, e nenhum embutido sobra. Sem `modelos.json` os
 subagentes saem sem modelo.
 
-Quem responde é um `opencode serve --port 0` só do teste, perguntado com `opencode debug
-agents --server <url>` até a lista bater com `agents/subagents/`, com teto de `PRAZO_CARGA`:
+Quem responde é um `opencode serve --stdio --port 0` só do teste, perguntado com `opencode
+debug agents --server <url>` até a lista bater com `agents/subagents/`, com teto de `PRAZO_CARGA`:
 com a máquina lenta o OpenCode responde antes de ler a config, e um `--standalone` novo
 começaria do zero a cada vez. Vencido o teto, as asserções recebem a última lista.
 Servidor que não sobe falha na hora. Ele morre antes do fim do `setUpClass`, inclusive
-quando algo falha no caminho.
+quando algo falha no caminho. O `--stdio` o faz sair quando o stdin fecha, para não sobrar
+nem com o teste morto por sinal, que não passa pelo `finally`.
 
 Os processos `opencode` rodam com HOME temporário, ambiente mínimo (sem credencial de
 modelo nem variável XDG/OPENCODE herdada; a única senha é a descartável do servidor) e
@@ -94,6 +95,18 @@ def nomes(agents):
     return sorted(str(a.get("name")).lower() for a in agents)
 
 
+def url_do_servidor(saida):
+    """A URL do JSON que o `serve --stdio` imprime; linha incompleta ou que não é JSON não conta."""
+    for linha in saida.split("\n")[:-1]:  # o que vem depois do último \n ainda está sendo escrito
+        try:
+            dados = json.loads(linha)
+        except ValueError:
+            continue
+        if isinstance(dados, dict) and isinstance(dados.get("url"), str):
+            return dados["url"]
+    return None
+
+
 def matar_grupo(proc):
     """Mata o servidor e o que ele tiver criado: ele lidera um grupo de processos só dele."""
     try:
@@ -101,6 +114,7 @@ def matar_grupo(proc):
     except ProcessLookupError:
         pass
     proc.wait()
+    proc.stdin.close()
 
 
 class Carga(unittest.TestCase):
@@ -127,7 +141,7 @@ class Carga(unittest.TestCase):
         )
         cls.senha = secrets.token_urlsafe(24)
         cls.env = {**isolated_env(cls.home, cls.cfg), SENHA: cls.senha}
-        cls.serve_cmd = ["opencode", "serve", "--port", "0"]
+        cls.serve_cmd = ["opencode", "serve", "--stdio", "--port", "0"]
         cls.server = cls.url = cls.cmd = None
         cls.server_error = None  # por que não há lista para conferir
         cls.debug = None  # o `debug agents` que deu a última lista; sem lista, o último que terminou
@@ -141,7 +155,9 @@ class Carga(unittest.TestCase):
         """Sobe o servidor, pergunta até a lista bater e o mata."""
         log = cls.tmp / "serve.log"  # arquivo, e não pipe: o servidor não trava por pipe cheio
         with open(log, "wb") as saida:
-            cls.server = subprocess.Popen(cls.serve_cmd, stdin=subprocess.DEVNULL, stdout=saida,
+            # a ponta de escrita do stdin fica só neste processo (o Popen não a deixa herdar):
+            # morto ele, o pipe fecha e o servidor sai
+            cls.server = subprocess.Popen(cls.serve_cmd, stdin=subprocess.PIPE, stdout=saida,
                                           stderr=subprocess.STDOUT, env=cls.env, cwd=str(cls.work),
                                           start_new_session=True)
         try:
@@ -155,9 +171,8 @@ class Carga(unittest.TestCase):
     def perguntar(cls, log, prazo):
         while True:
             if cls.url is None:
-                found = re.search(r"server listening on (http://\S+)\n", log.read_text(errors="replace"))
-                if found:
-                    cls.url = found.group(1)
+                cls.url = url_do_servidor(log.read_text(errors="replace"))
+                if cls.url:
                     cls.cmd = ["opencode", "debug", "agents", "--server", cls.url]
             if cls.server.poll() is not None:
                 cls.server_error = "o `opencode serve` saiu com código %d" % cls.server.returncode
@@ -224,7 +239,7 @@ class Carga(unittest.TestCase):
         self.loaded()
         # quem responde é o servidor do teste, já morto: sem `--server`, um serviço em segundo plano
         # responderia com config velha
-        self.assertEqual(self.serve_cmd, ["opencode", "serve", "--port", "0"])
+        self.assertEqual(self.serve_cmd, ["opencode", "serve", "--stdio", "--port", "0"])
         self.assertRegex(self.url, r"^http://127\.0\.0\.1:[1-9][0-9]*$")
         self.assertEqual(self.cmd, ["opencode", "debug", "agents", "--server", self.url])
         self.assertIsNotNone(self.server.returncode)
