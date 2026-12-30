@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=ES-DE
+GenericName=Gaming Frontend
+Comment=Estante de jogos — abre cada jogo no emulador certo
+Icon=org.es_de.frontend
+Exec=sh -c "timeout 20 ~/.local/bin/romm-es-de atualiza; exec ~/Applications/ES-DE_x64.AppImage"
+Terminal=false
+Categories=Game;Emulator;
+Keywords=emulator;emulation;frontend;games;roms;
+StartupWMClass=ES-DE

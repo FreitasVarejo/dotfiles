@@ -34,6 +34,12 @@ STOW_TARGETS=(
   [cloudflare]="$HOME"
 )
 
+# O es-de só entra onde há a config do romm-es-de: sem ela o lançador não funciona, e
+# o setup trocaria (mandando para o backup) um lançador já instalado que funciona.
+if [[ -f "$HOME/.config/romm/romm-es-de.json" ]]; then
+  STOW_TARGETS[es-de]="$HOME"
+fi
+
 # Mapa pacote -> pastas (relativas ao destino do pacote) onde a máquina grava
 # estado próprio. Elas têm de existir como diretório real ANTES do stow: se não
 # existirem, o stow "dobra" e cria um link só para a pasta inteira do pacote, e
@@ -45,6 +51,7 @@ STATE_DIRS=(
   [bash]=".config/systemd/user"
   [ssh]=".ssh"
   [vault]=".config/systemd/user .config/bookorbit"
+  [es-de]="ES-DE/custom_systems .local/share/applications .local/bin"
 )
 
 if ! command -v stow &>/dev/null; then

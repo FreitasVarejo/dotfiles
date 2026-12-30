@@ -1,0 +1,1590 @@
+#!/usr/bin/python3 -I
+"""Mostra no ES-DE os jogos do RomM e baixa cada um só na primeira vez que é aberto.
+
+Uso: romm-es-de atualiza
+     romm-es-de abre <comando> [argumentos...] <jogo>
+
+Por quê: o ES-DE só lista arquivo local, e o RomM mora noutra máquina. "atualiza" cria, para
+cada jogo que falta, um marcador com o mesmo nome do jogo; "abre" troca o marcador pelo
+jogo de verdade e roda o comando (o caminho do jogo é o último argumento). O que não é
+marcador abre direto, sem rede. Token do RomM em ~/.config/romm/token (chmod 600).
+
+Consoles: GameCube (em ROMS), Switch e Wii (nas pastas de CONSOLES). Update e DLC não são
+baixados.
+
+O endereço do RomM, as pastas e os jogos com save ligado vêm de um JSON fora do git,
+~/.config/romm/romm-es-de.json (exemplo em ~/dotfiles/es-de/hooks/). Sem ele, ou com ele
+errado, o jogo que já está no disco abre do mesmo jeito, sem sincronizar.
+
+Nos jogos de saves_gamecube (GameCube, Dolphin) e saves_switch (Switch, Ryujinx), "abre"
+também acerta o save com o RomM antes de o jogo abrir e depois de ele fechar; para isso o
+token precisa poder ler e gravar "assets" e "devices". O Wii não sincroniza save.
+Falha nisso nunca impede o jogo: ele abre com o save deste notebook. O save local que for
+trocado fica guardado em ~/.local/share/romm-es-de/saves-antigos.
+"""
+import collections
+import datetime
+import fcntl
+import hashlib
+import html
+import http.client
+import io
+import itertools
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import zipfile
+import zlib
+from urllib.parse import quote, urlencode, urlsplit
+
+# as variáveis de ambiente existem para teste
+CONFIG = os.path.expanduser(os.environ.get("ROMM_CONFIG_FILE", "~/.config/romm/romm-es-de.json"))
+
+
+def le_config():
+    """(o que está em CONFIG, None) ou ({}, o que há de errado nele). Nunca levanta: sem
+    config, o jogo que já está no disco abre do mesmo jeito."""
+    try:
+        if not stat.S_ISREG(os.stat(CONFIG).st_mode):  # abrir um fifo travaria
+            return {}, "não é um arquivo"
+        with open(CONFIG, encoding="utf-8") as f:
+            dados = json.load(f)
+    except FileNotFoundError:
+        return {}, "não existe"
+    except OSError:
+        return {}, "não pôde ser lido"
+    except (ValueError, RecursionError):
+        return {}, "não é um JSON válido"
+    if not isinstance(dados, dict):
+        return {}, "não é um objeto JSON"
+    for chave in ("url", "roms", "switch", "wii"):
+        if chave in dados and not (isinstance(dados[chave], str) and dados[chave]):
+            return {}, f'tem a chave "{chave}" que não é um texto preenchido'
+    for chave, formato, o_que in (
+            ("saves_gamecube", r"[0-9A-Z]{6}", "códigos de disco (6 letras maiúsculas ou números)"),
+            ("saves_switch", r"[0-9A-Fa-f]{16}", "title ids (16 hexadecimais)")):
+        lista = dados.get(chave, [])
+        if not (isinstance(lista, list)
+                and all(isinstance(i, str) and re.fullmatch(formato, i) for i in lista)):
+            return {}, f'tem a chave "{chave}" que não é uma lista de {o_que}'
+    if "url" in dados and not re.match(r"https?://.", dados["url"]):
+        return {}, 'tem a chave "url" sem http:// ou https://'
+    return dados, None
+
+
+AJUSTES, DEFEITO = le_config()
+URL = os.environ.get("ROMM_URL", AJUSTES.get("url", "")).rstrip("/")
+if not URL:
+    DEFEITO = DEFEITO or 'não tem a chave "url"'
+# a mensagem para quem precisa da config, ou None se ela está boa
+SEM_CONFIG = DEFEITO and (f"A configuração do romm-es-de não serve: {CONFIG} {DEFEITO}. Crie ou "
+                          "corrija esse arquivo; há um exemplo em ~/dotfiles/es-de/hooks/")
+
+
+def pasta_da_config(variavel, chave, padrao):
+    return os.path.expanduser(os.environ.get(variavel, AJUSTES.get(chave, padrao)))
+
+
+TOKEN = os.path.expanduser(os.environ.get("ROMM_TOKEN_FILE", "~/.config/romm/token"))
+ROMS = pasta_da_config("ROMM_ROMS_DIR", "roms", "~/ROMs")
+ESTADO = os.path.expanduser(os.environ.get("ROMM_ESTADO_DIR", "~/.local/share/romm-es-de"))
+CARTOES = os.path.expanduser(os.environ.get(
+    "ROMM_DOLPHIN_GC", "~/.var/app/org.DolphinEmu.dolphin-emu/data/dolphin-emu/GC"))
+
+RYUJINX = os.path.expanduser(os.environ.get(
+    "ROMM_RYUJINX_SAVES", "~/.var/app/app.ryujinx.Ryujinx/config/Ryujinx/bis/user/save"))
+
+DISCOS = (".ciso", ".gcm", ".gcz", ".iso", ".rvz", ".wbfs", ".wia", ".tgc", ".dol")
+EXT_SWITCH = (".nca", ".nro", ".nso", ".nsp", ".xci")
+# slug no RomM -> (pasta, extensões aceitas); pasta relativa fica dentro de ROMS
+CONSOLES = {
+    "ngc": ("gc", DISCOS),
+    "switch": (pasta_da_config("ROMM_SWITCH_DIR", "switch", "~/Jogos/switch1"), EXT_SWITCH),
+    "wii": (pasta_da_config("ROMM_WII_DIR", "wii", "~/Jogos/wii"), DISCOS + (".wad",)),
+}
+EXTRAS = ("update", "dlc")  # categorias de arquivo do RomM que não são o jogo
+# nestas o sha1 do RomM pode ser o do conteúdo, não o do arquivo
+COMPRIMIDAS = (".rvz", ".gcz", ".ciso", ".wia", ".wbfs")
+
+PRAZO_S = 5      # para conectar e listar: isto pode rodar antes de o ES-DE abrir
+PARADO_S = 60    # download sem receber nada; o botão Cancelar segue respondendo
+ERRO_S = 120     # o diálogo de erro fecha sozinho para o ES-DE não ficar preso
+FOLGA = 2 * 10**9
+PAGINA = 100
+ASSINATURA = b'{"romm-es-de":'
+MAX_MARCADOR = 8192
+TELA_CHEIA = os.path.expanduser("~/.local/bin/jogo-tela-cheia")
+
+SAVES_LIGADOS = set(AJUSTES.get("saves_gamecube", []))  # códigos de disco
+EXT_COM_SAVE = (".iso", ".gcm", ".rvz", ".wia")
+SLOT = "autosave"
+MAX_SAVE = 64 * 1024 * 1024
+MAX_GCIS = 127  # o que cabe num memory card
+PARADO_SAVE_S = 15
+TITULOS_LIGADOS = {i.upper() for i in AJUSTES.get("saves_switch", [])}  # title ids
+MAX_ABERTO_SWITCH = 256 * 1024 * 1024
+MAX_PACOTE_SWITCH = MAX_SAVE  # o mesmo teto do que se aceita de resposta do RomM
+MAX_ENTRADAS_SWITCH = 10_000
+PERGUNTA_S = 120
+USAR_NOTEBOOK, USAR_SERVIDOR = "Usar o deste notebook", "Usar o do servidor"
+
+
+class Falha(Exception):
+    """Erro com mensagem pronta para o dono ler."""
+
+
+def aviso(texto):
+    print(f"romm-es-de: {texto}", file=sys.stderr, flush=True)
+
+
+def limpo(texto):
+    """Nome vindo do servidor pronto para mostrar: imprimível e sem quebra de linha (no
+    zenity, cada linha é um comando)."""
+    return re.sub(r"[\x00-\x1f\x7f]", " ", str(texto).encode("utf-8", "replace").decode())
+
+
+# --- RomM ---
+
+def le_token():
+    try:
+        with open(TOKEN, encoding="utf-8") as f:
+            modo = os.fstat(f.fileno()).st_mode
+            token = f.read().strip()
+    except FileNotFoundError:
+        raise Falha(f"Falta o token do RomM. Gere um no RomM e grave em {TOKEN}") from None
+    except (OSError, ValueError):
+        raise Falha(f"Não consegui ler o token em {TOKEN}") from None
+    # o erro do http.client para cabeçalho inválido mostraria o token
+    if not re.fullmatch(r"[!-~]+", token):
+        raise Falha(f"O arquivo {TOKEN} está vazio ou tem mais que o token. Grave só o token.")
+    if modo & 0o044:
+        aviso(f"outros usuários podem ler o token; rode: chmod 600 {TOKEN}")
+    return token
+
+
+def pede(caminho, token, cabecalhos=None, parado=PRAZO_S, metodo="GET", corpo=None):
+    """Pedido ao RomM. Não segue redirecionamento: o token só vai para a URL base."""
+    try:
+        u = urlsplit(URL)
+        tipo = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
+        con = tipo(u.hostname, u.port, timeout=PRAZO_S)
+        con.connect()
+        con.sock.settimeout(parado)
+        # como arquivo, o corpo sai em blocos e o prazo vale por bloco parado
+        con.request(metodo, u.path + caminho,
+                    body=None if corpo is None else io.BytesIO(corpo),
+                    headers={"Authorization": f"Bearer {token}", **(cabecalhos or {})})
+        r = con.getresponse()
+    except (OSError, ValueError, http.client.HTTPException) as e:
+        raise Falha(f"Não consegui falar com o RomM ({URL}). Ligue o Tailscale e confira "
+                    f"se o servidor dele está no ar. Detalhe: {e}") from None
+    if r.status in (401, 403):
+        raise Falha("O RomM recusou o token (ou falta permissão nele). "
+                    f"Gere outro no RomM e grave em {TOKEN}")
+    if 300 <= r.status < 400:
+        raise Falha(f"O RomM respondeu com redirecionamento, que não sigo. Confira o endereço {URL}")
+    return con, r
+
+
+def le_json(caminho, token):
+    con, r = pede(caminho, token)
+    try:
+        if r.status != 200:
+            raise Falha(f"O RomM respondeu {r.status} em {caminho}")
+        return json.loads(r.read())
+    except (OSError, ValueError, http.client.HTTPException) as e:
+        raise Falha(f"A resposta do RomM veio incompleta ou ilegível. Detalhe: {e}") from None
+    finally:
+        con.close()
+
+
+def lista_roms(plataforma, token):
+    """({id: rom}, veio a lista inteira?)"""
+    roms, offset = {}, 0
+    while True:
+        pagina = le_json(f"/api/roms?platform_ids={plataforma}&with_files=true"
+                         "&with_char_index=false&with_rom_id_index=false&order_by=id"
+                         f"&limit={PAGINA}&offset={offset}", token)
+        itens, total = pagina["items"], pagina["total"]
+        antes = len(roms)
+        roms.update({int(rom["id"]): rom for rom in itens})
+        offset += len(itens)
+        if len(roms) == antes or offset >= total:
+            return roms, len(roms) >= total
+
+
+# --- marcador e parte ---
+
+def le_marcador(caminho):
+    """Os dados do marcador, ou None para qualquer outra coisa (inclusive o que não existe)."""
+    try:
+        st = os.lstat(caminho)
+        if not stat.S_ISREG(st.st_mode) or st.st_size >= MAX_MARCADOR:
+            return None
+        with open(caminho, "rb") as f:
+            dados = f.read(MAX_MARCADOR)
+        if not dados.startswith(ASSINATURA):
+            return None
+        m = json.loads(dados)
+        if (all(type(m[k]) is int for k in ("rom_id", "arquivo_id", "tamanho"))
+                and isinstance(m["nome"], str) and isinstance(m["sha1"], (str, type(None)))):
+            return m
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        pass
+    return None
+
+
+def texto_marcador(m):
+    return json.dumps({"romm-es-de": 1, **m}, ensure_ascii=False).encode() + b"\n"
+
+
+def parte_de(jogo):
+    return os.path.join(os.path.dirname(jogo), f".{os.path.basename(jogo)}.part")
+
+
+def mesmo_arquivo(fd, caminho):
+    try:
+        return os.stat(caminho).st_ino == os.fstat(fd).st_ino
+    except FileNotFoundError:
+        return False
+
+
+def trava(parte):
+    """Abre a parte com flock, sem esperar. None se outro processo está com ela.
+
+    Vale para quem baixa e para o "atualiza": sem a trava, ninguém troca o marcador.
+    """
+    while True:
+        fd = os.open(parte, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o644)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.close(fd)
+            return None
+        if mesmo_arquivo(fd, parte):
+            return fd
+        os.close(fd)  # quem tinha a trava terminou e renomeou a parte: abre a nova
+
+
+def solta(fd, parte):
+    if mesmo_arquivo(fd, parte) and os.fstat(fd).st_size == 0:
+        os.unlink(parte)
+    os.close(fd)
+
+
+# --- estado em disco ---
+
+def le_estado(nome):
+    """O dicionário gravado em ESTADO; vazio se não existe ou não dá para ler."""
+    try:
+        with open(os.path.join(ESTADO, nome), "rb") as f:
+            dados = json.load(f)
+        return dados if isinstance(dados, dict) else {}
+    except (OSError, ValueError, RecursionError):
+        return {}
+
+
+def grava_temporario(pasta, dados, data=None):
+    """Arquivo pronto em disco, com um nome que o Dolphin não lê como save."""
+    fd, temporario = tempfile.mkstemp(dir=pasta, prefix=".romm-", suffix=".tmp")
+    try:
+        with open(fd, "wb") as f:
+            os.fchmod(fd, 0o644)
+            f.write(dados)
+            f.flush()
+            os.fsync(fd)
+        if data is not None:
+            os.utime(temporario, (data, data))
+    except BaseException:
+        os.unlink(temporario)
+        raise
+    return temporario
+
+
+def grava_atomico(caminho, dados, data=None):
+    temporario = grava_temporario(os.path.dirname(caminho), dados, data)
+    try:
+        os.replace(temporario, caminho)
+    except BaseException:
+        os.unlink(temporario)
+        raise
+
+
+def grava_estado(nome, dados):
+    os.makedirs(ESTADO, exist_ok=True)
+    grava_atomico(os.path.join(ESTADO, nome), json.dumps(dados).encode())
+
+
+# --- atualiza ---
+
+def escolhe(rom, extensoes):
+    """Os dados do marcador do jogo, ou o motivo (texto) para pular."""
+    arquivos = [a for a in rom.get("files") or [] if a.get("category") not in EXTRAS]
+    if len(arquivos) != 1:
+        return f"tem {len(arquivos)} arquivos; só trato jogo de um arquivo"
+    a = arquivos[0]
+    if a.get("missing_from_fs") or rom.get("missing_from_fs"):
+        return "o arquivo sumiu do disco do RomM"
+    nome = a.get("file_name")
+    if not isinstance(nome, str) or not nome or nome.startswith(".") or "/" in nome or "\0" in nome:
+        return "nome de arquivo recusado"
+    try:
+        if len(f".{nome}.part".encode()) > 255:
+            return "nome de arquivo comprido demais"
+    except UnicodeError:
+        return "nome de arquivo recusado"
+    if os.path.splitext(nome)[1].lower() not in extensoes:
+        return "extensão que este console não abre"
+    m = {"rom_id": rom.get("id"), "arquivo_id": a.get("id"), "nome": nome,
+         "tamanho": a.get("file_size_bytes"), "sha1": a.get("sha1_hash") or None}
+    if not all(type(m[k]) is int and m[k] >= 0 for k in ("rom_id", "arquivo_id", "tamanho")):
+        return "o RomM mandou dados incompletos"
+    if len(texto_marcador(m)) >= MAX_MARCADOR:
+        return "dados grandes demais para o marcador"
+    return m
+
+
+def muda_marcador(destino, novo):
+    """Troca (novo) ou remove (None) um marcador. False se o jogo está sendo baixado."""
+    parte = parte_de(destino)
+    fd = trava(parte)
+    if fd is None:
+        return False
+    try:
+        if le_marcador(destino) is None:  # virou o jogo de verdade: não se toca
+            return False
+        os.ftruncate(fd, 0)  # o que já veio era da versão antiga
+        if novo is None:
+            os.unlink(destino)
+        else:
+            temporario = parte.removesuffix(".part") + ".novo"
+            with open(temporario, "wb") as f:
+                f.write(texto_marcador(novo))
+            os.replace(temporario, destino)
+        return True
+    finally:
+        solta(fd, parte)
+
+
+def grava_novo(caminho, dados):
+    """Cria o arquivo sem nunca sobrescrever. Disco cheio não deixa resto no lugar do jogo."""
+    f = open(caminho, "xb")
+    try:
+        with f:
+            f.write(dados)
+    except OSError:
+        os.unlink(caminho)
+        raise
+
+
+def aplica(pasta, roms, completa, extensoes, indice):
+    """Acerta os marcadores de uma pasta e as entradas dela no índice. Devolve os erros."""
+    erros, querem, nome_por_id, com_extras = 0, {}, {}, set()
+    for rom_id in sorted(roms):
+        rom = roms[rom_id]
+        m = escolhe(rom, extensoes)
+        rotulo = limpo(rom.get("fs_name") or rom.get("name") or f"rom {rom_id}")
+        if isinstance(m, str):
+            print(f"pulado: {rotulo}: {m}")
+        elif m["nome"] in querem:
+            print(f"pulado: {rotulo}: outro jogo já usa o nome {limpo(m['nome'])}")
+        elif os.path.dirname(os.path.realpath(os.path.join(pasta, m["nome"]))) != os.path.realpath(pasta):
+            print(f"pulado: {rotulo}: o nome aponta para fora da pasta")
+        else:
+            querem[m["nome"]] = m
+            nome_por_id[rom_id] = m["nome"]
+            if any(a.get("category") in EXTRAS for a in rom["files"]):
+                com_extras.add(m["nome"])
+
+    if completa:  # o marcador some no download; o índice guarda de que jogo é cada arquivo
+        sub = os.path.basename(pasta)
+        for chave in [c for c in indice if c.startswith(f"{sub}/")]:
+            del indice[chave]
+        indice.update({f"{sub}/{nome}": {"rom_id": m["rom_id"], "tamanho": m["tamanho"]}
+                       for nome, m in querem.items()})
+
+    for nome, m in querem.items():
+        destino = os.path.join(pasta, nome)
+        try:
+            if not os.path.lexists(destino):
+                grava_novo(destino, texto_marcador(m))
+                print(f"criado: {limpo(nome)}"
+                      + (" (update e DLC não são baixados)" if nome in com_extras else ""))
+            elif (atual := le_marcador(destino)) is not None and atual != {"romm-es-de": 1, **m}:
+                if muda_marcador(destino, m):
+                    print(f"atualizado: {limpo(nome)}")
+        except OSError as e:
+            aviso(f"não consegui gravar {limpo(nome)}: {e.strerror}")
+            erros += 1
+
+    if not completa:
+        aviso("o RomM não mandou a lista inteira; não removi nenhum marcador")
+        return erros + 1
+    with os.scandir(pasta) as entradas:
+        nomes = [e.name for e in entradas if not e.name.startswith(".")]
+    for nome in nomes:
+        destino = os.path.join(pasta, nome)
+        m = le_marcador(destino)
+        if m is None or nome in querem:
+            continue
+        # saiu do RomM, ou mudou de nome lá (senão o ES-DE mostraria o jogo duas vezes)
+        if m["rom_id"] not in roms or m["rom_id"] in nome_por_id:
+            try:
+                if muda_marcador(destino, None):
+                    print(f"removido: {limpo(nome)}")
+            except OSError as e:
+                aviso(f"não consegui remover {limpo(nome)}: {e.strerror}")
+                erros += 1
+    return erros
+
+
+def atualiza():
+    if SEM_CONFIG:
+        raise Falha(SEM_CONFIG)
+    token = le_token()
+    # primeiro lê tudo, depois grava: falha no meio não muda nada
+    listas, sem_pasta = [], 0
+    try:
+        ids = {p["slug"]: int(p["id"]) for p in le_json("/api/platforms", token)}
+        for slug, (sub, extensoes) in CONSOLES.items():
+            if slug not in ids:
+                aviso(f"o RomM não tem a plataforma {slug}; não mexi na pasta {sub}")
+                continue
+            pasta = os.path.join(ROMS, sub)
+            if not os.path.isdir(pasta):  # cada console mora num disco: os outros seguem
+                aviso(f"A pasta {pasta} não existe. O disco está montado?")
+                sem_pasta += 1
+                continue
+            listas.append((pasta, *lista_roms(ids[slug], token), extensoes))
+        indice = le_estado("indice.json")
+        erros = sum(aplica(*lista, indice) for lista in listas)
+    except (KeyError, TypeError, AttributeError, ValueError):
+        raise Falha("O RomM respondeu num formato que não entendo") from None
+    try:
+        grava_estado("indice.json", indice)
+    except OSError as e:
+        aviso(f"não gravei o índice dos saves: {e.strerror}")
+    return 1 if erros or sem_pasta else 0
+
+
+# --- download ---
+
+class Andamento:
+    """O que a thread do download conta para a janela."""
+
+    def __init__(self):
+        self.fase, self.feito, self.erro = "Preparando", 0, None
+        self.parar = threading.Event()
+
+
+def recebe(fd, m, andamento):
+    """Traz o que falta da parte. Retoma com Range; recomeça se o servidor não retomar."""
+    token = le_token()
+    caminho = (f"/api/roms/{m['rom_id']}/content/{quote(m['nome'], safe='')}"
+               f"?file_ids={m['arquivo_id']}")
+    tamanho = m["tamanho"]
+    for _ in range(2):
+        tem = os.fstat(fd).st_size
+        andamento.fase = "Conectando ao RomM"
+        con, r = pede(caminho, token, {"Range": f"bytes={tem}-"} if tem else None, PARADO_S)
+        try:
+            if r.status == 416 and tem:
+                os.ftruncate(fd, 0)
+                continue
+            if r.status == 206:
+                faixa = re.fullmatch(r"bytes (\d+)-\d+/(\d+)", r.headers.get("Content-Range", ""))
+                if not faixa or int(faixa[1]) != tem:
+                    os.ftruncate(fd, 0)
+                    continue
+                total = int(faixa[2])
+            elif r.status == 200:
+                os.ftruncate(fd, 0)
+                tem, total = 0, r.length
+            elif r.status == 404:
+                raise Falha("O RomM não tem mais este jogo. Rode: romm-es-de atualiza")
+            else:
+                raise Falha(f"O RomM respondeu {r.status} ao pedir o jogo. Tente de novo.")
+            if total is not None and total != tamanho:
+                os.ftruncate(fd, 0)
+                raise Falha("O arquivo mudou no RomM. Rode: romm-es-de atualiza")
+            os.lseek(fd, tem, os.SEEK_SET)
+            andamento.feito, andamento.fase = tem, "Baixando"
+            while not andamento.parar.is_set():
+                try:
+                    bloco = r.read1(1 << 20)
+                except (OSError, http.client.HTTPException):
+                    bloco = b""
+                if not bloco:
+                    break
+                if tem + len(bloco) > tamanho:
+                    os.ftruncate(fd, 0)
+                    raise Falha("O RomM mandou mais dados que o tamanho do jogo. "
+                                "Rode: romm-es-de atualiza")
+                resto = memoryview(bloco)
+                while resto:
+                    resto = resto[os.write(fd, resto):]
+                tem += len(bloco)
+                andamento.feito = tem
+            if tem < tamanho and not andamento.parar.is_set():
+                raise Falha("O download parou no meio. Confira o Tailscale e abra o jogo "
+                            "de novo: ele continua de onde parou.")
+            return
+        finally:
+            con.close()
+    raise Falha("O RomM não aceitou retomar o download. Abra o jogo de novo.")
+
+
+def confere(fd, m, andamento):
+    if not m["sha1"] or os.path.splitext(m["nome"])[1].lower() in COMPRIMIDAS:
+        aviso(f"{limpo(m['nome'])}: conferi só o tamanho, sem sha1")
+        return
+    andamento.fase = "Conferindo o arquivo"
+    soma = hashlib.sha1()
+    os.lseek(fd, 0, os.SEEK_SET)
+    while (bloco := os.read(fd, 1 << 20)) and not andamento.parar.is_set():
+        soma.update(bloco)
+    if not andamento.parar.is_set() and soma.hexdigest() != m["sha1"].lower():
+        os.ftruncate(fd, 0)
+        raise Falha("O arquivo baixado veio corrompido e foi apagado. "
+                    "Abra o jogo de novo para baixar outra vez.")
+
+
+def baixa(jogo, andamento):
+    """Troca o marcador pelo jogo."""
+    parte = parte_de(jogo)
+    andamento.fase = "Esperando o outro download deste jogo"
+    while (fd := trava(parte)) is None:
+        if andamento.parar.wait(0.3):
+            return
+    try:
+        m = le_marcador(jogo)  # relido com a trava: outro pode ter acabado de baixar
+        if m is None:
+            if not os.path.exists(jogo):
+                raise Falha("Este jogo saiu da lista. Rode: romm-es-de atualiza")
+            return
+        falta = m["tamanho"] - os.fstat(fd).st_size
+        if falta < 0:
+            os.ftruncate(fd, 0)
+            falta = m["tamanho"]
+        if falta:
+            pasta = os.path.dirname(jogo) or "."
+            livre = shutil.disk_usage(pasta).free
+            if livre < falta + FOLGA:
+                raise Falha(f"Falta espaço em {pasta}: o jogo precisa de "
+                            f"{(falta + FOLGA) / 1e9:.1f} GB livres (com folga) e há "
+                            f"{livre / 1e9:.1f} GB. Apague algo e abra de novo.")
+            recebe(fd, m, andamento)
+        if andamento.parar.is_set():
+            return
+        confere(fd, m, andamento)
+        if andamento.parar.is_set():
+            return
+        os.fsync(fd)
+        if le_marcador(jogo) is None and os.path.lexists(jogo):
+            os.ftruncate(fd, 0)  # puseram outro arquivo no lugar: não sobrescrevo
+            return
+        os.replace(parte, jogo)
+    finally:
+        solta(fd, parte)
+
+
+def trabalha(jogo, andamento):
+    try:
+        baixa(jogo, andamento)
+    except Falha as e:
+        andamento.erro = str(e)
+    except OSError as e:
+        andamento.erro = f"Não consegui gravar o jogo: {e.strerror or e}"
+    except Exception as e:  # sem a mensagem: pode carregar o cabeçalho com o token
+        andamento.erro = f"Erro inesperado no download ({type(e).__name__})"
+
+
+# --- janela ---
+
+class Janela:
+    """zenity em tela cheia. Sem janela (ou com ela quebrada), o resto segue igual."""
+
+    def __init__(self, *args, saida=subprocess.DEVNULL):
+        self.proc = None
+        if not os.environ.get("DISPLAY") or not shutil.which("zenity"):
+            aviso("sem zenity ou sem DISPLAY; sigo sem janela")
+            return
+        self.erros = tempfile.TemporaryFile()
+        try:
+            # grupo próprio: matar o jogo-tela-cheia não mata o zenity filho
+            self.proc = subprocess.Popen(
+                [TELA_CHEIA, "zenity", "zenity", *args], stdin=subprocess.PIPE,
+                stdout=saida, stderr=self.erros,
+                env={**os.environ, "GDK_BACKEND": "x11"},
+                start_new_session=True)
+            os.set_blocking(self.proc.stdin.fileno(), False)  # zenity travado não trava
+        except OSError as e:
+            aviso(f"não abri a janela: {e}")
+
+    def escreve(self, linha):
+        if self.proc and self.proc.poll() is None:
+            try:
+                os.write(self.proc.stdin.fileno(), (linha + "\n").encode(errors="replace"))
+            except (BrokenPipeError, BlockingIOError):
+                pass
+
+    def cancelada(self):
+        """Cancelar, Esc e fechar saem com 1. O zenity que não abre a tela também."""
+        if not self.proc or self.proc.poll() != 1:
+            return False
+        self.erros.seek(0)
+        if not re.search(rb"Failed to open display|Traceback", self.erros.read()):
+            return True
+        aviso("o zenity não abriu; sigo sem janela")
+        self.fecha()
+        return False
+
+    def espera(self, limite):
+        if self.proc:
+            try:
+                self.proc.wait(limite)
+            except subprocess.TimeoutExpired:
+                pass
+
+    def fecha(self):
+        if not self.proc:
+            return
+        for sinal in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(self.proc.pid, sinal)
+            except ProcessLookupError:
+                break
+            self.espera(2)
+            if self.proc.poll() is not None:
+                break
+        try:
+            self.proc.stdin.close()
+        except OSError:
+            pass
+        self.erros.seek(0)
+        sys.stderr.write(self.erros.read().decode(errors="replace"))  # vai para o log do ES-DE
+        self.erros.close()
+        self.proc = None
+
+
+def mostra_erro(texto):
+    aviso(texto)
+    janela = Janela("--error", "--no-markup", "--title=RomM", "--width=700",
+                    f"--timeout={ERRO_S}", "--text=" + limpo(texto).replace("\\", "\\\\"))
+    try:
+        janela.espera(ERRO_S + 10)
+    finally:
+        janela.fecha()
+
+
+def linha_de_estado(andamento, total, amostras):
+    if andamento.fase != "Baixando":
+        amostras.clear()
+        return andamento.fase
+    agora, feito = time.monotonic(), andamento.feito
+    amostras.append((agora, feito))
+    while agora - amostras[0][0] > 5:  # velocidade dos últimos segundos
+        amostras.popleft()
+    texto = f"{feito / 1e6:.0f} de {total / 1e6:.0f} MB"
+    antes, base = amostras[0]
+    if agora > antes and feito > base:
+        vel = (feito - base) / (agora - antes)
+        minutos, segundos = divmod(int((total - feito) / vel), 60)
+        texto += f"  -  {vel / 1e6:.1f} MB/s  -  faltam {minutos} min {segundos:02d} s"
+    return texto
+
+
+def baixa_com_janela(jogo, m):
+    """True se o jogo está pronto para abrir; False se o dono cancelou."""
+    # o zenity interpreta a barra invertida e, no progresso, marcação (& e <)
+    nome = html.escape(limpo(m["nome"]).replace("\\", "\\\\"), quote=False)
+    for sinal in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(sinal, lambda n, _: sys.exit(128 + n))  # passa pelo finally
+    andamento, amostras = Andamento(), collections.deque()
+    janela = Janela("--progress", "--auto-close", "--title=RomM", "--width=700",
+                    "--cancel-label=Cancelar", f"--text={nome}")
+    try:
+        t = threading.Thread(target=trabalha, args=(jogo, andamento), daemon=True)
+        t.start()
+        while t.is_alive() and not janela.cancelada():
+            t.join(0.25)
+            janela.escreve(f"# {nome}\\n{linha_de_estado(andamento, m['tamanho'], amostras)}")
+            # 100 só no fim: o --auto-close fecharia a janela antes da hora
+            janela.escreve(str(min(99, andamento.feito * 100 // max(1, m["tamanho"]))))
+        if janela.cancelada():
+            andamento.parar.set()
+            t.join(1)
+            return False
+        if andamento.erro:
+            janela.fecha()
+            mostra_erro(f"{limpo(m['nome'])}: {andamento.erro}")
+            sys.exit(1)
+        janela.escreve("100")
+        janela.espera(3)
+        return True
+    finally:
+        janela.fecha()
+
+
+# --- save: disco ---
+
+def codigo_do_disco(jogo):
+    """Os 6 bytes que identificam o jogo, ou None se não é disco que eu saiba ler."""
+    extensao = os.path.splitext(jogo)[1].lower()
+    if extensao not in EXT_COM_SAVE or not os.path.isfile(jogo):  # abrir um fifo travaria
+        return None
+    with open(jogo, "rb") as f:
+        f.seek(0x58 if extensao in (".rvz", ".wia") else 0)
+        return f.read(6).decode("ascii", "replace")
+
+
+def pasta_do_cartao(codigo):
+    regiao = {"P": "EUR", "J": "JAP", "K": "JAP"}.get(codigo[3], "USA")
+    return os.path.join(CARTOES, regiao, "Card A")
+
+
+def md5(dados):
+    return hashlib.md5(dados, usedforsecurity=False).hexdigest()
+
+
+def hash_de_varios(arquivos):
+    """O content_hash que o RomM dá a um zip: depende dos nomes e do conteúdo, não do zip."""
+    return md5("\n".join(f"{nome}:{md5(d)}" for nome, d in sorted(arquivos.items())).encode())
+
+
+def gci_do_jogo(dados, codigo):
+    blocos, sobra = divmod(len(dados) - 0x40, 0x2000)
+    return dados[:6] == codigo.encode() and blocos > 0 and not sobra
+
+
+def nome_interno(dados):
+    return dados[8:40].split(b"\0", 1)[0]
+
+
+def nome_do_dolphin(dados):
+    codificacao = "shift_jis" if dados[3:4] in (b"J", b"K") else "cp1252"
+    nome = (f"{dados[4:6].decode('ascii')}-{dados[:4].decode('ascii')}-"
+            f"{nome_interno(dados).decode(codificacao, 'replace')}.gci")
+    return re.sub(r'[\x00-\x1f\x7f"*/:<>?\\|]', lambda c: f"__{ord(c[0]):02x}__", nome)
+
+
+class Unidade:
+    """O save de um jogo, lido uma vez: o hash e o envio saem dos mesmos bytes."""
+
+    def __init__(self, arquivos, datas):
+        self.arquivos, self.datas = arquivos, datas
+        self.hash = None
+        if len(arquivos) == 1:
+            self.hash = md5(next(iter(arquivos.values())))
+        elif arquivos:
+            self.hash = hash_de_varios(arquivos)
+
+    def pacote(self):
+        """(extensão, bytes) no formato do Argosy: um .gci cru, ou um zip com vários."""
+        if len(self.arquivos) == 1:
+            return ".gci", next(iter(self.arquivos.values()))
+        saida = io.BytesIO()
+        with zipfile.ZipFile(saida, "w", zipfile.ZIP_DEFLATED) as z:
+            for nome, dados in sorted(self.arquivos.items()):
+                z.writestr(nome, dados)
+        return ".zip", saida.getvalue()
+
+
+def le_unidade(pasta, codigo):
+    arquivos, datas, total = {}, {}, 0
+    try:
+        with os.scandir(pasta) as entradas:
+            entradas = sorted(entradas, key=lambda e: e.name)
+    except FileNotFoundError:
+        entradas = []
+    for e in entradas:
+        if not e.name.lower().endswith(".gci") or not e.is_file(follow_symlinks=False):
+            continue
+        with open(e.path, "rb") as f:
+            if f.read(6) != codigo.encode():
+                continue
+            f.seek(0)
+            dados = f.read(MAX_SAVE + 1)
+            datas[e.name] = os.fstat(f.fileno()).st_mtime
+        total += len(dados)
+        if total > MAX_SAVE or len(arquivos) >= MAX_GCIS or not gci_do_jogo(dados, codigo):
+            raise Falha(f"O save {limpo(e.name)} está com tamanho estranho; não mexi em nada")
+        arquivos[e.name] = dados
+    return Unidade(arquivos, datas)
+
+
+def abre_pacote(dados, codigo):
+    """([(nome no zip ou None, bytes)], hash como o do servidor). Valida tudo antes de
+    qualquer gravação."""
+    ruim = Falha("O save que veio do RomM não é um save válido deste jogo; não troquei nada")
+    if len(dados) > MAX_SAVE:
+        raise ruim
+    if not dados.startswith(b"PK"):
+        if not gci_do_jogo(dados, codigo):
+            raise ruim
+        return [(None, dados)], md5(dados)
+    entradas = {}
+    try:
+        with zipfile.ZipFile(io.BytesIO(dados)) as z:
+            infos = z.infolist()
+            if not 0 < len(infos) <= MAX_GCIS or sum(i.file_size for i in infos) > MAX_SAVE:
+                raise ruim
+            for i in infos:
+                nome = i.filename
+                if (re.search(r"[\x00-\x1f\x7f/\\]", nome) or nome.startswith(".")
+                        or not nome.lower().endswith(".gci") or len(nome.encode()) > 200
+                        or nome in entradas
+                        or i.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)):
+                    raise ruim
+                with z.open(i) as f:
+                    entradas[nome] = f.read(i.file_size + 1)  # com limite: zip-bomba
+                if not gci_do_jogo(entradas[nome], codigo):
+                    raise ruim
+    except (zipfile.BadZipFile, zlib.error, EOFError, OSError, RuntimeError, ValueError):
+        raise ruim from None
+    return list(entradas.items()), hash_de_varios(entradas)
+
+
+def nomes_locais(entradas, local):
+    """{nome no cartão: bytes}. Save que já existe aqui mantém o nome que tem."""
+    existentes = {}
+    for nome, dados in local.arquivos.items():
+        existentes.setdefault(nome_interno(dados), nome)
+    novos = {}
+    for entrada, dados in entradas:
+        nome = existentes.pop(nome_interno(dados), None) or entrada or nome_do_dolphin(dados)
+        if nome in novos:
+            raise Falha("O save do RomM repete o mesmo arquivo; não troquei nada")
+        novos[nome] = dados
+    return novos
+
+
+def nova_pasta_de_copia(codigo):
+    raiz = os.path.join(ESTADO, "saves-antigos", codigo)
+    os.makedirs(raiz, exist_ok=True)
+    agora = time.strftime("%Y-%m-%d_%H-%M-%S")
+    for n in itertools.count(1):
+        pasta = os.path.join(raiz, agora if n == 1 else f"{agora}-{n}")
+        try:
+            os.mkdir(pasta)
+            return pasta
+        except FileExistsError:
+            pass
+
+
+def guarda_copia(unidade, codigo):
+    pasta = nova_pasta_de_copia(codigo)
+    for nome, dados in unidade.arquivos.items():
+        with open(os.path.join(pasta, nome), "xb") as f:
+            f.write(dados)
+            f.flush()
+            os.fsync(f.fileno())
+        os.utime(f.name, (unidade.datas[nome],) * 2)
+    return pasta
+
+
+def troca_save(pasta, codigo, lido, novos):
+    """Põe os arquivos novos no lugar da unidade lida, sem poder perder a antiga."""
+    if le_unidade(pasta, codigo).arquivos != lido.arquivos:
+        raise Falha("O save mudou neste notebook enquanto eu sincronizava; não troquei nada")
+    for nome in novos.keys() - lido.arquivos.keys():
+        if os.path.lexists(os.path.join(pasta, nome)):
+            raise Falha(f"Já existe outro arquivo {limpo(nome)} no memory card; não troquei nada")
+    copia = guarda_copia(lido, codigo) if lido.arquivos else None
+    os.makedirs(pasta, exist_ok=True)
+    temporarios = {}
+    try:
+        for nome, dados in novos.items():
+            temporarios[nome] = grava_temporario(pasta, dados)
+        try:
+            for nome, temporario in temporarios.items():
+                os.replace(temporario, os.path.join(pasta, nome))
+            for nome in lido.arquivos.keys() - novos.keys():
+                os.unlink(os.path.join(pasta, nome))
+        except BaseException:
+            try:
+                for nome, dados in lido.arquivos.items():
+                    grava_atomico(os.path.join(pasta, nome), dados, lido.datas[nome])
+                for nome in novos.keys() - lido.arquivos.keys():
+                    if os.path.lexists(os.path.join(pasta, nome)):
+                        os.unlink(os.path.join(pasta, nome))
+            except OSError:
+                notifica("Não consegui desfazer a troca do save."
+                         + (f" O anterior está em {copia}" if copia else ""))
+            raise
+    finally:
+        for temporario in temporarios.values():
+            if os.path.lexists(temporario):
+                os.unlink(temporario)
+
+
+class CartaoGC:
+    """O save de GameCube: os .gci do jogo no memory card do Dolphin."""
+
+    emulador, processo = "Dolphin", "dolphin-emu"
+
+    def __init__(self, codigo):
+        self.codigo, self.pasta = codigo, pasta_do_cartao(codigo)
+
+    def le(self):
+        return le_unidade(self.pasta, self.codigo)
+
+    def abre_pacote(self, dados):
+        return abre_pacote(dados, self.codigo)
+
+    def troca(self, lido, entradas):
+        novos = nomes_locais(entradas, lido)
+        if novos != lido.arquivos:
+            troca_save(self.pasta, self.codigo, lido, novos)
+
+
+# --- save do Switch: disco ---
+
+def titulo_do_switch(jogo):
+    """O title id ligado que está no nome do arquivo, ou None. Os de update e de DLC são
+    outros números e não estão na lista."""
+    nome = os.path.basename(jogo)
+    if os.path.splitext(nome)[1].lower() not in EXT_SWITCH or not os.path.isfile(jogo):
+        return None
+    ids = (i.upper() for i in re.findall(r"\[([0-9A-Fa-f]{16})\]", nome))
+    return next((i for i in ids if i in TITULOS_LIGADOS), None)
+
+
+def pasta_do_save_switch(titulo):
+    """A pasta do save de conta deste jogo. O Ryujinx numera as pastas por ordem de criação;
+    quem diz o jogo e o tipo é o ExtraData0."""
+    achadas = []
+    try:
+        with os.scandir(RYUJINX) as entradas:
+            entradas = list(entradas)
+    except FileNotFoundError:
+        entradas = []
+    for e in entradas:
+        if not re.fullmatch(r"[0-9A-Fa-f]{16}", e.name) or not e.is_dir(follow_symlinks=False):
+            continue
+        extra = os.path.join(e.path, "ExtraData0")
+        try:
+            if not stat.S_ISREG(os.lstat(extra).st_mode):  # abrir um fifo travaria
+                continue
+            with open(extra, "rb") as f:
+                dados = f.read(0x21)
+        except FileNotFoundError:
+            continue
+        # 0x00: title id; 0x20: tipo (1 = conta; o BCAT e o do aparelho não se tocam)
+        if (len(dados) == 0x21 and int.from_bytes(dados[:8], "little") == int(titulo, 16)
+                and dados[0x20] == 1):
+            achadas.append(e.path)
+    if not achadas:
+        raise Falha("O Ryujinx ainda não tem pasta de save deste jogo. Abra o jogo uma vez no "
+                    "Ryujinx e feche.")
+    if len(achadas) > 1:
+        raise Falha("Há save deste jogo em mais de um perfil do Ryujinx e não sei qual usar; "
+                    "não mexi em nenhum")
+    return achadas[0]
+
+
+def caminho_aceito(caminho):
+    """Vale para o que leio daqui e para o que vem no zip: o que eu envio tem de poder voltar."""
+    try:
+        tamanho = len(caminho.encode())
+    except UnicodeError:
+        return False
+    return (tamanho <= 255 and not re.search(r"[\x00-\x1f\x7f\\]", caminho)
+            and not any(parte in ("", ".", "..") for parte in caminho.split("/")))
+
+
+class UnidadeSwitch(Unidade):
+    """A árvore de 0/, com os nomes como vão no zip: <TITLEID>/caminho."""
+
+    def __init__(self, pasta, arquivos, datas, vazias):
+        super().__init__(arquivos, datas)
+        self.pasta, self.vazias = pasta, vazias
+        # aqui é sempre zip, mesmo com um arquivo só
+        self.hash = hash_de_varios(arquivos) if arquivos else None
+        self.zipado = None
+
+    def pacote(self):
+        if self.zipado is None:
+            saida = io.BytesIO()
+            with zipfile.ZipFile(saida, "w", zipfile.ZIP_DEFLATED) as z:
+                for nome in sorted(self.vazias):
+                    z.mkdir(nome)
+                for nome, dados in sorted(self.arquivos.items()):
+                    z.writestr(nome, dados)
+            if saida.tell() > MAX_PACOTE_SWITCH:
+                raise Falha("O save deste jogo passou do tamanho máximo; não mexi em nada")
+            self.zipado = saida.getvalue()
+        return ".zip", self.zipado
+
+
+def le_save_switch(pasta, titulo):
+    confirmado = os.path.join(pasta, "0")
+    # sem o 0, ou com o _, o Ryujinx parou no meio de um commit: só ele sabe terminar
+    if os.path.lexists(os.path.join(pasta, "_")) or not os.path.lexists(confirmado):
+        raise Falha("O save do Ryujinx ficou no meio de uma gravação; não mexi em nada")
+    for trabalho in (confirmado, os.path.join(pasta, "1")):
+        if os.path.lexists(trabalho) and not stat.S_ISDIR(os.lstat(trabalho).st_mode):
+            raise Falha("A pasta do save no Ryujinx não está como esperado; não mexi em nada")
+    arquivos, datas, vazias = {}, {}, set()
+    total = contadas = 0
+    pilha = [(confirmado, f"{titulo}/")]
+    while pilha:
+        caminho, prefixo = pilha.pop()
+        with os.scandir(caminho) as achadas:
+            filhos = sorted(achadas, key=lambda e: e.name)
+        if not filhos and caminho != confirmado:
+            vazias.add(prefixo)
+        for e in filhos:
+            nome, contadas = prefixo + e.name, contadas + 1
+            e_pasta = e.is_dir(follow_symlinks=False)
+            if contadas > MAX_ENTRADAS_SWITCH:
+                raise Falha("O save deste jogo tem arquivos demais; não mexi em nada")
+            if not caminho_aceito(nome) or not (e_pasta or e.is_file(follow_symlinks=False)):
+                raise Falha(f"O save do Ryujinx tem um item que não sei copiar ({limpo(e.name)}): "
+                            "atalho, arquivo especial ou nome recusado. Não mexi em nada")
+            if e_pasta:
+                pilha.append((e.path, f"{nome}/"))
+                continue
+            with open(e.path, "rb") as f:
+                dados = f.read(MAX_ABERTO_SWITCH - total + 1)
+                datas[nome] = os.fstat(f.fileno()).st_mtime
+            total += len(dados)
+            if total > MAX_ABERTO_SWITCH:
+                raise Falha("O save deste jogo passou do tamanho máximo; não mexi em nada")
+            arquivos[nome] = dados
+    return UnidadeSwitch(pasta, arquivos, datas, vazias)
+
+
+def abre_zip_switch(dados, titulo):
+    """(({nome: bytes}, pastas vazias), hash como o do servidor). Valida tudo antes de
+    qualquer gravação."""
+    ruim = Falha("O save que veio do RomM não é um save válido deste jogo; não troquei nada")
+    if len(dados) > MAX_PACOTE_SWITCH:
+        raise ruim
+    raiz = f"{titulo}/"
+    arquivos, pastas, vistos = {}, set(), set()
+    try:
+        with zipfile.ZipFile(io.BytesIO(dados)) as z:
+            infos = z.infolist()
+            if (len(infos) > MAX_ENTRADAS_SWITCH
+                    or sum(i.file_size for i in infos) > MAX_ABERTO_SWITCH):
+                raise ruim
+            for i in infos:
+                nome = i.orig_filename  # o filename corta no primeiro byte nulo
+                e_pasta = nome.endswith("/")
+                caminho = nome.removesuffix("/")
+                tipo = stat.S_IFMT(i.external_attr >> 16)  # recusa symlink e especial
+                if (not nome.startswith(raiz) or not caminho_aceito(caminho) or nome in vistos
+                        or tipo not in (0, stat.S_IFDIR if e_pasta else stat.S_IFREG)
+                        or i.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+                        or (e_pasta and i.file_size)):
+                    raise ruim
+                vistos.add(nome)
+                partes = caminho.split("/")
+                pastas.update("/".join(partes[:n]) + "/" for n in range(2, len(partes)))
+                if e_pasta:
+                    pastas.add(nome)
+                else:
+                    with z.open(i) as f:
+                        arquivos[nome] = f.read(i.file_size + 1)  # com limite: zip-bomba
+    except (zipfile.BadZipFile, zlib.error, EOFError, OSError, RuntimeError, ValueError):
+        raise ruim from None
+    # zip sem arquivo apagaria o save daqui
+    if not arquivos or any(f"{nome}/" in pastas for nome in arquivos):
+        raise ruim
+    com_filhos = {os.path.dirname(n.removesuffix("/")) + "/" for n in (*arquivos, *pastas)}
+    return (arquivos, pastas - com_filhos - {raiz}), hash_de_varios(arquivos)
+
+
+def fsync_pasta(caminho):
+    fd = os.open(caminho, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def monta_arvore(raiz, prefixo, arquivos, vazias, datas=None):
+    """Grava a árvore em raiz, que já existe, com fsync em cada arquivo e pasta."""
+    for nome in vazias:
+        os.makedirs(os.path.join(raiz, nome.removeprefix(prefixo)), exist_ok=True)
+    for nome, dados in arquivos.items():
+        destino = os.path.join(raiz, nome.removeprefix(prefixo))
+        os.makedirs(os.path.dirname(destino), exist_ok=True)
+        with open(destino, "xb") as f:
+            f.write(dados)
+            f.flush()
+            os.fsync(f.fileno())
+        if datas is not None:
+            os.utime(destino, (datas[nome],) * 2)
+    for pasta, _, _ in os.walk(raiz):
+        fsync_pasta(pasta)
+
+
+def troca_arvores(pasta, prefixo, arquivos, vazias, copia):
+    """Põe o save novo em 1/ e em 0/. Ao abrir, o Ryujinx copia o 0 sobre o 1 e, sem o 0,
+    usa o 1: trocando o 1 primeiro, uma queda em qualquer ponto deixa um save inteiro."""
+    temporarios = []
+
+    def temporario():
+        temporarios.append(tempfile.mkdtemp(dir=pasta, prefix=".romm-"))
+        os.chmod(temporarios[-1], 0o755)
+        return temporarios[-1]
+
+    try:
+        novos = {}
+        for nome in ("1", "0"):
+            novos[nome] = temporario()
+            monta_arvore(novos[nome], prefixo, arquivos, vazias)
+        velhos = temporario()
+        try:
+            for nome in ("1", "0"):
+                destino = os.path.join(pasta, nome)
+                if os.path.lexists(destino):
+                    os.rename(destino, os.path.join(velhos, nome))
+                os.rename(novos[nome], destino)
+                fsync_pasta(pasta)
+        except BaseException:
+            try:
+                # o 0 volta primeiro, e se não voltar o 1 fica com o save novo, inteiro
+                for nome in ("0", "1"):
+                    destino, velho = os.path.join(pasta, nome), os.path.join(velhos, nome)
+                    if not os.path.lexists(novos[nome]):  # o novo chegou a entrar
+                        os.rename(destino, novos[nome])
+                    if os.path.lexists(velho):
+                        os.rename(velho, destino)
+            except OSError:
+                notifica("Não consegui desfazer a troca do save."
+                         + (f" O anterior está em {copia}" if copia else ""))
+            raise
+    finally:
+        for sobra in temporarios:
+            shutil.rmtree(sobra, ignore_errors=True)
+
+
+class SaveSwitch:
+    """O save de Switch: a árvore da pasta do jogo no Ryujinx."""
+
+    emulador, processo = "Ryujinx", "ryujinx"
+
+    def __init__(self, titulo):
+        self.titulo = titulo
+
+    def le(self):
+        pasta = pasta_do_save_switch(self.titulo)
+        lido = le_save_switch(pasta, self.titulo)
+        # sobra de uma queda no meio da troca; com o 0 inteiro, pode ir embora
+        for nome in os.listdir(pasta):
+            if nome.startswith(".romm-"):
+                shutil.rmtree(os.path.join(pasta, nome), ignore_errors=True)
+        return lido
+
+    def abre_pacote(self, dados):
+        return abre_zip_switch(dados, self.titulo)
+
+    def troca(self, lido, novo):
+        agora = self.le()
+        if (agora.pasta, agora.arquivos, agora.vazias) != (lido.pasta, lido.arquivos, lido.vazias):
+            raise Falha("O save mudou neste notebook enquanto eu sincronizava; não troquei nada")
+        if emulador_aberto(self.processo):  # pode ter sido aberto depois do começo
+            raise Falha("Há um Ryujinx aberto; não troquei o save")
+        prefixo = f"{self.titulo}/"
+        copia = None
+        if lido.arquivos:
+            copia = nova_pasta_de_copia(self.titulo)
+            monta_arvore(copia, prefixo, lido.arquivos, lido.vazias, lido.datas)
+            fsync_pasta(os.path.dirname(copia))
+        troca_arvores(lido.pasta, prefixo, *novo, copia)
+
+
+# --- save: RomM e decisão ---
+
+class Conflito(Falha):
+    """Os dois lados mudaram e não há a quem perguntar agora."""
+
+
+def fala(metodo, caminho, token, corpo=None, tipo=None, parado=PRAZO_S):
+    """(status, corpo da resposta) de um pedido da sincronização."""
+    cabecalhos = {} if corpo is None else {"Content-Type": tipo,
+                                           "Content-Length": str(len(corpo))}
+    con, r = pede(caminho, token, cabecalhos, parado, metodo, corpo)
+    try:
+        dados = r.read(MAX_SAVE + 1)
+    except (OSError, http.client.HTTPException):
+        raise Falha("O RomM parou de responder no meio") from None
+    finally:
+        con.close()
+    if len(dados) > MAX_SAVE:
+        raise Falha("A resposta do RomM passou do tamanho máximo")
+    return r.status, dados
+
+
+def manda_json(caminho, token, objeto):
+    return fala("POST", caminho, token, json.dumps(objeto).encode(), "application/json")
+
+
+def decide(local, servidor, base):
+    """O que fazer, pelos hashes: deste notebook, do RomM e o da última vez em que bateram."""
+    if servidor is None:
+        return "nada" if local is None else "envia"
+    if local is None:
+        return "baixa"
+    if local == servidor:
+        return "iguais"
+    if servidor == base:
+        return "envia"
+    if local == base:
+        return "baixa"
+    return "conflito"
+
+
+def quando(data):
+    return data.astimezone().strftime("%d/%m/%Y %H:%M")
+
+
+def data_do_servidor(texto):
+    try:
+        data = datetime.datetime.fromisoformat(texto)
+        return quando(data if data.tzinfo else data.replace(tzinfo=datetime.timezone.utc))
+    except (TypeError, ValueError, OverflowError):
+        return "data desconhecida"
+
+
+def pergunta(nome, aqui, la):
+    """USAR_NOTEBOOK, USAR_SERVIDOR ou None: fechar, não responder ou zenity quebrado não
+    escolhem nada."""
+    texto = (f"O save de {limpo(nome)} está diferente neste notebook e no RomM.\n\n"
+             f"Deste notebook: {aqui}\nDo servidor: {la}\n\n"
+             "O que não for escolhido fica guardado. Fechando esta janela, o jogo abre com "
+             "o deste notebook e nada é enviado.")
+    with tempfile.TemporaryFile() as saida:
+        # --switch: só os dois botões; a escolha sai escrita, e Esc não escreve nada
+        janela = Janela("--question", "--switch", "--no-markup", "--title=RomM", "--width=700",
+                        f"--timeout={PERGUNTA_S}", f"--extra-button={USAR_NOTEBOOK}",
+                        f"--extra-button={USAR_SERVIDOR}",
+                        "--text=" + texto.replace("\\", "\\\\"), saida=saida)
+        try:
+            janela.espera(PERGUNTA_S + 10)
+        finally:
+            janela.fecha()
+        saida.seek(0)
+        linhas = saida.read().decode(errors="replace").splitlines()
+    escolhas = [e for e in (USAR_NOTEBOOK, USAR_SERVIDOR) if e in linhas]
+    return escolhas[0] if len(escolhas) == 1 else None
+
+
+def notifica(texto):
+    aviso(texto)
+    if shutil.which("notify-send"):
+        try:  # sem esperar e sem herdar a saída, que o ES-DE lê até fechar
+            subprocess.Popen(["notify-send", "RomM", html.escape(texto, quote=False)],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+        except OSError:
+            pass
+
+
+class Sync:
+    """O save de um jogo entre este notebook e o RomM."""
+
+    def __init__(self, jogo, save, rom_id, trava_fd):
+        self.save, self.rom_id = save, rom_id
+        self.nome = os.path.splitext(os.path.basename(jogo))[0]
+        self.trava_fd = trava_fd  # aberta até o processo sair
+        self.token = None
+
+    def tenta(self, antes):
+        """Sincroniza sem nunca impedir o jogo. False: o dono não escolheu um lado, então
+        nada é enviado depois."""
+        nome = limpo(self.nome)
+        try:
+            return self.sincroniza(antes)
+        except Conflito:
+            notifica(f"O save de {nome} mudou neste notebook e no RomM. Nada foi trocado; "
+                     "abra o jogo de novo para escolher.")
+            return True
+        except Falha as e:
+            motivo = str(e)
+        except Exception as e:  # sem a mensagem: pode carregar o cabeçalho com o token
+            motivo = f"erro inesperado ({type(e).__name__})"
+        aviso(f"não sincronizei o save de {nome}: {motivo}")
+        if not antes:
+            notifica(f"O save de {nome} ficou só no notebook e vai na próxima abertura.")
+        return True
+
+    def sincroniza(self, antes):
+        self.token = le_token()
+        local = self.save.le()
+        servidor = self.negocia(local)
+        base = le_estado("estado.json").get("base")
+        base = base.get(str(self.rom_id)) if isinstance(base, dict) else None
+        acao = decide(local.hash, servidor and servidor["hash"], base)
+        if acao == "iguais":
+            self.grava_base(local.hash)
+        elif acao == "baixa":
+            self.baixa(local, servidor)
+        elif acao == "envia" and not self.envia(local):
+            servidor = self.negocia(local)  # o RomM andou: vejo para onde
+            if servidor and servidor["hash"] == local.hash:
+                self.grava_base(local.hash)
+            else:
+                acao = "conflito"
+        if acao != "conflito":
+            return True
+
+        if not antes:
+            raise Conflito("conflito")
+        if servidor is None:
+            raise Falha("O RomM recusou o save e não mostra o que ele tem; não troquei nada")
+        escolha = pergunta(self.nome, quando(datetime.datetime.fromtimestamp(
+            max(local.datas.values()))), data_do_servidor(servidor["data"]))
+        if escolha == USAR_NOTEBOOK:
+            if not self.envia(local, sobrescreve=True):
+                raise Falha("O RomM não deixou substituir o save dele")
+        elif escolha == USAR_SERVIDOR:
+            self.baixa(local, servidor)
+        else:
+            aviso("ninguém escolheu o save: abro com o deste notebook e não envio nada")
+            return False
+        return True
+
+    def aparelho(self, de_novo=False):
+        estado = le_estado("estado.json")
+        ident = estado.get("device_id")
+        if isinstance(ident, str) and ident and not de_novo:
+            return ident
+        status, corpo = manda_json("/api/devices", self.token, {
+            "name": "notebook", "platform": "Linux", "client": "romm-es-de",
+            "hostname": socket.gethostname(), "allow_existing": True})
+        if status not in (200, 201):
+            raise Falha(f"O RomM respondeu {status} ao registrar este aparelho")
+        ident = json.loads(corpo)["device_id"]
+        if not isinstance(ident, str) or not ident:
+            raise Falha("O RomM não disse o número deste aparelho")
+        grava_estado("estado.json", {**estado, "device_id": ident})
+        return ident
+
+    def grava_base(self, soma):
+        estado = le_estado("estado.json")
+        base = estado.get("base") if isinstance(estado.get("base"), dict) else {}
+        grava_estado("estado.json", {**estado, "base": {**base, str(self.rom_id): soma}})
+
+    def negocia(self, local):
+        """O save atual no RomM ({id, hash, data}) ou None. O "action" que ele sugere não é
+        usado: sem histórico ele decide por data, e data errada apagaria progresso."""
+        saves = []
+        if local.arquivos:
+            extensao, pacote = local.pacote()
+            data = datetime.datetime.fromtimestamp(max(local.datas.values()),
+                                                   datetime.timezone.utc)
+            saves = [{"rom_id": self.rom_id, "file_name": self.nome_no_romm(extensao),
+                      "slot": SLOT, "content_hash": local.hash,
+                      "updated_at": data.isoformat(), "file_size_bytes": len(pacote)}]
+        for de_novo in (False, True):
+            status, corpo = manda_json("/api/sync/negotiate", self.token, {
+                "device_id": self.aparelho(de_novo), "saves": saves,
+                "rom_ids": [self.rom_id], "restore_unlisted": True})
+            if status != 404:
+                break
+        if status != 200:
+            raise Falha(f"O RomM respondeu {status} ao comparar o save")
+        for op in json.loads(corpo)["operations"]:
+            if op["rom_id"] == self.rom_id and op.get("slot") == SLOT \
+                    and op.get("save_id") is not None:
+                ident, soma = op["save_id"], op.get("server_content_hash")
+                if type(ident) is not int or not re.fullmatch(r"[0-9a-f]{32}", str(soma)):
+                    raise Falha("O RomM tem um save, mas não disse qual é o conteúdo dele")
+                return {"id": ident, "hash": soma, "data": op.get("server_updated_at")}
+        return None
+
+    def nome_no_romm(self, extensao):
+        return self.nome[:150] + extensao
+
+    def baixa(self, local, servidor):
+        consulta = urlencode({"device_id": self.aparelho()})
+        status, dados = fala("GET", f"/api/saves/{servidor['id']}/content?{consulta}",
+                             self.token, parado=PARADO_SAVE_S)
+        if status != 200:
+            raise Falha(f"O RomM respondeu {status} ao pedir o save")
+        conteudo, soma = self.save.abre_pacote(dados)
+        if soma != servidor["hash"]:
+            raise Falha("O save baixado veio corrompido; não troquei nada")
+        self.save.troca(local, conteudo)
+        self.grava_base(soma)
+
+    def envia(self, local, sobrescreve=False):
+        """False se o RomM recusou porque andou desde a última sincronização."""
+        extensao, pacote = local.pacote()
+        nome = re.sub(r'[\x00-\x1f\x7f"\\]', "_", self.nome_no_romm(extensao))
+        divisa = os.urandom(16).hex()
+        corpo = (f'--{divisa}\r\nContent-Disposition: form-data; name="saveFile"; '
+                 f'filename="{nome}"\r\nContent-Type: application/octet-stream\r\n\r\n'
+                 ).encode("utf-8", "replace") + pacote + f"\r\n--{divisa}--\r\n".encode()
+        consulta = urlencode({"rom_id": self.rom_id, "slot": SLOT, "device_id": self.aparelho(),
+                              "content_hash": local.hash,
+                              "overwrite": "true" if sobrescreve else "false"})
+        status, resposta = fala("POST", f"/api/saves?{consulta}", self.token, corpo,
+                                f"multipart/form-data; boundary={divisa}", PARADO_SAVE_S)
+        if status == 409 and not sobrescreve:
+            return False
+        if status not in (200, 201):
+            raise Falha(f"O RomM respondeu {status} ao receber o save")
+        if json.loads(resposta)["content_hash"] != local.hash:
+            raise Falha("O RomM gravou um save diferente do que enviei")
+        self.grava_base(local.hash)
+        return True
+
+
+def emulador_aberto(processo):
+    """Um emulador já rodando (órfão ou aberto por fora) regravaria o save por cima da troca."""
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            with open(f"/proc/{pid}/comm") as f:
+                if f.read().lower().startswith(processo):
+                    return True
+        except OSError:  # o processo acabou no meio
+            pass
+    return False
+
+
+def save_do_jogo(jogo):
+    """O save deste jogo, se ele está ligado; senão None."""
+    codigo = codigo_do_disco(jogo)
+    if codigo in SAVES_LIGADOS:
+        return CartaoGC(codigo)
+    titulo = titulo_do_switch(jogo)
+    return SaveSwitch(titulo) if titulo else None
+
+
+def prepara_sync(jogo):
+    """O sync deste jogo, já com a trava, ou None: o jogo abre sem."""
+    try:
+        save = save_do_jogo(jogo)
+        if save is None:
+            return None
+        caminho = os.path.abspath(jogo)
+        chave = f"{os.path.basename(os.path.dirname(caminho))}/{os.path.basename(caminho)}"
+        entrada = le_estado("indice.json").get(chave)
+        if not entrada or entrada["tamanho"] != os.path.getsize(caminho):
+            aviso("não sei que jogo do RomM é este arquivo; não sincronizo o save. "
+                  "Rode: romm-es-de atualiza")
+            return None
+        os.makedirs(ESTADO, exist_ok=True)
+        fd = os.open(os.path.join(ESTADO, "sync.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.close(fd)
+            aviso("outro jogo aberto está cuidando do save; este abre sem sincronizar")
+            return None
+        if emulador_aberto(save.processo):
+            os.close(fd)
+            notifica(f"Já havia um {save.emulador} aberto; não mexi no save. Feche tudo e abra o "
+                     "jogo de novo para sincronizar.")
+            return None
+        return Sync(caminho, save, int(entrada["rom_id"]), fd)
+    except Exception as e:
+        aviso(f"não vou sincronizar o save ({type(e).__name__})")
+        return None
+
+
+# --- abre ---
+
+class Sinais:
+    """Sem emulador rodando, o sinal encerra o programa (passando pelos finally); com ele
+    rodando, vai para ele."""
+
+    def __init__(self):
+        self.filho, self.fila = None, None
+        for sinal in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            if signal.getsignal(sinal) != signal.SIG_IGN:
+                signal.signal(sinal, self.recebe)
+
+    def recebe(self, n, _):
+        if self.fila is not None:  # o filho está nascendo
+            self.fila.append(n)
+        elif self.filho and self.filho.poll() is None:
+            self.filho.send_signal(n)
+        else:
+            sys.exit(128 + n)
+
+    def roda(self, cmd):
+        """Roda, espera e devolve o returncode. O filho nasce com os sinais no padrão, como
+        no exec."""
+        self.fila = []
+        try:
+            self.filho = subprocess.Popen(cmd, close_fds=False)
+        except OSError:
+            self.fila = None
+            raise
+        fila, self.fila = self.fila, None
+        for n in fila:
+            self.filho.send_signal(n)
+        return self.filho.wait()
+
+
+def nao_rodou(cmd, erro):
+    mostra_erro(f"Não consegui rodar {cmd[0]}: {erro.strerror}")
+    return 127
+
+
+def abre(cmd):
+    jogo = cmd[-1]
+    m = le_marcador(jogo)
+    if m is not None:
+        if SEM_CONFIG:  # o marcador não é o jogo, e sem config não há de onde baixar
+            mostra_erro(f"{limpo(m['nome'])}: {SEM_CONFIG}")
+            return 1
+        if not baixa_com_janela(jogo, m):
+            aviso("download cancelado; o que já veio fica para a próxima vez")
+            return 0
+    if SEM_CONFIG:
+        aviso(f"{SEM_CONFIG}. Abro sem sincronizar o save.")
+    sync = None if SEM_CONFIG else prepara_sync(jogo)
+    if sync is None:
+        # o Python ignora estes sinais, e o exec passaria isso para o emulador
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+        signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
+        try:
+            os.execvp(cmd[0], cmd)
+        except OSError as e:
+            return nao_rodou(cmd, e)
+    sinais = Sinais()
+    envia_depois = sync.tenta(antes=True)
+    try:
+        codigo = sinais.roda(cmd)
+    except OSError as e:
+        return nao_rodou(cmd, e)
+    # Filho morto por sinal não esperou o emulador (o jogo-tela-cheia não repassa sinal):
+    # ele pode seguir aberto, e não se mexe em save com o jogo rodando.
+    if envia_depois and codigo >= 0:
+        sync.tenta(antes=False)
+    elif envia_depois:
+        notifica(f"O save de {limpo(sync.nome)} ficou só no notebook e vai na próxima abertura.")
+    return codigo if codigo >= 0 else 128 - codigo
+
+
+def main():
+    args = sys.argv[1:]
+    if args[:1] == ["abre"] and len(args) > 1:
+        sys.exit(abre(args[1:]))
+    if args != ["atualiza"]:
+        print(__doc__, file=sys.stderr)
+        sys.exit(2)
+    try:
+        sys.exit(atualiza())
+    except Falha as e:
+        aviso(str(e))
+        sys.exit(1)
+
+
+main()
