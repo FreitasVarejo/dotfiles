@@ -94,35 +94,141 @@ class Pendente(Base):
         self.assertEqual(list(Path(self.env["XDG_RUNTIME_DIR"], "claude-travas").glob("prebash-*")), [])
 
 
-class OutraConversaVerificouEEncerrou(Base):
-    """A outra declara o arquivo durante o Bash desta, verifica e encerra: não terá outro Stop."""
+# Roda o comando num processo que acaba logo: para a trava, a conversa que o chamou morreu.
+NUM_PROCESSO_QUE_MORRE = "import subprocess, sys; subprocess.run(sys.argv[1:], check=True)"
+
+
+class ComOutraConversa(Base):
+    """A outra declara `a.txt` durante um Bash desta. O arquivo só fica com ela enquanto ela ainda terá um Stop."""
 
     OUTRA = "outra-conversa"
 
-    def outra_edita(self, text):
-        path = os.path.join(self.root, "a.txt")
-        self.run_script("marca", event={"session_id": self.OUTRA, "tool_name": "Edit",
-                                        "tool_input": {"file_path": path}})
+    def outra_edita(self, text, rel="a.txt", prefixo=()):
+        path = os.path.join(self.root, rel)
+        event = {"session_id": self.OUTRA, "tool_name": "Edit", "tool_input": {"file_path": path}}
+        subprocess.run([*prefixo, sys.executable, "-I", str(SCRIPT), "marca"], input=json.dumps(event), text=True,
+                       env=self.env, check=True, capture_output=True)
         Path(path).write_text(text)
 
-    def test_o_que_o_bash_grava_depois_do_carimbo_e_cobrado_de_quem_o_rodou(self):
-        self.bash("marca")
-        self.outra_edita("da outra\n")
-        self.run_script("carimba", self.root)
-        self.assertEqual(self.run_script(event={"session_id": self.OUTRA}), "")
-        Path(self.root, "a.txt").write_text("desta, sem verificar\n")
-        self.bash("pos-bash")
+    def outra_para(self, **event):
+        return self.run_script(event={"session_id": self.OUTRA, **event})
+
+    def assertCobrada(self):
         self.assertEqual(self.pendente(), "1\t%s\n" % self.root)
         self.assertIn('"decision": "block"', self.stop())
 
-    def test_carimbo_de_antes_da_declaracao_nao_traz_o_arquivo_de_volta(self):
+    def assertLivre(self):
+        self.assertEqual(self.pendente(), "")
+        self.assertEqual(self.stop(), "")
+
+
+class AOutraAcabou(ComOutraConversa):
+    def test_encerrou_sem_verificar_durante_o_bash(self):
+        self.bash("marca")
+        self.outra_edita("da outra\n")
+        self.assertIn('"decision": "block"', self.outra_para())
+        self.assertEqual(self.outra_para(stop_hook_active=True), "")
+        self.bash("pos-bash")
+        self.assertCobrada()
+
+    def test_encerrou_sem_verificar_depois_do_bash(self):
+        self.bash("marca")
+        self.outra_edita("da outra\n")
+        self.bash("pos-bash")
+        self.assertLivre()
+        self.outra_para()
+        self.outra_para(stop_hook_active=True)
+        self.assertCobrada()
+
+    def test_morreu_sem_stop(self):
+        self.bash("marca")
+        self.outra_edita("da outra\n", prefixo=(sys.executable, "-c", NUM_PROCESSO_QUE_MORRE))
+        self.bash("pos-bash")
+        self.assertCobrada()
+
+    def test_verificou_e_encerrou_e_o_bash_gravou_depois(self):
+        self.bash("marca")
+        self.outra_edita("da outra\n")
+        self.run_script("carimba", self.root)
+        self.assertEqual(self.outra_para(), "")
+        Path(self.root, "a.txt").write_text("desta, sem verificar\n")
+        self.bash("pos-bash")
+        self.assertCobrada()
+
+    def test_verificou_e_encerrou_e_o_commit_tirou_o_arquivo_do_carimbo(self):
+        self.bash("marca")
+        self.outra_edita("da outra\n")
+        self.run_script("carimba", self.root)
+        self.outra_para()
+        git(self.root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "x")
+        self.run_script("carimba", self.root)
+        Path(self.root, "a.txt").write_text("desta, sem verificar\n")
+        self.bash("pos-bash")
+        self.assertCobrada()
+
+    def test_verificou_e_encerrou_e_ninguem_mexeu_mais(self):
+        self.bash("marca")
+        self.outra_edita("da outra\n")
+        self.run_script("carimba", self.root)
+        self.outra_para()
+        self.bash("pos-bash")
+        self.assertLivre()
+        # Um turno novo dela é dela.
+        self.outra_edita("da outra, de novo\n")
+        self.assertLivre()
+
+    def test_a_fechar_ve_o_arquivo_como_desta(self):
+        self.bash("marca")
+        self.outra_edita("da outra\n")
+        self.bash("pos-bash")
+        ver = ("import importlib.util as u, sys; s = u.spec_from_file_location('t', sys.argv[1]); "
+               "t = u.module_from_spec(s); s.loader.exec_module(t); print(sorted(t.touched_files(*sys.argv[2:])))")
+        def touched():
+            return subprocess.run([sys.executable, "-B", "-c", ver, str(SCRIPT.with_name("toques.py")), SESSION, self.root],
+                                  capture_output=True, text=True, env=self.env, check=True).stdout.strip()
+        self.assertEqual(touched(), "[]")
+        self.outra_para(stop_hook_active=True)
+        self.assertEqual(touched(), "['a.txt']")
+
+
+class AOutraSegueNoTurno(ComOutraConversa):
+    def test_bloqueada_e_ainda_verificando(self):
+        self.bash("marca")
+        self.outra_edita("da outra\n")
+        self.assertIn('"decision": "block"', self.outra_para())
+        self.bash("pos-bash")
+        self.assertLivre()
+
+    def test_adiada_por_um_subagente_vivo(self):
+        self.bash("marca")
+        self.outra_edita("da outra\n")
+        self.outra_para(background_tasks=[{"id": "B", "type": "subagent", "status": "running"}])
+        self.bash("pos-bash")
+        self.assertLivre()
+
+    def test_verificou_e_reformatou_por_bash(self):
+        self.bash("marca")
+        self.outra_edita("da outra\n")
+        self.run_script("carimba", self.root)
+        Path(self.root, "a.txt").write_text("da outra, formatado\n")
+        self.bash("pos-bash")
+        self.assertLivre()
+        self.assertIn('"decision": "block"', self.outra_para())
+
+    def test_carimbo_de_antes_da_declaracao(self):
         self.outra_edita("da outra\n")
         self.run_script("carimba", self.root)
         self.bash("marca")
         self.outra_edita("da outra, de novo\n")
         self.bash("pos-bash")
-        self.assertEqual(self.pendente(), "")
+        self.assertLivre()
         self.assertEqual(self.run_script("pendente", self.OUTRA), "1\t%s\n" % self.root)
+
+    def test_hook_chamado_por_um_shell(self):
+        self.bash("marca")
+        self.outra_edita("da outra\n", prefixo=("sh", "-c", '"$@"; true', "sh"))
+        self.bash("pos-bash")
+        self.assertLivre()
 
 
 if __name__ == "__main__":

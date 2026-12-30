@@ -51,8 +51,10 @@ Bloqueia uma vez: com `stop_hook_active`, o turno já é a continuação pedida.
 Edit e Write declaram o arquivo; o Bash só o deduz. O que outra sessão declarou
 durante um Bash desta, e ainda está na lista dela, não entra na desta, a não ser
 que esta o tenha declarado alguma vez. Para isso a foto leva `desde`, a hora de
-antes do `git status`. O que mudou depois de um carimbo mais novo que a declaração
-entra nas duas: a outra pode ter verificado e encerrado, sem outro Stop que cobre.
+antes do `git status`. Isso vale enquanto a outra ainda terá um Stop: se ela morreu
+ou encerrou o turno depois de declarar, o arquivo volta para esta, e só o carimbo o
+livra. Cada Stop desta pergunta de novo. Escapam a outra que morre depois do último
+Stop desta e a interrompida (Esc não tem Stop) que fica aberta e parada.
 """
 
 import hashlib
@@ -266,17 +268,6 @@ def live_subagents(data):
     return [t for t in tasks if isinstance(t, dict) and t.get("type") == "subagent" and t.get("status") == "running"]
 
 
-def left_to_others(session_id, root, since):
-    """O que um Bash desta sessão sujou em `root` e fica só com a que o declarou (`declared_by_others`),
-    menos o que mudou depois de verificado."""
-    theirs = toques.declared_by_others(session_id, root, since)
-    if not theirs:
-        return set()
-    stamp, stamped = read_stamp(root), mtime(*os.path.split(stamp_path(root)))
-    return {rel for rel, when in theirs.items()
-            if rel not in stamp or when > stamped or stamp[rel] == fingerprint(root, rel)}
-
-
 def settle(session_id, path, at_stop=False, live=()):
     """Atribui à sessão o que um Bash mudou, a partir da foto tirada antes dele."""
     try:
@@ -300,7 +291,9 @@ def settle(session_id, path, at_stop=False, live=()):
         touched = {rel for rel in now if rel not in before or mtime(root, rel) != before[rel]}
         # Foto sem `desde` (tirada antes de ele existir) não tira nada.
         if "desde" in snap:
-            touched -= left_to_others(session_id, root, snap["desde"])
+            theirs = touched & toques.declared_by_others(session_id, root, snap["desde"])
+            toques.cede(session_id, root, theirs)
+            touched -= theirs
         toques.add(session_id, root, touched)
 
 
@@ -349,8 +342,10 @@ def unverified(session_id, tidy):
     Com `tidy` (o Stop), o que foi comitado ou desfeito sai da lista; sem, só lê.
     """
     pending = {}
-    for root, rels in toques.session_lists(session_id):
-        if not rels or not toques.opted_in(root):
+    lists = dict(toques.session_lists(session_id))
+    for root in dict.fromkeys([*lists, *toques.ceded_roots(session_id)]):
+        rels, back = lists.get(root, set()), toques.unanswered(session_id, root)
+        if not (rels or back) or not toques.opted_in(root):
             continue
         now = toques.dirty(root)
         if now is None:
@@ -360,6 +355,9 @@ def unverified(session_id, tidy):
             # Comitado ou desfeito: sai da lista, e quem sujar o arquivo depois não
             # cai na conta desta sessão.
             toques.discard(session_id, root, rels, still)
+        if tidy:
+            toques.trim_ceded(session_id, root, now)
+        still |= back & now
         stamp = read_stamp(root)
         left = sorted(rel for rel in still if stamp.get(rel) != fingerprint(root, rel))
         if left:
@@ -386,7 +384,7 @@ def stop(data):
         return
     pending = unverified(session_id, tidy=True)
     if not pending or data.get("stop_hook_active"):
-        return
+        return toques.ended(session_id)
     reason = (
         "Esta sessão mudou código sem verificação em: " + ", ".join(pending) + ". "
         "Antes de encerrar, rode a skill `verificar` (/verificar): ela roda os portões "
