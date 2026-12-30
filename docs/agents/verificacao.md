@@ -13,7 +13,8 @@ vault/.local/bin/vault-vinculos                         python3 -I -m unittest d
 vault/**|agents/skills/fechar/scripts/pendencias        ./vault/tests/vault-vinculos.sh
 vault/**                                                python3 -I -m unittest discover -s vault/tests
 bash/**                                                 python3 -I -m unittest discover -s bash/tests
-setup.sh|git/**|yazi/**|nvim/**|bash/.bashrc.d/**       python3 -I -m unittest discover -s tests
+es-de/**                                                python3 -I -m unittest discover -s es-de/tests
+setup.sh|git/**|yazi/**|nvim/**|bash/.bashrc.d/**|es-de/**  python3 -I -m unittest discover -s tests
 ```
 
 ## Como testar à mão
@@ -29,6 +30,8 @@ setup.sh|git/**|yazi/**|nvim/**|bash/.bashrc.d/**       python3 -I -m unittest d
   mod mostra; o que ele recusou aparece numa linha esmaecida da conversa.
 - `vault/**`: o comando do `~/.local/bin` que mudou, contra o vault real só em
   modo leitura.
+- `es-de/**`: `./setup.sh` e `./healthcheck.sh`; depois abrir o ES-DE pelo menu de
+  aplicativos e um jogo que passe pelo que mudou.
 - `cloudflare/**`: numa sessão nova do Claude Code, dentro de um repo,
   `cf zones list` e `cf tunnels list` rodam sem perguntar e não deixam nada no
   `git status`; um `cf-write` pede aprovação.
