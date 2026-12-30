@@ -18,7 +18,7 @@ ignorados sem erro, o nome das ferramentas segue a tabela da spec e o `negada` d
 Code sai do `tool_result` casado pelo `tool_use_id`.
 
 As amostras em `fixtures/bateria/` são streams reais de 19/12 aparados à mão; as
-`*-falha.jsonl` são sintéticas, na mesma forma (não houve rodada colhida com o erro).
+`oc-falha.jsonl` e `cc-falha.jsonl` são sintéticas, na mesma forma (não houve rodada colhida com o erro).
 Nada aqui chama CLI nem modelo.
 
 O pi (task `pi-na-bateria`) entra nos critérios 1 a 4, 10 e 14. As amostras `pi-*` são
