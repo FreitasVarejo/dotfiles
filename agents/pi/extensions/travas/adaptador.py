@@ -10,7 +10,8 @@ A extensão (`index.ts`, por `travas.ts`) manda um pedido em JSON no stdin e lê
   {"evento": "parar",  "sessao": <id>, "cwd": <pasta>, "parada_ativa": <bool>}
   {"evento": "inicio", "sessao": <id>, "cwd": <pasta>, "origem": "startup|resume|clear|compact"}
 
-Num subagente, o pedido leva `"agente_pid"`, o processo dele, que a trava da verificação lê.
+Num subagente, e no `bash` em segundo plano, o pedido leva `"agente_pid"`, o processo do pi que o roda, que a trava da
+verificação lê.
 
 Com `"projeto": {"raiz": <pasta>, "hooks": {...}}` rodam os hooks do projeto e não as travas, pelo
 `hooks_do_projeto.py` (o docstring dele diz o protocolo e a resposta); `inicio` só vale para eles.
@@ -305,7 +306,11 @@ def claude_calls(request):
     name = TOOL_NAMES.get(tool, tool)
     if name == "Bash":
         command = data.get("command")
-        return [("Bash", {"command": command}, cwd)] if isinstance(command, str) else []
+        if not isinstance(command, str):
+            return []
+        # Como no Claude Code: a trava da verificação não assenta a foto na volta de um Bash em segundo plano.
+        fundo = {"run_in_background": True} if data.get("run_in_background") else {}
+        return [("Bash", {"command": command, **fundo}, cwd)]
     if name in ("Read", "Edit", "Write"):
         path = data.get("path")
         if not isinstance(path, str) or not path:
