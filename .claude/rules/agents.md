@@ -170,6 +170,10 @@ the repo declares; whatever the machine added stays.
   `~/dotfiles/bash/.local/bin/agy-busca`, loaded from there and never copied:
   `~/dotfiles/agents/tests/test_pi_web.py`. pi has no web search of its own and no paid one: the only
   search is `agy-busca`.
+  `extensions/rewind/` is pi's `/rewind` (its header says what comes back and what does not): pi's own `edit`
+  and `write` take a copy right before writing, and `copias.ts`, free of the pi package, keeps the copies and
+  puts them back. The copies stay in pi's config dir, never in a repo:
+  `~/dotfiles/agents/tests/test_pi_rewind.py`.
 - `bateria/`: the cross-CLI cohesion battery, run by hand against real models (it spends quota).
   `~/dotfiles/agents/bateria/bateria --help` has the syntax and where it writes; `normaliza.py` turns
   each CLI's stream into common events and `cenarios.py` holds the scenarios. Never in `precommit.sh`
