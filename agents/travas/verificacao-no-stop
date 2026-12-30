@@ -45,6 +45,11 @@ tira a `foto` ali e a grava no fim, e o que mudou no meio segue cobrado. Impress
 rastreada).
 Mudança comitada sai da trava e da lista: a rede para ela é o pre-commit do repo.
 Bloqueia uma vez: com `stop_hook_active`, o turno já é a continuação pedida.
+
+Edit e Write declaram o arquivo; o Bash só o deduz. O que outra sessão declarou
+durante um Bash desta, e ainda está na lista dela, não entra na desta, a não ser
+que esta o tenha declarado alguma vez. Para isso a foto leva `desde`, a hora de
+antes do `git status`.
 """
 
 import hashlib
@@ -54,6 +59,7 @@ import json
 import os
 import stat
 import sys
+import time
 
 
 def load_toques():
@@ -120,15 +126,32 @@ def snapshot_path(session_id, tool_use_id):
 def mark(data):
     tool, tool_input = data.get("tool_name"), data.get("tool_input") or {}
     if tool == "Bash":
-        return snapshot(data)
+        return snapshot_since(data)
     if tool not in FILE_TOOLS:
         return
     target = tool_input.get("file_path") or tool_input.get("notebook_path")
     root = toques.repo_root(target) if target else None
     if toques.opted_in(root):
-        toques.add(data["session_id"], root, {os.path.relpath(os.path.realpath(os.path.expanduser(target)), root)})
+        rel = os.path.relpath(os.path.realpath(os.path.expanduser(target)), root)
+        toques.add(data["session_id"], root, {rel})
+        toques.declare(data["session_id"], root, rel)
     elif root:
         toques.note_root(data["session_id"], root)
+
+
+def snapshot_since(data):
+    """A foto, mais o `desde`: a hora lida antes do `git status` dela."""
+    since = time.time_ns()
+    snapshot(data)
+    path = snapshot_path(data["session_id"], data.get("tool_use_id"))
+    try:
+        with open(path) as fh:
+            snap = json.load(fh)
+    except (OSError, ValueError):
+        return  # não havia repo a fotografar
+    snap["desde"] = since
+    with open(path, "w") as fh:
+        json.dump(snap, fh)
 
 
 def snapshot(data):
@@ -197,6 +220,9 @@ def settle(session_id, path, at_stop=False, live=()):
         # Sujou durante o comando, ou já estava sujo e mudou de mtime ou de
         # existência: apagar e mover não deixam mtime, mas deixam de existir.
         touched = {rel for rel in now if rel not in before or mtime(root, rel) != before[rel]}
+        # Foto sem `desde` (tirada antes de ele existir) não tira nada.
+        if "desde" in snap:
+            touched -= toques.declared_by_others(session_id, root, snap["desde"])
         toques.add(session_id, root, touched)
 
 

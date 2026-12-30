@@ -6,13 +6,16 @@ para as travas e a skill `fechar` não terem cada uma a sua leitura. Carregam: `
 Cada um por caminho (SourceFileLoader) e nunca por `import`: o `python3 -I` com que o hook roda tira a
 pasta do script do `sys.path`.
 
-Dois formatos, os dois por sessão (o id passa por `safe`):
+Três formatos, todos por sessão (o id passa por `safe`):
 
 - `verif-<sessão>-<hash da raiz>`, uma lista por repo: a raiz na primeira linha, `# toques v2` na
   segunda e depois um caminho relativo à raiz por linha, em ordem. Regravada inteira (tmp + replace),
   sob o `lock-<sessão>`. Quem grava é a `verificacao-no-stop`. Repo que não optou (sem
   `docs/agents/verificacao.md`) fica só com a raiz. Arquivo sem a segunda linha é do formato antigo
   (antes da ADR 0037) e vale como lista vazia.
+- `declarados-<sessão>-<hash da raiz>`: uma linha `<time_ns>\t<caminho relativo à raiz>` por Edit ou
+  Write em repo que optou, em append. Nunca se apara: "declarou alguma vez" sobrevive ao commit. Quem
+  grava é a `verificacao-no-stop`, e é o que separa as sessões no mesmo repo (`declared_by_others`).
 - `toques-vault-<sessão>`: uma linha `arquivo <caminho no vault>` ou `task <id>` por coisa escrita no
   vault. Só cresce, em append, e quem lê tira a repetição. Quem grava é a `doctor-no-stop`.
 
@@ -26,6 +29,7 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 
 ADAPTER = os.path.join("docs", "agents", "verificacao.md")
 # Segunda linha da lista.
@@ -96,8 +100,12 @@ def dirty(root):
     return None if entries is None else {os.fsdecode(e[3:]) for e in entries}
 
 
+def root_key(root):
+    return hashlib.sha1(root.encode()).hexdigest()[:16]
+
+
 def list_path(session_id, root):
-    return runtime_file("verif", session_id, hashlib.sha1(root.encode()).hexdigest()[:16])
+    return runtime_file("verif", session_id, root_key(root))
 
 
 def list_lines(path):
@@ -187,6 +195,48 @@ def touched_files(session_id, root, lists=None):
     if lists is None:
         lists = dict(session_lists(session_id))
     return lists.get(root, set())
+
+
+def declarations_path(session_id, root):
+    return runtime_file("declarados", session_id, root_key(root))
+
+
+def declare(session_id, root, rel):
+    """Anota que a sessão disse, por Edit ou Write, que vai escrever `rel`."""
+    os.makedirs(runtime_dir(), exist_ok=True)
+    # Uma escrita só, em modo append: chamadas paralelas não se misturam.
+    with open(declarations_path(session_id, root), "a", encoding="utf-8", errors="surrogateescape") as fh:
+        fh.write("%d\t%s\n" % (time.time_ns(), rel))
+
+
+def read_declarations(path):
+    """`(time_ns, caminho)` de cada declaração; arquivo ilegível ou linha torta não declara nada."""
+    for line in list_lines(path):
+        when, tab, rel = line.partition("\t")
+        if tab and when.isdigit():
+            yield int(when), rel
+
+
+def declared_by_others(session_id, root, since):
+    """Os caminhos de `root` que um Bash desta sessão, começado em `since` (time_ns), não leva: o que outra
+    declarou dali em diante e ainda está na lista dela, que é o que garante que alguém cobra. O que esta
+    declarou alguma vez não sai."""
+    start, end = "declarados-", "-" + root_key(root)
+    try:
+        names = os.listdir(runtime_dir())
+    except OSError:
+        return set()
+    theirs = set()
+    for name in names:
+        if not (name.startswith(start) and name.endswith(end)):
+            continue
+        other = name[len(start):-len(end)]
+        if other == safe(session_id):
+            continue
+        recent = {rel for when, rel in read_declarations(os.path.join(runtime_dir(), name)) if when >= since}
+        if recent:
+            theirs |= recent & read_list(list_path(other, root))[1]
+    return theirs - {rel for _, rel in read_declarations(declarations_path(session_id, root))}
 
 
 def add_vault_toques(session_id, lines):
