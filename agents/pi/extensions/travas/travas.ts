@@ -14,7 +14,7 @@ export type Request = {
   ferramenta?: string
   entrada?: unknown
   chamada?: string
-  /** Num subagente, o processo dele. */
+  /** O processo do pi que roda um `bash` que pode passar do turno: o de um subagente, ou um em segundo plano. */
   agente_pid?: number
   erro?: boolean
   prompt?: string

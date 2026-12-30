@@ -170,6 +170,18 @@ the repo declares; whatever the machine added stays.
   `~/dotfiles/bash/.local/bin/agy-busca`, loaded from there and never copied:
   `~/dotfiles/agents/tests/test_pi_web.py`. pi has no web search of its own and no paid one: the only
   search is `agy-busca`.
+  `extensions/rewind/` is pi's `/rewind` (its header says what comes back and what does not): pi's own `edit`
+  and `write` take a copy right before writing, and `copias.ts`, free of the pi package, keeps the copies and
+  puts them back. The copies stay in pi's config dir, never in a repo:
+  `~/dotfiles/agents/tests/test_pi_rewind.py`.
+  `extensions/plano/` is pi's plan mode, on `shift+tab` and `/plan` (its header says what it refuses and how a
+  subagent enters it). `leitura.py` judges a shell command by an allow list, over `travas/comando.py`, and
+  `plano.ts` the other tools: what only reads is added there. An extension that runs a command or starts an agent
+  by its own path asks `pedir.ts`: `~/dotfiles/agents/tests/test_pi_plano.py`.
+  `extensions/segundo-plano/` is Claude Code's `run_in_background` on pi: its own `bash` with one more option,
+  never a second shell tool, so the rules, the travas and plan mode see it, and `kill_shell` (its header says
+  what ends a command). `comandos.ts` holds the processes, free of the pi package, each under
+  `extensions/subagentes/vigia.py`: `~/dotfiles/agents/tests/test_pi_segundo_plano.py`.
 - `bateria/`: the cross-CLI cohesion battery, run by hand against real models (it spends quota).
   `~/dotfiles/agents/bateria/bateria --help` has the syntax and where it writes; `normaliza.py` turns
   each CLI's stream into common events and `cenarios.py` holds the scenarios. Never in `precommit.sh`
