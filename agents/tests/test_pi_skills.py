@@ -610,6 +610,24 @@ class SkillSeparada(ComSkills):
         lido = textos(self.da_principal()[-1]["messages"], "tool")
         self.assertEqual(lido, "RELATORIO-DA-FILHA")
 
+    def test_a_tarefa_do_subagente_termina_mandando_seguir_a_skill(self):
+        """Só com o texto da skill, o modelo às vezes responde que entendeu e não faz nada."""
+        ordem = "Siga agora as instruções desta skill, até o fim, e devolva o resultado que ela pede."
+        self.nova("s", "CORPO-DA-SKILL\n", "context: fork")
+        self.nova("junto", "CORPO-JUNTO\n")
+        casos = [("/s", "</skill>"), ("/s um pedido", "</skill>\n\num pedido"), ("use a s", "</skill>")]
+        for mensagem, antes in casos:
+            with self.subTest(mensagem=mensagem):
+                self.provedor.pedidos.clear()
+                self.principal = [("skill", {"name": "s"}), "fim"] if mensagem == "use a s" else []
+                self.pi("-p", "--no-session", mensagem)
+                (filha,) = self.da_filha()
+                self.assertTrue(subagentes.primeiro_pedido(filha).endswith(antes + "\n\n" + ordem))
+        self.provedor.pedidos.clear()
+        self.pi("-p", "--no-session", "/junto")
+        self.assertIn("CORPO-JUNTO", self.conversa_de(self.provedor.pedidos[0]))
+        self.assertNotIn(ordem, self.conversa_de(self.provedor.pedidos[0]))
+
     def test_a_aprovacao_do_subagente_aparece_na_tela_principal(self):
         self.confia()
         self.nova("s", "rode\n", "context: fork")
