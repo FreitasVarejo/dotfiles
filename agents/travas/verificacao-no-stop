@@ -208,6 +208,12 @@ def snapshot(data):
         now = toques.dirty(root)
         if now is not None:
             sujos[root] = {rel: mtime(root, rel) for rel in now}
+            # A worktree dentro do repo, não ignorada, é uma pasta suja nele: a foto a olha também.
+            inner = {os.path.join(root, rel[:-1]) for rel in now if rel.endswith("/")} - roots
+            for path in filter(toques.opted_in, inner):
+                files = toques.dirty(path)
+                if files is not None:
+                    sujos[path] = {rel: mtime(path, rel) for rel in files}
     if not sujos and not data["novas"]:
         return
     os.makedirs(toques.runtime_dir(), exist_ok=True)
@@ -265,8 +271,10 @@ def settle(session_id, path, at_stop=False, live=()):
         # Sujou durante o comando, ou já estava sujo e mudou de mtime ou de
         # existência: apagar e mover não deixam mtime, mas deixam de existir.
         touched = {rel for rel in now if rel not in before or mtime(root, rel) != before[rel]}
-        # A worktree nova dentro do repo aparece nele como uma pasta suja, mas é outro repo.
-        touched -= {rel for rel in touched if os.path.join(root, rel).rstrip("/") in snap.get("novas", ())}
+        # A worktree dentro do repo, que a foto olha ou que este Bash cria, responde por si: a pasta dela não
+        # conta como arquivo sujo do repo de fora.
+        own = {*snap["sujos"], *snap.get("novas", ())}
+        touched -= {rel for rel in touched if rel.endswith("/") and os.path.join(root, rel[:-1]) in own}
         toques.add(session_id, root, touched)
 
 

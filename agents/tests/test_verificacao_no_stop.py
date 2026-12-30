@@ -113,10 +113,11 @@ class WorktreeQueOBashCria(Base):
         self.fora = os.path.join(os.path.realpath(self.tmp.name), "fora")
         os.mkdir(self.fora)
 
-    def roda(self, command):
-        event = {"cwd": self.fora, "tool_input": {"command": command}}
+    def roda(self, command, cwd=None):
+        cwd = cwd or self.fora
+        event = {"cwd": cwd, "tool_input": {"command": command}}
         self.bash("marca", **event)
-        subprocess.run(["bash", "-c", command], cwd=self.fora, env=self.env, capture_output=True)
+        subprocess.run(["bash", "-c", command], cwd=cwd, env=self.env, capture_output=True)
         self.bash("pos-bash", **event)
 
     def test_na_pasta_que_ja_e_worktree(self):
@@ -128,6 +129,21 @@ class WorktreeQueOBashCria(Base):
     def test_limpa_dentro_do_repo_nao_cobra_o_repo(self):
         self.roda("cd ../repo && git worktree add -q arvores/nova")
         self.assertTrue(Path(self.root, "arvores", "nova", "a.txt").exists())
+        self.assertEqual(self.pendente(), "")
+
+    def test_o_bash_seguinte_que_mexe_nela_cobra_a_worktree_e_nao_o_repo(self):
+        self.roda("git worktree add -q arvores/nova", cwd=self.root)
+        self.roda("cd arvores/nova && echo x > novo.txt", cwd=self.root)
+        self.assertEqual(self.pendente(), "1\t%s\n" % os.path.join(self.root, "arvores", "nova"))
+
+    def test_o_bash_seguinte_que_nao_nomeia_a_worktree_tambem_cobra_so_ela(self):
+        self.roda("git worktree add -q arvores/nova", cwd=self.root)
+        self.roda("echo x > arvores/nova/novo.txt", cwd=self.root)
+        self.assertEqual(self.pendente(), "1\t%s\n" % os.path.join(self.root, "arvores", "nova"))
+
+    def test_o_bash_seguinte_que_a_deixa_limpa_nao_cobra_ninguem(self):
+        self.roda("git worktree add -q arvores/nova", cwd=self.root)
+        self.roda("echo x > arvores/nova/novo.txt && rm arvores/nova/novo.txt", cwd=self.root)
         self.assertEqual(self.pendente(), "")
 
     def test_em_repo_que_nao_optou_nao_abre_lista(self):
