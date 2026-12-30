@@ -15,7 +15,7 @@
 ## Como decidir comigo
 
 - Decisão de desenho: explique o mecanismo por extenso (o que quebra, onde, com citação do código ou do contrato) antes de oferecer opções. Opção resumida em duas linhas esconde o que eu uso para escolher.
-- Rodada de perguntas (ex.: `/grilling`): texto numerado (Q1, Q2…), não `AskUserQuestion`. Respondo "1. B / 2. ok". Pergunta cuja resposta depende de layout, cor, movimento ou interação chega com o estado atual e as opções lado a lado num print ou Artifact.
+- Rodada de perguntas (ex.: `/grilling`): texto numerado (Q1, Q2…), não `AskUserQuestion`. Respondo "1. B / 2. ok". Pergunta cuja resposta depende de layout, cor, movimento, interação ou de como as partes se ligam (módulos, fluxo de dados, estados) chega com o estado atual e as opções lado a lado num print ou Artifact.
 - Se eu questionar uma premissa sua, meça antes de responder.
 
 ## Subagentes
