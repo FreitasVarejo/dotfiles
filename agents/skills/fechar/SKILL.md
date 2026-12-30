@@ -34,7 +34,8 @@ faz: [reference.md](reference.md). Pedido extra do dono: $ARGUMENTS
    ordem.
 3. **Portão.** Para task que a sessão vai arquivar, ou que já arquivou, com
    `- [ ]` aberto, cada item pede uma decisão do dono: concluir, mover para
-   task nova ou largar de propósito. Item ENTERRADO em `archived/` também.
+   task nova ou largar de propósito (como anotar:
+   [reference.md](reference.md)). Item ENTERRADO em `archived/` também.
 4. **Pontas soltas.** O que a conversa notou e não resolveu, e que não está em
    task nenhuma nem no `## registro dos projetos` (decidido ou adiado): uma
    linha cada.
