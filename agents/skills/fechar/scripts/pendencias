@@ -891,10 +891,10 @@ def report_registro(projects):
         return falta + ["não consultei (coletor da current-project-state ausente)"]
     lines = falta
     for p in sorted(projects):
-        rc, out = run([COLETOR, p, "--sem-rede", "--json"], timeout=60)
+        rc, out = run([COLETOR, p, "--registro"], timeout=60)
         try:
-            reg = json.loads(out)["registro"] if rc == 0 else None
-        except (ValueError, KeyError):
+            reg = json.loads(out) if rc == 0 else None
+        except ValueError:
             reg = None
         if reg is None:
             lines.append("### %s: não consultei (o coletor saiu %d)" % (p, rc))

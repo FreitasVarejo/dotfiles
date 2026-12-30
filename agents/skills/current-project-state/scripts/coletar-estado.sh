@@ -23,8 +23,13 @@
 #
 #   --janela <dias>   janela de "o que mudou" (padrão: desde a última coleta
 #                     registrada; sem registro, 14 dias)
-#   --gravar          grava o registro desta rodada (frontmatter e fila; a
-#                     prosa escrita por quem leu é preservada intacta)
+#   --gravar          grava o registro desta rodada: num registro que existe,
+#                     só `data`, `host` e `coletado-em` do frontmatter e a
+#                     seção da fila mudam, e o resto volta byte a byte; sem
+#                     registro, cria o modelo
+#   --registro        imprime só o JSON do registro, igual ao `.registro` do
+#                     --json, sem consultar as outras fontes; com --gravar,
+#                     sai 2
 #   --json            despeja o documento canônico
 #   --sem-rede        pula GitHub e host (offline, ou quando pressa importa)
 #   --host <alias>    força o alias de SSH em vez do vinculado pela tag
@@ -45,6 +50,7 @@ HOST_FORCADO=""
 PEDIDO=""
 LISTAR=0
 GRAVAR=0
+SO_REGISTRO=0
 JANELA_EXPLICITA=0
 
 while [[ $# -gt 0 ]]; do
@@ -53,6 +59,7 @@ while [[ $# -gt 0 ]]; do
     --json) FORMATO=json ;;
     --sem-rede) REDE=0 ;;
     --gravar) GRAVAR=1 ;;
+    --registro) SO_REGISTRO=1 ;;
     --janela)
       shift
       [[ ${1:-} =~ ^[0-9]+$ ]] || { echo "coletar-estado: --janela quer um número de dias" >&2; exit 2; }
@@ -65,7 +72,7 @@ while [[ $# -gt 0 ]]; do
       [[ -n "$HOST_FORCADO" ]] || { echo "coletar-estado: --host quer um alias" >&2; exit 2; }
       ;;
     -h | --help)
-      sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     -*)
@@ -79,6 +86,11 @@ while [[ $# -gt 0 ]]; do
   esac
   shift
 done
+
+if [[ $SO_REGISTRO -eq 1 && $GRAVAR -eq 1 ]]; then
+  echo "coletar-estado: --registro só lê; não vai junto com --gravar" >&2
+  exit 2
+fi
 
 command -v jq >/dev/null || { echo "coletar-estado: precisa do jq" >&2; exit 2; }
 command -v vault-vinculos >/dev/null ||
@@ -210,8 +222,9 @@ REGISTRO="$PDIR/estado-$HOST_LOCAL.md"
 # commit e ADR não entram — para isso o coletor é mais rápido e nunca erra.
 secao_do_registro() {
   [[ -f "$REGISTRO" ]] || return 0
-  awk -v alvo="$1" '
-    $0 ~ "^## " alvo "$" { dentro = 1; next }
+  awk -v titulo="## $1" '
+    { nua = $0; sub(/[[:space:]]+$/, "", nua) }
+    nua == titulo { dentro = 1; next }
     dentro && /^## / { exit }
     dentro { print }
   ' "$REGISTRO"
@@ -224,6 +237,30 @@ if [[ -f "$REGISTRO" ]]; then
     fm && $0 == "---" { exit }
     fm && /^coletado-em:/ { sub(/^coletado-em:[[:space:]]*/, ""); print; exit }
   ' "$REGISTRO")
+fi
+
+# O objeto do registro, montado só aqui: é o `.registro` do --json e a saída
+# inteira do --registro.
+registro_json() {
+  jq -n \
+    --argjson existe "$([[ -f "$REGISTRO" ]] && echo true || echo false)" \
+    --arg caminho "${REGISTRO#"$VAULT"/}" \
+    --arg coletado "$COLETADO_EM" \
+    --argjson fila "$(
+      secao_do_registro "Na sua fila desde" |
+        sed -n 's/^- \(.*\) — visto desde \([0-9-]\{10\}\) · \([0-9]*\).*$/\1\t\2\t\3/p' |
+        jq -R -s 'split("\n")|map(select(length>0))|map(split("\t"))|map({chave:.[0],desde:.[1],rodadas:(.[2]|tonumber? // 1)})'
+    )" \
+    --arg decidido "$(secao_do_registro "Decidido na conversa")" \
+    --arg adiado "$(secao_do_registro "Adiado de propósito")" \
+    --arg leitura "$(secao_do_registro "Leitura da última rodada")" \
+    '{existe:$existe, caminho:$caminho, coletado_em:$coletado, fila:$fila,
+      decidido:$decidido, adiado:$adiado, leitura:$leitura}'
+}
+
+if [[ $SO_REGISTRO -eq 1 ]]; then
+  registro_json
+  exit 0
 fi
 
 # DESDE leva a hora: data sozinha no --since o git completa com a hora atual,
@@ -605,27 +642,12 @@ PENDENCIAS=$(pendencias_json)
 HOST=$(host_json)
 AVISOS=$(avisos_json)
 
-REGISTRO_JSON=$(
-  if [[ -f "$REGISTRO" ]]; then
-    fonte registro ok "${REGISTRO#"$VAULT"/}"
-  else
-    fonte registro vazio "primeira rodada nesta máquina — ${REGISTRO#"$VAULT"/} ainda não existe"
-  fi
-  jq -n \
-    --argjson existe "$([[ -f "$REGISTRO" ]] && echo true || echo false)" \
-    --arg caminho "${REGISTRO#"$VAULT"/}" \
-    --arg coletado "$COLETADO_EM" \
-    --argjson fila "$(
-      secao_do_registro "Na sua fila desde" |
-        sed -n 's/^- \(.*\) — visto desde \([0-9-]\{10\}\) · \([0-9]*\).*$/\1\t\2\t\3/p' |
-        jq -R -s 'split("\n")|map(select(length>0))|map(split("\t"))|map({chave:.[0],desde:.[1],rodadas:(.[2]|tonumber? // 1)})'
-    )" \
-    --arg decidido "$(secao_do_registro "Decidido na conversa")" \
-    --arg adiado "$(secao_do_registro "Adiado de propósito")" \
-    --arg leitura "$(secao_do_registro "Leitura da última rodada")" \
-    '{existe:$existe, caminho:$caminho, coletado_em:$coletado, fila:$fila,
-      decidido:$decidido, adiado:$adiado, leitura:$leitura}'
-)
+if [[ -f "$REGISTRO" ]]; then
+  fonte registro ok "${REGISTRO#"$VAULT"/}"
+else
+  fonte registro vazio "primeira rodada nesta máquina — ${REGISTRO#"$VAULT"/} ainda não existe"
+fi
+REGISTRO_JSON=$(registro_json)
 
 MOC="-"
 [[ -f "$PDIR/$PROJETO.md" ]] && MOC="projects/$PROJETO/$PROJETO.md"
@@ -661,10 +683,72 @@ DOC=$(jq -n \
     janela_origem:$janela_origem}')
 
 # --- Gravação do registro ---------------------------------------------------
-# O único caminho de escrita deste script. Dono do frontmatter e da fila; a
-# prosa das três seções seguintes é de quem leu o relatório e volta intacta.
+# O frontmatter que o coletor escreve num arquivo que não tem um.
+frontmatter_do_modelo() {
+  printf -- '---\ntipo: registro\nstatus: vigente\n'
+  printf 'data: %s\nhost: %s\ncoletado-em: %s\n' "$1" "$HOST_LOCAL" "$2"
+  printf 'origem: "skill current-project-state"\n---\n'
+}
+
+# O registro que já existe, com a parte da máquina trocada, na saída padrão. A
+# parte da máquina é `data`, `host` e `coletado-em` de primeiro nível no
+# frontmatter e o corpo da seção da fila, até o próximo `## ` ou o fim; o resto
+# sai byte a byte, por isso LC_ALL=C e o fim de arquivo conferido à parte.
+registro_reescrito() {
+  local quebra=1
+  [[ -z $(tail -c1 "$REGISTRO") ]] || quebra=0
+  LC_ALL=C HOJE=$1 AGORA=$2 ESTA_MAQUINA=$HOST_LOCAL CORPO=$3 MODELO_FM=$(frontmatter_do_modelo "$1" "$2") \
+    awk -v titulo="## Na sua fila desde" -v quebra="$quebra" '
+    function sai(l) { if (saiu) printf "\n"; printf "%s", l; saiu = 1 }
+    function fila_nova() { sai(titulo); sai(ENVIRON["CORPO"]) }
+    { linha[NR] = $0; sub(/[[:space:]]+$/, ""); nua[NR] = $0 }
+    END {
+      n = split("data host coletado-em", chave, " ")
+      valor["data"] = ENVIRON["HOJE"]
+      valor["host"] = ENVIRON["ESTA_MAQUINA"]
+      valor["coletado-em"] = ENVIRON["AGORA"]
+
+      # Sem o `---` que fecha, o `---` da primeira linha não é frontmatter.
+      if (nua[1] == "---")
+        for (i = 2; i <= NR && !fm; i++) if (nua[i] == "---") fm = i
+      for (i = fm + 1; i <= NR; i++) {
+        if (!fila && nua[i] == titulo) fila = i
+        if (!secao && linha[i] ~ /^## /) secao = i
+      }
+
+      if (!fm) { sai(ENVIRON["MODELO_FM"]); sai("") }
+      for (i = 1; i <= NR; i++) {
+        if (i < fm) {
+          for (k = 1; k <= n; k++)
+            if (index(linha[i], chave[k] ":") == 1) {
+              linha[i] = chave[k] ": " valor[chave[k]]
+              tem[chave[k]] = 1
+            }
+        } else if (i == fm) {
+          for (k = 1; k <= n; k++) if (!tem[chave[k]]) sai(chave[k] ": " valor[chave[k]])
+        }
+        # Registro sem a fila a ganha antes da primeira seção, como no modelo.
+        if (!fila && i == secao) { fila_nova(); sai("") }
+        sai(linha[i])
+        if (i == fila) {
+          sai(ENVIRON["CORPO"])
+          while (i < NR && linha[i + 1] !~ /^## /) i++
+          # As linhas em branco do fim separam a seção da seguinte: ficam.
+          for (b = i; b > fila && nua[b] == ""; b--);
+          while (b < i) sai(linha[++b])
+        }
+      }
+      if (!fila && !secao) { sai(""); fila_nova() }
+      if (quebra) printf "\n"
+    }
+  ' "$REGISTRO"
+}
+
+# O único caminho de escrita deste script. Num registro que existe, muda só a
+# parte da máquina (ver `registro_reescrito`): o que alguém escreveu, em seção
+# conhecida ou não, volta como estava. Sem registro, cria o modelo.
 gravar_registro() {
-  local hoje agora fila dec adi lei tmp
+  local hoje agora fila corpo tmp
   hoje=$(date +%Y-%m-%d)
   agora=$(date --iso-8601=seconds)
 
@@ -692,21 +776,25 @@ gravar_registro() {
     | ($novos + $preservados) | sort_by(.desde)
     | .[] | "- \(.chave) — visto desde \(.desde) · \(.rodadas) rodada\(if .rodadas == 1 then "" else "s" end)"')
 
-  dec=$(secao_do_registro "Decidido na conversa")
-  adi=$(secao_do_registro "Adiado de propósito")
-  lei=$(secao_do_registro "Leitura da última rodada")
+  corpo=$(
+    cat <<'TXT'
+<!-- gerado pelo coletor: não edite à mão. A data é quando ESTE registro
+     passou a ver o item, não quando ele nasceu; a idade real do item vem
+     da linha atualizado que o coletor traz viva. -->
+TXT
+    printf '%s\n' "${fila:-- nada esperando você}"
+  )
 
   # Temporário na MESMA pasta: `mv` só é atômico dentro do mesmo sistema de
   # arquivos, e escrita pela metade num vault sincronizado é o que não pode.
   tmp=$(mktemp "$PDIR/.estado-XXXXXX")
-  {
-    printf -- '---\n'
-    printf 'tipo: registro\nstatus: vigente\n'
-    printf 'data: %s\nhost: %s\ncoletado-em: %s\n' "$hoje" "$HOST_LOCAL" "$agora"
-    printf 'origem: "skill current-project-state"\n'
-    printf -- '---\n\n'
-    printf '# Estado de %s — registro da skill\n\n' "$PROJETO"
-    cat <<'TXT'
+  if [[ -f "$REGISTRO" ]]; then
+    registro_reescrito "$hoje" "$agora" "$corpo" >"$tmp"
+  else
+    {
+      frontmatter_do_modelo "$hoje" "$agora"
+      printf '\n# Estado de %s — registro da skill\n\n' "$PROJETO"
+      cat <<'TXT'
 **Isto não é spec, e não é cópia do backlog.** Task, commit, ADR e PR vivem no
 coletor, que os recalcula em segundos; aqui fica só o que ele não sabe derivar.
 Quando este registro divergir do coletor, quem está errado é ele.
@@ -715,18 +803,12 @@ Task é citada entre crases, nunca como wikilink: ao arquivar, o `freitask`
 reescreve os wikilinks de task do vault inteiro, inclusive no `estado-` da outra
 máquina, e este arquivo é só desta (ADR 0032 do workflow-ia).
 TXT
-    printf '\n## Na sua fila desde\n'
-    printf '<!-- gerado pelo coletor: não edite à mão. A data é quando ESTE registro\n'
-    printf '     passou a ver o item, não quando ele nasceu; a idade real do item vem\n'
-    printf '     da linha atualizado que o coletor traz viva. -->\n'
-    if [[ -n "$fila" ]]; then printf '%s\n' "$fila"; else printf -- '- nada esperando você\n'; fi
-    printf '\n## Decidido na conversa\n'
-    [[ -n "$dec" ]] && printf '%s\n' "$dec"
-    printf '\n## Adiado de propósito\n'
-    [[ -n "$adi" ]] && printf '%s\n' "$adi"
-    printf '\n## Leitura da última rodada\n'
-    [[ -n "$lei" ]] && printf '%s\n' "$lei"
-  } >"$tmp"
+      printf '\n## Na sua fila desde\n%s\n' "$corpo"
+      printf '\n## Decidido na conversa\n'
+      printf '\n## Adiado de propósito\n'
+      printf '\n## Leitura da última rodada\n'
+    } >"$tmp"
+  fi
   mv -f "$tmp" "$REGISTRO"
   echo "coletar-estado: registro gravado em ${REGISTRO#"$VAULT"/}" >&2
 }

@@ -26,6 +26,7 @@ Leva uns 2 s com rede, 1 s sem. Ele imprime seções `##` já rotuladas.
 | `--janela <dias>` | forçar a janela; o padrão é medir desde a última coleta gravada |
 | `--gravar` | gravar o registro desta rodada (ver passo 5) |
 | `--sem-rede` | pular GitHub e host — offline, ou quando pressa importa |
+| `--registro` | ler só o registro desta máquina, em JSON, sem consultar as outras fontes |
 | `--host <alias>` | forçar o alias de SSH em vez do vinculado pela tag |
 | `--json` | o documento canônico, para filtrar com `jq` |
 
@@ -99,9 +100,10 @@ Ao fim da resposta:
 ~/.claude/skills/current-project-state/scripts/coletar-estado.sh <projeto> --gravar
 ```
 
-Isso reescreve o frontmatter e a fila em
-`~/ObsidianVault/projects/<projeto>/estado-<host>.md`, e **preserva intacta** a
-prosa das três seções seguintes. Depois, edite só essas três:
+Isso atualiza a parte da máquina em
+`~/ObsidianVault/projects/<projeto>/estado-<host>.md` (a data da coleta no
+frontmatter e a fila) e **deixa o resto como estava**. Depois, edite só estas
+três seções:
 
 - `## Decidido na conversa` — o que o dono resolveu e ainda não foi para o
   destino dele. Uma linha datada por decisão. O destino de cada decisão é o da
@@ -116,12 +118,7 @@ Depois da primeira gravação, **só grave de novo quando a conversa produzir al
 irrecuperável** — uma decisão, um veto, um adiamento. Não grave a cada mensagem:
 o vault tem checkpoint a cada 15 min e sincroniza com o celular.
 
-**A skill `fechar` também escreve aqui**, no fim de sessão e com OK do dono:
-só em `## Decidido na conversa` e `## Adiado de propósito`, editando a prosa.
-Ela não roda `--gravar`, que somaria uma rodada a cada item da fila, salvo
-para criar o arquivo que ainda não existe. Frontmatter, fila e `## Leitura da
-última rodada` são só desta skill. As regras abaixo valem para as duas (ADR
-0039 em `~/ObsidianVault/projects/workflow-ia/decisoes/supersedidas/`).
+**Só esta skill escreve no registro.**
 
 **Nunca escreva no registro o que o coletor recalcula** — lista de task, de
 commit, de ADR, de container, título de PR. Cópia de estado envelhece e passa a

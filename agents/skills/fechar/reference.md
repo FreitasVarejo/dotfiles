@@ -9,6 +9,7 @@ O porquê: ADRs 0031, 0039 e 0040 em
 | passo que depende do dono | "Para retomar" na task, em ordem | você |
 | decisão tomada na sessão | destino da tabela da skill `domain-modeling` | o dono |
 | adiamento | task nova (skill `freitask`) ou "Algum dia" (`freitask set <id> --status quote`) | o dono |
+| item de checklist largado de propósito | na própria task, `- [x] <item> · largado em DD/MM` | o dono |
 | pesquisa respondida | nota em `research/`, pela skill `research` | o dono |
 | regra para agentes | proposta de mudança no contrato | o dono |
 | ponta solta sem task | task nova, pela skill `freitask` | o dono |
@@ -20,6 +21,7 @@ O porquê: ADRs 0031, 0039 e 0040 em
 - **O que o script ou o coletor recalcula:** commit, lista de arquivos, título
   de PR, contagem. Isso envelhece e passa a mentir.
 - **`## Histórico`:** é do freitask.
+- **`estado-<host>.md`:** a `fechar` só lê; quem escreve é a `current-project-state`.
 - **`daily/`:** não se escreve.
 - **`*.sync-conflict-*`:** não se resolve; aponta-se.
 
