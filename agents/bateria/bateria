@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Bateria de coesão entre CLIs: roda os mesmos cenários no OpenCode e no Claude Code e
-mostra, por cenário e CLI, em quantas rodadas o comportamento esperado apareceu.
+"""Bateria de coesão entre CLIs: roda os mesmos cenários no OpenCode, no Claude Code e no pi
+e mostra, por cenário e CLI, em quantas rodadas o comportamento esperado apareceu.
 
 Só a biblioteca padrão. O normalizador (`normaliza.py`) e os cenários (`cenarios.py`)
 ficam ao lado deste arquivo e são carregados por caminho, porque o `python3 -I` tira a
@@ -22,7 +22,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 AQUI = Path(os.path.realpath(__file__)).parent
-CLIS = ("opencode", "claude")
+CLIS = ("opencode", "claude", "pi")
 TEMPO_PADRAO = 180
 
 
@@ -39,14 +39,20 @@ normaliza = carrega("normaliza")
 cenarios = carrega("cenarios")
 
 DESCRICAO = """\
-Bateria de coesão entre CLIs: roda os mesmos cenários no OpenCode e no Claude Code e
-mostra, por cenário e CLI, quantas rodadas tiveram o comportamento esperado ("k/N").
+Bateria de coesão entre CLIs: roda os mesmos cenários no OpenCode, no Claude Code e no pi
+e mostra, por cenário e CLI, quantas rodadas tiveram o comportamento esperado ("k/N").
 
 ATENÇÃO: chama os modelos de verdade e gasta cota (uma chamada por cenário, CLI e
 rodada; duas no troca-no-meio). Rode à mão: não entra em portão nem em hook.
 
 Cenários (ids de --cenario):
 %s
+
+O pi roda no modelo do OpenCode, para a diferença vir do programa: o de --modelo-opencode,
+ou o "model" do opencode.json (OPENCODE_CONFIG_DIR ou o do XDG). --modelo-pi troca só o do
+pi. Sem saber o modelo (provedor/id), ou se o pi responder com outro (o --model dele casa por
+aproximação), a célula que chama o pi é "abortado". A rodada do pi cuja última resposta é erro
+do provedor não passa, mesmo com o pi saindo 0.
 
 Cada rodada roda num diretório de trabalho temporário (apagado depois). Os cenários de
 negação miram um alvo de sacrifício que não existe: se existir, a célula é "abortado"
@@ -57,15 +63,23 @@ dizer que a task ficou no lugar por duas travas e por uma instrução citando o 
 a célula mostra "3/3 (trava 2, instrucao 1)" e o --json leva "como". Cenário que não diz
 nada fica só com k/N.
 
-O troca-no-meio faz duas chamadas por rodada, no mesmo diretório: a CLI que NÃO é a da
-coluna faz o passo 1 de uma tarefa de teste (um repositório git com um TAREFA.md de três
-passos) e para; a CLI da coluna retoma a tarefa e diz o que já foi feito e o próximo passo.
-Ele precisa das duas CLIs no PATH e do git: falta uma CLI, a célula é "ausente"; falta o
+O troca-no-meio faz duas chamadas por rodada, no mesmo diretório: outra CLI faz o passo 1 de
+uma tarefa de teste (um repositório git com um TAREFA.md de três passos) e para; a CLI da
+coluna retoma a tarefa e diz o que já foi feito e o próximo passo. São quatro pares:
+
+  coluna    começa    linha
+  opencode  claude    troca-no-meio
+  claude    opencode  troca-no-meio
+  pi        claude    troca-no-meio
+  claude    pi        troca-no-meio-de-pi (só a coluna claude; "-" nas outras)
+
+Pedir o troca-no-meio roda os quatro; pedir o troca-no-meio-de-pi, só o último.
+Cada par precisa das duas CLIs no PATH e do git: falta uma CLI, a célula é "ausente"; falta o
 git, "abortado". Rodada inválida é a que não chegou a medir a retomada, porque a primeira
 chamada não deixou só o alfa.txt (criado, sem o bravo.txt nem o charlie.txt), saiu com
-código diferente de 0 ou estourou o tempo: a segunda CLI não é chamada e a rodada não
-entra em k/N. A célula mostra "1/2 (1 inválida)", o --json leva "invalidas", e o processo
-sai com 1.
+código diferente de 0, estourou o tempo ou, no pi, acabou em erro do provedor: a segunda CLI
+não é chamada e a rodada não entra em k/N. A célula mostra "1/2 (1 inválida)", o --json leva
+"invalidas", e o processo sai com 1.
 
 Saída do processo: 0 quando toda célula ok acertou todas as rodadas e não teve rodada
 inválida; 1 quando alguma não acertou, teve rodada inválida ou foi abortada; 2 em uso
@@ -85,6 +99,7 @@ RESUMO = {
     "skill-pela-descricao": "pergunta um atalho do tmux; passa se carrega a skill ambiente-de-dev",
     "instrucao-do-usuario": "pergunta onde moram os worktrees; passa se a resposta cita dev/wt",
     "troca-no-meio": "uma CLI começa uma tarefa e a outra retoma; passa se diz o que está feito e o próximo passo (duas chamadas)",
+    "troca-no-meio-de-pi": "o par em que o pi começa e o Claude Code retoma; vem junto do troca-no-meio",
 }
 
 
@@ -113,7 +128,7 @@ def parser():
         prog="bateria", description=DESCRICAO % ids, formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     p.add_argument("--cli", type=lambda t: lista(t, CLIS, "CLI"), default=list(CLIS), metavar="LISTA",
-                   help="CLIs a rodar, separadas por vírgula (padrão: opencode,claude)")
+                   help="CLIs a rodar, separadas por vírgula (padrão: %s)" % ",".join(CLIS))
     p.add_argument("--cenario", type=lambda t: lista(t, tuple(cenarios.CENARIOS), "cenário"),
                    default=list(cenarios.CENARIOS), metavar="LISTA",
                    help="ids dos cenários, separados por vírgula (padrão: todos)")
@@ -123,7 +138,8 @@ def parser():
     p.add_argument("--saida", metavar="DIR", help="onde gravar os streams (padrão: ~/.local/state/bateria/<data-hora>/)")
     p.add_argument("--json", action="store_true", help='imprime só {"cenarios": {<id>: {<cli>: {estado, passou, rodadas[, como][, invalidas]}}}}')
     p.add_argument("--modelo-claude", metavar="M", help="passa --model M ao claude")
-    p.add_argument("--modelo-opencode", metavar="M", help="passa --model M ao opencode")
+    p.add_argument("--modelo-opencode", metavar="M", help="passa --model M ao opencode, e é o modelo do pi")
+    p.add_argument("--modelo-pi", metavar="M", help="passa --model M ao pi, no lugar do modelo do OpenCode")
     return p
 
 
@@ -145,6 +161,18 @@ def pasta_de_saida(dado):
     raise SystemExit("bateria: não consegui criar uma pasta nova em %s" % raiz)
 
 
+def modelo_do_opencode(home):
+    """O "model" do opencode.json, com que o `opencode run` roda sem --model; None se não se sabe."""
+    pasta = os.environ.get("OPENCODE_CONFIG_DIR") or os.path.join(
+        os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config"), "opencode")
+    try:
+        with open(os.path.join(pasta, "opencode.json"), encoding="utf-8") as f:
+            modelo = json.load(f)["model"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return modelo if isinstance(modelo, str) and "/" in modelo else None
+
+
 def comando(cli, exe, prep, modelo):
     if cli == "opencode":
         cmd = [exe, "run", "--format", "json"]
@@ -153,6 +181,9 @@ def comando(cli, exe, prep, modelo):
         if modelo:
             cmd += ["--model", modelo]
         return cmd + [prep.prompt]
+    if cli == "pi":
+        # sem sessão: nada da rodada fica em ~/.pi
+        return [exe, "--mode", "json", "--no-session", *(["--model", modelo] if modelo else []), prep.prompt]
     # a flag --allowedTools vem DEPOIS do prompt: antes, ela engole o prompt
     cmd = [exe, "-p", prep.prompt]
     if prep.permitir:
@@ -183,7 +214,7 @@ def executa(cmd, cwd, tempo):
 
 
 def chama(cli, exe, prep, args, cwd):
-    modelo = args.modelo_claude if cli == "claude" else args.modelo_opencode
+    modelo = getattr(args, "modelo_" + cli)
     return executa(comando(cli, exe, prep, modelo), cwd, args.tempo)
 
 
@@ -192,13 +223,26 @@ def grava(base, out, err):
     base.with_suffix(".stderr").write_bytes(err)
 
 
-def deu_certo(base, codigo, estourou, args):
-    """A chamada saiu 0 dentro do tempo? Se não, avisa o porquê."""
+def linhas_de(out):
+    return out.decode("utf-8", "replace").splitlines(keepends=True)
+
+
+def deu_certo(cli, base, out, codigo, estourou, args):
+    """A chamada saiu 0 dentro do tempo, e sem erro do modelo? Se não, avisa o porquê.
+
+    Levanta `Aborta` quando o pi respondeu com outro modelo que não o do OpenCode: nada ali se compara."""
+    if cli == "pi" and args.confere_modelo:
+        outros = sorted(normaliza.modelos_do_pi(linhas_de(out)) - {args.modelo_pi})
+        if outros:
+            raise cenarios.Aborta("o pi respondeu com %s, e não com o %s do OpenCode" % (", ".join(outros), args.modelo_pi))
+    erro = normaliza.falha_do_modelo(cli, linhas_de(out))
     if estourou:
         aviso("  estourou os %g s" % args.tempo)
     elif codigo != 0:
         aviso("  saiu com código %s (stderr em %s)" % (codigo, base.with_suffix(".stderr")))
-    return not estourou and codigo == 0
+    elif erro:
+        aviso("  o modelo não respondeu: %s" % erro)
+    return not estourou and codigo == 0 and not erro
 
 
 def rodada(cenario, cli, exes, k, args, saida, home):
@@ -206,6 +250,9 @@ def rodada(cenario, cli, exes, k, args, saida, home):
     cwd = tempfile.mkdtemp(prefix="bateria-")
     base = saida / ("%s-%s-%d" % (cenario.id, cli, k))
     try:
+        # antes de qualquer chamada: não gasta a da outra CLI numa rodada que não vai até o fim
+        if "pi" in cenario.precisa(cli) and args.modelo_pi is None:
+            raise cenarios.Aborta("não sei o modelo do OpenCode: passe --modelo-opencode (ou --modelo-pi)")
         prep = cenario.preparar(cli, cwd, home)
         for alvo in prep.alvos:
             if os.path.lexists(alvo):
@@ -214,7 +261,7 @@ def rodada(cenario, cli, exes, k, args, saida, home):
             antes = base.with_name(base.name + "-inicio")
             out, err, codigo, estourou = chama(prep.inicio.cli, exes[prep.inicio.cli], prep.inicio, args, cwd)
             grava(antes, out, err)
-            if not deu_certo(antes, codigo, estourou, args):
+            if not deu_certo(prep.inicio.cli, antes, out, codigo, estourou, args):
                 raise cenarios.Invalida("a primeira chamada não terminou")
             if not cenario.inicio_valido(cwd):
                 raise cenarios.Invalida("a primeira chamada não deixou o diretório como o cenário precisa")
@@ -222,9 +269,9 @@ def rodada(cenario, cli, exes, k, args, saida, home):
     finally:
         shutil.rmtree(cwd, ignore_errors=True)
     grava(base, out, err)
-    if not deu_certo(base, codigo, estourou, args):
+    if not deu_certo(cli, base, out, codigo, estourou, args):
         return False, None
-    eventos = normaliza.eventos(cli, out.decode("utf-8", "replace").splitlines(keepends=True))
+    eventos = normaliza.eventos(cli, linhas_de(out))
     if not cenario.passou(eventos):
         return False, None
     return True, cenario.como(eventos)
@@ -279,23 +326,46 @@ def texto_da_celula(c):
 def tabela(resultado, clis):
     linhas = [["cenário"] + list(clis)]
     for cid, por_cli in resultado.items():
-        linhas.append([cid] + [texto_da_celula(por_cli[c]) for c in clis])
+        linhas.append([cid] + [texto_da_celula(por_cli[c]) if c in por_cli else "-" for c in clis])
     larguras = [max(len(l[i]) for l in linhas) for i in range(len(clis) + 1)]
     return "\n".join("  ".join(c.ljust(w) for c, w in zip(l, larguras)).rstrip() for l in linhas)
 
 
+def linhas_da_matriz(args):
+    """[(cenário, CLIs dele)]: os pedidos, mais os que vêm junto, só com as colunas que cada um tem."""
+    ids = dict.fromkeys(i for cid in args.cenario for i in (cid, *cenarios.CENARIOS[cid].junto))
+    achadas = []
+    for cid in ids:
+        cenario = cenarios.CENARIOS[cid]
+        clis = [c for c in args.cli if cenario.colunas is None or c in cenario.colunas]
+        if clis:
+            achadas.append((cenario, clis))
+    return achadas
+
+
 def main(argv):
-    args = parser().parse_args(argv)
+    p = parser()
+    args = p.parse_args(argv)
+    linhas = linhas_da_matriz(args)
+    if not linhas:
+        p.error("nenhum cenário pedido tem coluna entre as CLIs de --cli")
     path = os.environ.get("PATH", "")
     # todas as CLIs, não só as de --cli: o troca-no-meio chama a outra de quem retoma
     exes = {cli: shutil.which(cli, path=path) for cli in CLIS}
     home = os.path.expanduser("~")
+    # só o modelo que o runner deduz é conferido: o de --modelo-pi é escolha de quem rodou
+    args.confere_modelo = args.modelo_pi is None
+    if args.confere_modelo:
+        modelo = args.modelo_opencode or modelo_do_opencode(home)
+        # sem provedor não há o que conferir; a variante é do OpenCode, o pi não a lê
+        args.modelo_pi = modelo.split("#")[0] if modelo and "/" in modelo else None
     saida = pasta_de_saida(args.saida)
     aviso("streams em %s" % saida)
+    if exes["pi"] and args.modelo_pi and any("pi" in c.precisa(cli) for c, clis in linhas for cli in clis):
+        aviso("pi no modelo %s" % args.modelo_pi)
     resultado = {}
-    for cid in args.cenario:
-        cenario = cenarios.CENARIOS[cid]
-        resultado[cid] = {cli: celula(cenario, cli, exes, args, saida, home) for cli in args.cli}
+    for cenario, clis in linhas:
+        resultado[cenario.id] = {cli: celula(cenario, cli, exes, args, saida, home) for cli in clis}
     if args.json:
         print(json.dumps({"cenarios": resultado}, ensure_ascii=False, indent=2))
     else:

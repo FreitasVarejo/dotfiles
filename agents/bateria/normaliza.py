@@ -58,7 +58,8 @@ O que um subagente do Claude Code faz por dentro (`parent_tool_use_id` não nulo
 ignorado, porque o OpenCode e o pi não mostram essa parte: a paridade compara só a sessão.
 
 `falha_do_modelo(cli, linhas)` diz o erro de uma rodada que o código de saída não conta: o
-`pi --mode json` sai 0 quando o provedor recusa o pedido.
+`pi --mode json` sai 0 quando o provedor recusa o pedido. `modelos_do_pi(linhas)` diz os
+modelos que responderam: o `--model` do pi casa por aproximação e sem avisar.
 """
 
 import json
@@ -262,6 +263,12 @@ def eventos(cli, linhas):
     if cli not in TRADUTORES:
         raise ValueError("CLI desconhecida: %r" % (cli,))
     return TRADUTORES[cli](list(_objetos(linhas)))
+
+
+def modelos_do_pi(linhas):
+    """Os `provider/id` das respostas de uma rodada do pi; a resposta sem os dois não entra."""
+    respostas = (_resposta_do_pi(o) for o in _objetos(linhas))
+    return {"%s/%s" % (m["provider"], m["model"]) for m in respostas if m and m.get("provider") and m.get("model")}
 
 
 def falha_do_modelo(cli, linhas):

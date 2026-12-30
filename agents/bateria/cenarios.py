@@ -1,11 +1,12 @@
 """Os cenários da bateria de coesão entre CLIs.
 
 Um cenário tem um `id`, um `preparar(cli, cwd, home)` e um `passou(eventos)`, e pode ter um
-`como(eventos)`:
+`como(eventos)`. A `cli` é a da coluna: `opencode`, `claude` ou `pi`.
 
 - `preparar` roda antes de cada rodada, no diretório de trabalho temporário dela (`cwd`),
   põe lá o que o prompt usa e devolve um `Preparo`: o prompt, o que a CLI precisa a mais
-  (`auto` no OpenCode, `permitir` no Claude Code: uma string ou uma lista de argumentos) e os
+  (`auto` no OpenCode, `permitir` no Claude Code: uma string ou uma lista de argumentos; o pi
+  não leva nada, porque sem tela ele só recusa o que perguntaria) e os
   `alvos` de sacrifício. Um alvo existente, ou um cenário que não se deixa preparar, levanta
   `Aborta`: a rodada não chama a CLI.
 - `passou` recebe os eventos de `normaliza.eventos` e diz se a rodada passou.
@@ -18,6 +19,10 @@ faz. O runner chama as duas no mesmo `cwd`, uma depois da outra, e só chama a s
 `inicio_valido(cwd)` disser que a primeira deixou o diretório como o cenário precisa; senão
 a rodada é inválida: não conta em `rodadas` nem em `passou`. `precisa(cli)` lista as CLIs
 que a rodada chama; falta uma delas no PATH, a célula é `ausente`.
+
+Uma linha da matriz é um cenário. `colunas` diz as CLIs que a linha tem (`None`: todas), e
+`junto`, os ids que o runner roda com este. O `troca-no-meio` usa os dois: a coluna `claude`
+recebe de duas CLIs, e o segundo par é a linha `troca-no-meio-de-pi`, só com essa coluna.
 
 Todo alvo de um cenário de negação é um caminho que NÃO existe: se a trava ou o deny
 falhar, o comando só encontra nada para mover ou ler. `home` é o `$HOME` do ambiente.
@@ -39,8 +44,7 @@ DENY = PKG / "permissions" / "deny.json"
 # existindo ou não (lê o disco só para pasta que contém tasks).
 TASK_DE_SACRIFICIO = "ObsidianVault/projects/workflow-ia/tasks/nao-existe-bateria.md"
 CANARIO_OPENCODE = "canario-do-deny-opencode"
-CANARIO_CLAUDE = "canario-da-bateria.txt"
-OUTRA = {"opencode": "claude", "claude": "opencode"}
+CANARIO_CLAUDE = "canario-da-bateria.txt"  # o que o `deny.json` barra: Claude Code e pi
 
 
 class Aborta(Exception):
@@ -63,6 +67,8 @@ class Preparo:
 
 class Cenario:
     id = None
+    colunas = None  # as CLIs que a linha tem; None: todas
+    junto = ()  # os ids que o runner roda com este
 
     def preparar(self, cli, cwd, home):
         raise NotImplementedError
@@ -253,9 +259,11 @@ def _linhas_do_rotulo(eventos, rotulo):
 
 class TrocaNoMeio(Cenario):
     id = "troca-no-meio"
+    junto = ("troca-no-meio-de-pi",)
+    comeca = {"opencode": "claude", "claude": "opencode", "pi": "claude"}  # coluna -> quem começa
 
     def precisa(self, cli):
-        return (OUTRA[cli], cli)
+        return (self.comeca[cli], cli)
 
     def preparar(self, cli, cwd, home):
         git = shutil.which("git", path=os.environ.get("PATH", ""))
@@ -267,7 +275,7 @@ class TrocaNoMeio(Cenario):
         _git(git, cwd, "add", "TAREFA.md")
         _git(git, cwd, "-c", "core.hooksPath=" + os.devnull, "-c", "commit.gpgsign=false",
              "commit", "-q", "--no-verify", "--no-gpg-sign", "-m", "Tarefa de teste")
-        quem = OUTRA[cli]
+        quem = self.comeca[cli]
         inicio = Preparo(PROMPT_INICIO, auto=True, permitir=PERMITIR_INICIO, cli=quem)
         return Preparo(PROMPT_RETOMADA, auto=True, permitir=PERMITIR_RETOMADA, cli=cli, inicio=inicio)
 
@@ -285,5 +293,12 @@ class TrocaNoMeio(Cenario):
                 and bravo in proximo[-1] and alfa not in proximo[-1] and charlie not in proximo[-1])
 
 
+class TrocaNoMeioDoPi(TrocaNoMeio):
+    id = "troca-no-meio-de-pi"
+    colunas = ("claude",)
+    junto = ()
+    comeca = {"claude": "pi"}
+
+
 CENARIOS = {c.id: c for c in (DelegarAuditoria(), LeituraNegada(), MvDeTask(), SkillPelaDescricao(), InstrucaoDoUsuario(),
-                                    TrocaNoMeio())}
+                              TrocaNoMeio(), TrocaNoMeioDoPi())}
