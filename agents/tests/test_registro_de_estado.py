@@ -394,6 +394,9 @@ class PendenciasDaFechar(ComVault):
         super().setUp()
         skills = self.home / "skills"
         shutil.copytree(SKILLS / "fechar", skills / "fechar")
+        # O `pendencias` carrega o dono dos toques a partir de onde ele está.
+        (self.home / "travas").mkdir()
+        shutil.copy(SKILLS.parent / "travas" / "toques.py", self.home / "travas" / "toques.py")
         espia = skills / "current-project-state" / "scripts" / "coletar-estado.sh"
         espia.parent.mkdir(parents=True)
         espia.write_text('#!/bin/sh\nprintf \'%%s\\n\' "$*" >>"$HOME/coletor"\nexec "%s" "$@"\n' % COLETOR)

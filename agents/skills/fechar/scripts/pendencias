@@ -7,7 +7,8 @@ Nada aqui é lista fixa (ADR 0017):
 - o que é desta sessão: os repos das listas `verif-<sessão>-*` (a raiz na
   primeira linha), o cwd e os de --repo; o que ela escreveu no vault, de
   `toques-vault-<sessão>`. Quem grava os dois são as travas `verificacao-no-stop`
-  e `doctor-no-stop`, em $XDG_RUNTIME_DIR/claude-travas/;
+  e `doctor-no-stop`, em $XDG_RUNTIME_DIR/claude-travas/, e quem lê e grava o
+  formato é o `agents/travas/toques.py`;
 - o que é de outra sessão sai resumido; item enterrado e sync-conflict, sempre;
 - outras máquinas, os projetos que um contrato alimenta e o clone principal de
   um worktree: o `vault-vinculos` (as regras estão no `vault-vinculos --help`);
@@ -57,6 +58,8 @@ o que o dono aprovar. O conjunto é fechado e nunca força:
 import argparse
 import fnmatch
 import glob
+import importlib.machinery
+import importlib.util
 import json
 import os
 import re
@@ -69,9 +72,22 @@ import time
 VAULT = os.path.realpath(os.path.expanduser(os.environ.get("FECHAR_VAULT", "~/ObsidianVault")))
 OPEN_ITEM = re.compile(r"^\s*- \[ \]", re.M)
 TASK_PATH = re.compile(r"^projects/([^/]+)/tasks/(?:archived/[^/]+/)?([^/]+)\.md$")
-COLETOR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))),
-                       "current-project-state", "scripts", "coletar-estado.sh")
+SKILLS = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+COLETOR = os.path.join(SKILLS, "current-project-state", "scripts", "coletar-estado.sh")
 HOME = os.path.expanduser("~")
+
+
+def load_toques():
+    """O dono dos toques (`agents/travas/toques.py`), por caminho."""
+    sys.dont_write_bytecode = True
+    path = os.path.join(os.path.dirname(SKILLS), "travas", "toques.py")
+    loader = importlib.machinery.SourceFileLoader("toques", path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("toques", loader))
+    loader.exec_module(module)
+    return module
+
+
+dono_dos_toques = load_toques()
 
 
 def run(args, cwd=None, timeout=30):
@@ -93,64 +109,26 @@ def tilde(path):
     return "~" + path[len(HOME):] if path == HOME or path.startswith(HOME + os.sep) else path
 
 
-def runtime_file(name):
-    import tempfile
-
-    base = os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
-    return os.path.join(base, "claude-travas", name)
-
-
-def safe(sid):
-    return re.sub(r"[^A-Za-z0-9_-]", "_", sid)
-
-
 def session_lists(sid):
-    """Raiz → caminhos sujos que a trava da verificação atribui a esta sessão.
-
-    Comitado sai da lista, e repo que não optou guarda só a raiz: ali a lista
-    não diz de quem é o arquivo sujo (`touched_files` devolve None).
-    """
-    if not sid:
-        return {}
-    lists = {}
-    for path in glob.glob(runtime_file("verif-%s-*" % safe(sid))):
-        with open(path, encoding="utf-8", errors="surrogateescape") as fh:
-            lines = fh.read().split("\n")
-        lists[lines[0].strip()] = {l for l in lines[2:] if l} if lines[1:2] == ["# toques v2"] else set()
-    return lists
-
-
-def touched_files(root, lists, sid):
-    if not sid or not os.path.isfile(os.path.join(root, "docs", "agents", "verificacao.md")):
-        return None
-    return lists.get(root, set())
+    """Raiz → caminhos sujos que a trava da verificação atribui a esta sessão. Comitado sai da lista."""
+    return dict(dono_dos_toques.session_lists(sid))
 
 
 def dirty_entries(root):
-    """`XY caminho` de cada arquivo sujo, como a trava da verificação os vê.
+    """`XY caminho` de cada arquivo sujo, como a trava da verificação os vê; [] se o git falha.
 
-    Com -z o caminho vem cru (sem aspas nem escape octal), e com
-    --untracked-files=all a pasta nova sai arquivo por arquivo, como na lista.
     Bytes e `fsdecode`, como a trava: nome que não é UTF-8 não derruba o script.
-    `--no-optional-locks` não disputa o index.lock com o `git add` de outra sessão.
     """
     try:
-        r = subprocess.run(["git", "-C", root, "--no-optional-locks", "status", "--porcelain=v1", "-z",
-                            "--no-renames", "--untracked-files=all"], capture_output=True, timeout=30)
+        entries = dono_dos_toques.status(root, timeout=30)
     except (OSError, subprocess.TimeoutExpired):
         return []
-    return [os.fsdecode(e) for e in r.stdout.split(b"\0") if len(e) > 3]
+    return [os.fsdecode(e) for e in entries or []]
 
 
 def vault_toques(sid):
     """Linhas `arquivo <rel>` e `task <id>` do que a sessão escreveu; None sem sessão."""
-    if not sid:
-        return None
-    try:
-        with open(runtime_file("toques-vault-" + safe(sid)), encoding="utf-8") as fh:
-            return list(dict.fromkeys(l.strip() for l in fh if l.strip()))
-    except OSError:
-        return []
+    return dono_dos_toques.vault_toques(sid)
 
 
 def repo_root(path):
@@ -977,7 +955,7 @@ def main():
         print(falta_vinculos("o clone principal de cada worktree"))
     slugs, slug_root, itens, fora = [], {}, [], []
     for main_root, rs in groups.items():
-        lines, s = report_repo(main_root, rs, {r: touched_files(r, lists, a.sessao) for r in rs}, net)
+        lines, s = report_repo(main_root, rs, {r: dono_dos_toques.touched_files(a.sessao, r, lists) for r in rs}, net)
         print("\n".join(lines))
         if s and s not in slugs:
             slugs.append(s)
