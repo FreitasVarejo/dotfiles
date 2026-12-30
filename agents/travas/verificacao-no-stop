@@ -31,6 +31,13 @@ O Bash de um subagente pode seguir rodando quando o turno principal acaba. Quand
 pedido diz o processo dele (`agente_pid`, que só o pi manda), o Stop assenta a
 foto e a deixa enquanto ele vive, e o PostToolUse assenta o resto.
 
+No Claude Code, a foto leva o `agent_id`, e o Stop diz em `background_tasks` quem
+ainda roda. Vivo é o item com `type` `subagent` e `status` `running`: com um, o
+Stop assenta todas as fotos, guarda as dos vivos e sai sem aparar nem cobrar. O
+que morre não perde a cobrança: o interrompido não tem PostToolUse, mas some da
+lista, e o Stop seguinte assenta a foto órfã e cobra. O Stop que vem depois de um
+adiado chega com `stop_hook_active` falso.
+
 O carimbo não tem dono: a `verificar` lê o diff inteiro e roda os portões na
 árvore toda, então cobre o que estava sujo antes do primeiro portão: o script dela
 tira a `foto` ali e a grava no fim, e o que mudou no meio segue cobrado. Impressão
@@ -141,7 +148,7 @@ def snapshot(data):
         return
     os.makedirs(toques.runtime_dir(), exist_ok=True)
     with open(snapshot_path(data["session_id"], data.get("tool_use_id")), "w") as fh:
-        json.dump({"sujos": sujos, "agente_pid": data.get("agente_pid")}, fh)
+        json.dump({"sujos": sujos, "agente_pid": data.get("agente_pid"), "agent_id": data.get("agent_id")}, fh)
 
 
 def mtime(root, rel):
@@ -164,13 +171,22 @@ def alive(pid):
     return True
 
 
-def settle(session_id, path, at_stop=False):
+def live_subagents(data):
+    """Os itens vivos de `background_tasks`: `type` subagent e `status` running. Lista ausente
+    ou torta não tem nenhum, e o Stop cobra."""
+    tasks = data.get("background_tasks")
+    if not isinstance(tasks, list):
+        return []
+    return [t for t in tasks if isinstance(t, dict) and t.get("type") == "subagent" and t.get("status") == "running"]
+
+
+def settle(session_id, path, at_stop=False, live=()):
     """Atribui à sessão o que um Bash mudou, a partir da foto tirada antes dele."""
     try:
         with open(path) as fh:
             snap = json.load(fh)
         # No Stop, a foto de um subagente vivo fica: o Bash dele pode não ter acabado.
-        if not (at_stop and alive(snap.get("agente_pid"))):
+        if not (at_stop and (alive(snap.get("agente_pid")) or snap.get("agent_id") in live)):
             os.remove(path)
     except (OSError, ValueError):
         return
@@ -256,8 +272,14 @@ def stop(data):
     session_id = data["session_id"]
     # Bash em segundo plano, interrompido ou negado antes de rodar deixa a foto para
     # trás. Assentá-la aqui cobra desta sessão o que sujou até agora: erra para cobrar.
+    live = live_subagents(data)
+    # Só id em texto: o `None` de um vivo sem id casaria com a foto da própria conversa.
+    ids = [t["id"] for t in live if isinstance(t.get("id"), str)]
     for path in toques.session_files("prebash", session_id):
-        settle(session_id, path, at_stop=True)
+        settle(session_id, path, at_stop=True, live=ids)
+    # O que um subagente vivo mudou ainda pode mudar: nem apara a lista nem cobra.
+    if live:
+        return
     pending = unverified(session_id, tidy=True)
     if not pending or data.get("stop_hook_active"):
         return
