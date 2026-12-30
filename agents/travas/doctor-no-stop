@@ -20,7 +20,8 @@ o caminho de cada Edit/Write no vault e o id de cada `freitask` que escreve. O
 formato é do `toques.py`, ao lado deste script.
 Quem escreve e onde estão os ids vem do `freitask help --json`, lido na hora e só
 quando o comando tem `freitask`: o subcomando com `writes`, e os posicionais
-`ref`, `id` e `novo-id`. Se o `help --json` falhar, nada se anota. Subcomando sem id
+`ref`, `id` e `novo-id`. Id com `$` ou crase (`freitask archive $t`) só a execução
+sabe, e não se anota. Se o `help --json` falhar, nada se anota. Subcomando sem id
 de task (`encerrar`, `reabrir`, `rebuild`) não entra. Leitura não entra, e escrita
 por outro comando escapa: na dúvida, a `fechar` deixa passar em vez de tomar a task
 de outra sessão.
@@ -83,6 +84,11 @@ def task_id(arg):
     return name[:-3] if name.endswith(".md") else name
 
 
+def literal(task):
+    """O id está escrito no comando: o que sobra com `$` ou crase só a execução sabe."""
+    return "$" not in task and "`" not in task
+
+
 def freitask_grammar():
     """Os subcomandos do `freitask help --json` ({nome: {positionals, value_flags, writes, …}}), ou
     None se ele falhar (sem freitask, versão antiga, timeout): sem gramática, nada se anota."""
@@ -133,7 +139,8 @@ def written(data):
             continue
         args = positionals(words[2:], set(spec.get("value_flags") or []))
         names = spec.get("positionals") or []
-        lines += ["task " + task_id(args[i]) for i, name in enumerate(names) if name in ID_POSITIONALS and i < len(args)]
+        ids = [task_id(args[i]) for i, name in enumerate(names) if name in ID_POSITIONALS and i < len(args)]
+        lines += ["task " + t for t in ids if literal(t)]
     return lines
 
 
