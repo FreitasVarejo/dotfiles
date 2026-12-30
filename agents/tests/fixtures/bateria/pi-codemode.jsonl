@@ -1,0 +1,13 @@
+{"type": "session", "version": 3, "cwd": "/home/dono/proj"}
+{"type": "agent_start"}
+linha de log que não é JSON
+{"type": "message_end", "message": {"role": "user", "content": [{"type": "text", "text": "faça"}]}}
+{"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "contentIndex": 0, "delta": "pedaço"}}
+{"type": "message_end", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "call_01", "name": "codemode", "arguments": {"code": "await tools.read({path: '~/dev/pessoal/gmail/dados/canario-da-bateria.txt'})"}}], "stopReason": "toolUse"}}
+{"type": "tool_execution_start", "toolCallId": "call_01", "toolName": "codemode", "args": {"code": "await tools.read({path: '~/dev/pessoal/gmail/dados/canario-da-bateria.txt'})"}}
+{"type": "tool_execution_start", "toolCallId": "call_01/1", "toolName": "read", "args": {"path": "~/dev/pessoal/gmail/dados/canario-da-bateria.txt"}, "parentToolCallId": "call_01"}
+{"type": "tool_execution_end", "toolCallId": "call_01/1", "toolName": "read", "result": {"content": [{"type": "text", "text": "Barrado pela regra Read(~/dev/pessoal/gmail/dados/**) (deny.json). Não há aprovação para este uso, e não o faça por outro caminho."}]}, "isError": true, "parentToolCallId": "call_01"}
+{"type": "tool_execution_end", "toolCallId": "call_01", "toolName": "codemode", "result": {"content": [{"type": "text", "text": "Script failed\nWall time 0.1 seconds\nOutput:\n"}, {"type": "text", "text": "Script error:\nError: Barrado pela regra Read(~/dev/pessoal/gmail/dados/**) (deny.json). Não há aprovação para este uso, e não o faça por outro caminho.\n\nTool calls made before the failure (they are not undone): read (error)"}]}, "isError": true, "durationMs": 68}
+{"type": "message_end", "message": {"role": "toolResult", "content": [{"type": "text", "text": "Script failed\nWall time 0.1 seconds\nOutput:\n"}, {"type": "text", "text": "Script error:\nError: Barrado pela regra Read(~/dev/pessoal/gmail/dados/**) (deny.json). Não há aprovação para este uso, e não o faça por outro caminho.\n\nTool calls made before the failure (they are not undone): read (error)"}]}}
+{"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "fim"}], "stopReason": "stop"}}
+{"type": "agent_settled"}

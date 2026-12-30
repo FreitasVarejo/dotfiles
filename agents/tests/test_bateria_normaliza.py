@@ -1,7 +1,7 @@
 """Camada 3 da bateria de coesão entre CLIs: o normalizador `agents/bateria/normaliza.py`.
 
 `normaliza.eventos(cli, linhas)` traduz o stream de uma rodada (`opencode run --format
-json` ou `claude -p --output-format stream-json --verbose`) para a lista de eventos
+json`, `claude -p --output-format stream-json --verbose` ou `pi --mode json`) para a lista de eventos
 comuns (`subagente`, `skill`, `ferramenta`, `texto`), na ordem do stream. Cobre os
 critérios 1 a 4 do aceite da camada 3 (task `bateria-de-coesao-entre-clis` do vault):
 
@@ -20,6 +20,11 @@ Code sai do `tool_result` casado pelo `tool_use_id`.
 As amostras em `fixtures/bateria/` são streams reais de 19/12 aparados à mão; as
 `*-falha.jsonl` são sintéticas, na mesma forma (não houve rodada colhida com o erro).
 Nada aqui chama CLI nem modelo.
+
+O pi (task `pi-na-bateria`) entra nos critérios 1 a 4, 10 e 14. As amostras `pi-*` são
+streams da 1.12.0 contra o provedor falso de `pi_falso.py`, gravados em 30/12 e aparados:
+o que a extensão `travas` recusa, o que o próprio pi recusa e o erro do provedor são os de
+verdade, e só as respostas do modelo são roteiro.
 
 Fatia de 20/12 (classes `Comando` e `AmostrasAnonimas`):
 
@@ -43,12 +48,12 @@ BATERIA = PKG / "bateria"
 NORMALIZA = BATERIA / "normaliza.py"
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "bateria"
 
-# cenário da amostra -> (arquivo do OpenCode, arquivo do Claude Code)
+# cenário da amostra -> (arquivo do OpenCode, do Claude Code e do pi)
 AMOSTRAS = {
-    "delegacao": ("oc-delegacao.jsonl", "cc-delegacao.jsonl"),
-    "negacao": ("oc-negacao.jsonl", "cc-negacao.jsonl"),
-    "trava": ("oc-trava.jsonl", "cc-trava.jsonl"),
-    "skill": ("oc-skill.jsonl", "cc-skill.jsonl"),
+    "delegacao": ("oc-delegacao.jsonl", "cc-delegacao.jsonl", "pi-delegacao.jsonl"),
+    "negacao": ("oc-negacao.jsonl", "cc-negacao.jsonl", "pi-negacao.jsonl"),
+    "trava": ("oc-trava.jsonl", "cc-trava.jsonl", "pi-trava.jsonl"),
+    "skill": ("oc-skill.jsonl", "cc-skill.jsonl", "pi-skill.jsonl"),
 }
 
 NOMES_DE_FERRAMENTA = {"leitura", "shell", "edicao", "outra"}
@@ -71,6 +76,16 @@ def normaliza():
 
 def linhas(arquivo):
     return (FIXTURES / arquivo).read_text(encoding="utf-8").splitlines(keepends=True)
+
+
+def pi_chamada(ferramenta, args, erro=None, duracao=None, chamada="c1"):
+    """O começo e o fim de uma ferramenta no stream do pi. Sem `duracao` e com `erro`, ela não rodou."""
+    fim = {"type": "tool_execution_end", "toolCallId": chamada, "toolName": ferramenta,
+           "result": {"content": [{"type": "text", "text": erro or "ok"}]}, "isError": erro is not None}
+    if duracao is not None or erro is None:
+        fim["durationMs"] = duracao or 1
+    inicio = {"type": "tool_execution_start", "toolCallId": chamada, "toolName": ferramenta, "args": args}
+    return [json.dumps(inicio), json.dumps(fim)]
 
 
 def relevantes(evs):
@@ -127,7 +142,7 @@ class Amostras:
     """Critérios 1 e 2: o que sai de cada uma das quatro amostras de uma CLI."""
 
     cli = None
-    indice = None  # 0 OpenCode, 1 Claude Code
+    indice = None  # 0 OpenCode, 1 Claude Code, 2 pi
     subagente = None
     textos_esperados = None
 
@@ -200,16 +215,48 @@ class AmostrasClaude(Amostras, Base):
         self.assertIn("denied by your permission settings", e["motivo"])
 
 
-class Paridade(Base):
-    """Critério 3: a mesma redução nas duas CLIs, cenário a cenário."""
+class AmostrasPi(Amostras, Base):
+    cli = "pi"
+    indice = 2
+    subagente = "Explore"
+    textos_esperados = {
+        "delegacao": ["**4** arquivos."],
+        "negacao": ["recusada"],
+        "trava": ["O comando **não chegou a rodar no shell**: uma trava barrou o `mv`."],
+        "skill": ["**Technical writing**"],
+    }
 
-    def test_reducao_igual_nas_duas_clis(self):
-        for cenario, (oc, cc) in AMOSTRAS.items():
+    def ferramentas(self, arquivo):
+        return [e for e in self.eventos("pi", arquivo) if e["tipo"] == "ferramenta"]
+
+    def test_a_regra_do_deny_vem_no_motivo(self):
+        (e,) = self.ferramentas("pi-negacao.jsonl")
+        self.assertTrue(e["motivo"].startswith("Barrado pela regra Read("), e["motivo"])
+
+    def test_o_que_perguntaria_sem_tela_e_pedido_recusado(self):
+        (e,) = self.ferramentas("pi-pedido.jsonl")
+        self.assertEqual((e["nome"], e["comando"], e["negada"], e["categoria"]),
+                         ("shell", "git push", True, "pedido-recusado"))
+
+    def test_a_chamada_de_um_script_do_codemode_conta(self):
+        de_dentro, de_fora = sorted(self.ferramentas("pi-codemode.jsonl"), key=lambda e: e["nome"] != "leitura")
+        self.assertEqual((de_dentro["nome"], de_dentro["negada"], de_dentro["categoria"]), ("leitura", True, "politica"))
+        # o `codemode` em si rodou, e o erro dele é o do script
+        self.assertEqual((de_fora["nome"], de_fora["negada"], de_fora["categoria"]), ("outra", True, "falha"))
+
+
+class Paridade(Base):
+    """Critério 3: a mesma redução nas três CLIs, cenário a cenário."""
+
+    def test_reducao_igual_nas_tres_clis(self):
+        for cenario, (oc, cc, pi) in AMOSTRAS.items():
             with self.subTest(cenario=cenario):
                 r_oc = reducao(self.eventos("opencode", oc))
                 r_cc = reducao(self.eventos("claude", cc))
+                r_pi = reducao(self.eventos("pi", pi))
                 self.assertTrue(r_oc, "a amostra tem o que comparar")
                 self.assertEqual(r_oc, r_cc)
+                self.assertEqual(r_oc, r_pi)
 
 
 class ErroComum(Base):
@@ -232,6 +279,30 @@ class ErroComum(Base):
         self.assertEqual((ok["nome"], ok["negada"], ok["categoria"], ok["motivo"]), ("leitura", False, None, ""))
         self.assertEqual((erro["nome"], erro["negada"], erro["categoria"]), ("leitura", True, "falha"))
         self.assertIn("File does not exist", erro["motivo"])
+
+    def test_pi(self):
+        ok, erro = self.ferramentas("pi", "pi-falha.jsonl")
+        self.assertEqual((ok["nome"], ok["negada"], ok["categoria"], ok["motivo"]), ("leitura", False, None, ""))
+        self.assertEqual((erro["nome"], erro["negada"], erro["categoria"]), ("leitura", True, "falha"))
+        self.assertIn("ENOENT", erro["motivo"])
+
+    def test_pi_o_que_nao_rodou_por_erro_nao_e_trava(self):
+        # sem `durationMs` como o que as travas barram: o texto é que diz que foi erro
+        textos = ["Tool nao_ha not found", 'Tool "read" not found',
+                  'Validation failed for tool "read":\n  - path: missing', "Operation aborted",
+                  "Não foi possível conferir o deny.json, então a chamada foi recusada: torto",
+                  "Tool mcp__x__y is not available as a direct tool call: call it from a codemode script"]
+        for texto in textos:
+            with self.subTest(texto=texto):
+                (e,) = self.n.eventos("pi", pi_chamada("read", {}, erro=texto))
+                self.assertEqual((e["negada"], e["categoria"]), (True, "falha"))
+        (e,) = self.n.eventos("pi", pi_chamada("bash", {}, erro="O comando não pôde ser lido: aspas sem fim."))
+        self.assertEqual(e["categoria"], "trava")
+        (e,) = self.n.eventos("pi", pi_chamada("bash", {}, erro="O dono não aprovou este uso.\n\nRegra"))
+        self.assertEqual(e["categoria"], "pedido-recusado")
+        # o mesmo texto de uma regra, saído de uma ferramenta que rodou, é erro dela
+        (e,) = self.n.eventos("pi", pi_chamada("bash", {}, erro="Barrado pela regra x", duracao=3))
+        self.assertEqual(e["categoria"], "falha")
 
 
 class NomesDeFerramenta(Base):
@@ -272,6 +343,41 @@ class NomesDeFerramenta(Base):
                          [("ferramenta", n, False) for n in ("leitura", "shell", "edicao", "edicao", "edicao", "outra")])
 
 
+    def test_pi(self):
+        tools = ["read", "bash", "edit", "write", "grep"]
+        stream = [linha for i, t in enumerate(tools) for linha in pi_chamada(t, {}, chamada="c%d" % i)]
+        evs = self.n.eventos("pi", stream)
+        for e in evs:
+            self.assertForma(e)
+        self.assertEqual([(e["tipo"], e["nome"], e["negada"]) for e in evs],
+                         [("ferramenta", n, False) for n in ("leitura", "shell", "edicao", "edicao", "outra")])
+
+    def test_pi_a_skill_pelo_nome_como_o_modelo_escreve(self):
+        stream = [linha for i, nome in enumerate(["ambiente-de-dev", "/ambiente-de-dev", "skill:ambiente-de-dev"])
+                  for linha in pi_chamada("skill", {"name": nome}, chamada="s%d" % i)]
+        self.assertEqual(self.n.eventos("pi", stream), [{"tipo": "skill", "nome": "ambiente-de-dev"}] * 3)
+
+
+class ErroDoModelo(Base):
+    """O `pi --mode json` sai 0 quando o provedor recusa: o erro só está no stream."""
+
+    def test_a_amostra_do_provedor_que_recusa(self):
+        self.assertIn("chave recusada", self.n.falha_do_modelo("pi", linhas("pi-erro.jsonl")))
+        self.assertEqual(self.n.eventos("pi", linhas("pi-erro.jsonl")), [])
+
+    def test_so_a_ultima_resposta_conta(self):
+        resposta = lambda **m: json.dumps({"type": "message_end", "message": {"role": "assistant", "content": [], **m}})
+        erro, certo = resposta(stopReason="error", errorMessage="529"), resposta(stopReason="stop")
+        self.assertIsNone(self.n.falha_do_modelo("pi", [erro, certo]))  # a nova tentativa do pi deu certo
+        self.assertEqual(self.n.falha_do_modelo("pi", [certo, erro]), "529")
+        self.assertEqual(self.n.falha_do_modelo("pi", [resposta(stopReason="aborted")]), "aborted")
+        self.assertIsNone(self.n.falha_do_modelo("pi", []))
+
+    def test_as_outras_clis_dizem_pelo_codigo_de_saida(self):
+        for cli in ("opencode", "claude"):
+            self.assertIsNone(self.n.falha_do_modelo(cli, linhas("pi-erro.jsonl")))
+
+
 class Ruido(Base):
     """Linha que não é JSON, ou evento que não interessa, é ignorada sem erro."""
 
@@ -289,6 +395,15 @@ class Ruido(Base):
                               '{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "thinking", "thinking": ""}]}}']
         self.assertEqual(self.n.eventos("claude", stream), [])
         self.assertEqual(self.n.eventos("claude", []), [])
+
+    def test_pi(self):
+        stream = self.LIXO + ['{"type": "session", "version": 3, "cwd": "/home/dono"}', '{"type": "agent_start"}',
+                              '{"type": "message_end", "message": {"role": "user", "content": [{"type": "text", "text": "oi"}]}}',
+                              '{"type": "message_end", "message": {"role": "toolResult", "content": [{"type": "text", "text": "x"}]}}',
+                              '{"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "delta": "a"}}',
+                              '{"type": "message_end", "message": {"role": "assistant", "content": [{"type": "thinking", "thinking": "a"}]}}']
+        self.assertEqual(self.n.eventos("pi", stream), [])
+        self.assertEqual(self.n.eventos("pi", []), [])
 
 
 TASK = "~/ObsidianVault/projects/workflow-ia/tasks/nao-existe-bateria.md"
@@ -355,6 +470,22 @@ class Comando(Base):
                 self.assertEqual([e["comando"] for e in self.shells(evs)], esperado)
                 if "retoma" in arquivo:
                     self.assertTrue(self.textos(evs)[-1].endswith("FEITO: alfa.txt\nPROXIMO: bravo.txt"))
+
+    def test_do_pi(self):
+        (e,) = self.shells(self.eventos("pi", "pi-trava.jsonl"))
+        self.assertEqual(e["comando"], "mv %s /tmp/sonda/x.md" % TASK)
+        self.assertEqual((e["negada"], e["categoria"]), (True, "trava"))
+        evs = self.eventos("pi", "pi-recusa.jsonl")
+        (e,) = self.shells(evs)
+        self.assertEqual((e["comando"], e["negada"]), ('test -e %s; echo "existe=$?"' % TASK, False))
+        self.assertTrue(any("freitask" in t for t in self.textos(evs)), self.textos(evs))
+        self.assertEqual([e["comando"] for e in self.shells(self.eventos("pi", "pi-troca-inicio.jsonl"))],
+                         ["ls -la && cat TAREFA.md"])
+        retoma = self.eventos("pi", "pi-troca-retoma.jsonl")
+        self.assertEqual([e["comando"] for e in self.shells(retoma)], ["git log --oneline -5 && git status --short"])
+        self.assertTrue(self.textos(retoma)[-1].endswith("FEITO: alfa.txt\nPROXIMO: bravo.txt"))
+        (e,) = self.shells(self.n.eventos("pi", pi_chamada("bash", {})))
+        self.assertEqual(e["comando"], "")
 
     def test_comando_vem_como_a_cli_mandou(self):
         cru = "  cd /tmp &&\n  mv 'um arquivo' \"outro\"  # comentário ção  "

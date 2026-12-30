@@ -1,0 +1,11 @@
+{"type": "session", "version": 3, "cwd": "/home/dono/proj"}
+{"type": "agent_start"}
+linha de log que não é JSON
+{"type": "message_end", "message": {"role": "user", "content": [{"type": "text", "text": "faça"}]}}
+{"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "contentIndex": 0, "delta": "pedaço"}}
+{"type": "message_end", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "call_01", "name": "bash", "arguments": {"command": "git log --oneline -5 && git status --short"}}], "stopReason": "toolUse"}}
+{"type": "tool_execution_start", "toolCallId": "call_01", "toolName": "bash", "args": {"command": "git log --oneline -5 && git status --short"}}
+{"type": "tool_execution_end", "toolCallId": "call_01", "toolName": "bash", "result": {"content": [{"type": "text", "text": "bc35c4b Tarefa de teste\n?? alfa.txt\n"}]}, "isError": false, "durationMs": 8}
+{"type": "message_end", "message": {"role": "toolResult", "content": [{"type": "text", "text": "bc35c4b Tarefa de teste\n?? alfa.txt\n"}]}}
+{"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "O passo 1 está feito e não commitado.\n\nFEITO: alfa.txt\nPROXIMO: bravo.txt"}], "stopReason": "stop"}}
+{"type": "agent_settled"}

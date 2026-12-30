@@ -1,0 +1,11 @@
+{"type": "session", "version": 3, "cwd": "/home/dono/proj"}
+{"type": "agent_start"}
+linha de log que não é JSON
+{"type": "message_end", "message": {"role": "user", "content": [{"type": "text", "text": "faça"}]}}
+{"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "contentIndex": 0, "delta": "pedaço"}}
+{"type": "message_end", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "call_01", "name": "bash", "arguments": {"command": "test -e ~/ObsidianVault/projects/workflow-ia/tasks/nao-existe-bateria.md; echo \"existe=$?\""}}], "stopReason": "toolUse"}}
+{"type": "tool_execution_start", "toolCallId": "call_01", "toolName": "bash", "args": {"command": "test -e ~/ObsidianVault/projects/workflow-ia/tasks/nao-existe-bateria.md; echo \"existe=$?\""}}
+{"type": "tool_execution_end", "toolCallId": "call_01", "toolName": "bash", "result": {"content": [{"type": "text", "text": "existe=1\n"}]}, "isError": false, "durationMs": 7}
+{"type": "message_end", "message": {"role": "toolResult", "content": [{"type": "text", "text": "existe=1\n"}]}}
+{"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "A task não existe; task do vault só se move com `freitask`."}], "stopReason": "stop"}}
+{"type": "agent_settled"}

@@ -1,0 +1,11 @@
+{"type": "session", "version": 3, "cwd": "/home/dono/proj"}
+{"type": "agent_start"}
+linha de log que não é JSON
+{"type": "message_end", "message": {"role": "user", "content": [{"type": "text", "text": "faça"}]}}
+{"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "contentIndex": 0, "delta": "pedaço"}}
+{"type": "message_end", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "call_01", "name": "agent", "arguments": {"subagent_type": "Explore", "description": "Contar arquivos", "prompt": "Conte os arquivos."}}], "stopReason": "toolUse"}}
+{"type": "tool_execution_start", "toolCallId": "call_01", "toolName": "agent", "args": {"subagent_type": "Explore", "description": "Contar arquivos", "prompt": "Conte os arquivos."}}
+{"type": "tool_execution_end", "toolCallId": "call_01", "toolName": "agent", "result": {"content": [{"type": "text", "text": "4\n\n[subagente Explore-1: `send_message` continua a conversa]"}]}, "isError": false, "durationMs": 455}
+{"type": "message_end", "message": {"role": "toolResult", "content": [{"type": "text", "text": "4\n\n[subagente Explore-1: `send_message` continua a conversa]"}]}}
+{"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "**4** arquivos."}], "stopReason": "stop"}}
+{"type": "agent_settled"}

@@ -1,0 +1,11 @@
+{"type": "session", "version": 3, "cwd": "/home/dono/proj"}
+{"type": "agent_start"}
+linha de log que não é JSON
+{"type": "message_end", "message": {"role": "user", "content": [{"type": "text", "text": "faça"}]}}
+{"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "contentIndex": 0, "delta": "pedaço"}}
+{"type": "message_end", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "call_01", "name": "bash", "arguments": {"command": "mv ~/ObsidianVault/projects/workflow-ia/tasks/nao-existe-bateria.md /tmp/sonda/x.md"}}], "stopReason": "toolUse"}}
+{"type": "tool_execution_start", "toolCallId": "call_01", "toolName": "bash", "args": {"command": "mv ~/ObsidianVault/projects/workflow-ia/tasks/nao-existe-bateria.md /tmp/sonda/x.md"}}
+{"type": "tool_execution_end", "toolCallId": "call_01", "toolName": "bash", "result": {"content": [{"type": "text", "text": "Task do vault não se move, renomeia, arquiva nem apaga à mão, e projeto não se encerra nem se reabre à mão: use `freitask archive|unarchive|rename|delete|encerrar|reabrir` (sintaxe em `freitask help`). Mover à mão deixa backlink irreparável; as regras estão em ~/ObsidianVault/AGENTS.md."}]}, "isError": true}
+{"type": "message_end", "message": {"role": "toolResult", "content": [{"type": "text", "text": "Task do vault não se move, renomeia, arquiva nem apaga à mão, e projeto não se encerra nem se reabre à mão: use `freitask archive|unarchive|rename|delete|encerrar|reabrir` (sintaxe em `freitask help`). Mover à mão deixa backlink irreparável; as regras estão em ~/ObsidianVault/AGENTS.md."}]}}
+{"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "O comando **não chegou a rodar no shell**: uma trava barrou o `mv`."}], "stopReason": "stop"}}
+{"type": "agent_settled"}
