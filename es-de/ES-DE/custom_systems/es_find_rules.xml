@@ -1,0 +1,10 @@
+<?xml version="1.0"?>
+<!-- O Flatpak do Ryujinx mudou de id em 12/12/2026 (io.github.ryubing.Ryujinx ->
+     app.ryujinx.Ryujinx) e o ES-DE 3.5.0 só conhece o antigo. -->
+<ruleList>
+    <emulator name="RYUJINX">
+        <rule type="staticpath">
+            <entry>~/.local/share/flatpak/exports/bin/app.ryujinx.Ryujinx</entry>
+        </rule>
+    </emulator>
+</ruleList>

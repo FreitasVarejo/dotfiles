@@ -1,0 +1,8 @@
+{
+  "url": "https://romm.example.com",
+  "roms": "~/ROMs",
+  "switch": "~/Jogos/switch1",
+  "wii": "~/Jogos/wii",
+  "saves_gamecube": ["TSTE00"],
+  "saves_switch": ["01FFFFFFFFFFE000"]
+}
