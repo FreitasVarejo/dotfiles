@@ -47,14 +47,6 @@ tira a `foto` ali e a grava no fim, e o que mudou no meio segue cobrado. Impress
 rastreada).
 Mudança comitada sai da trava e da lista: a rede para ela é o pre-commit do repo.
 Bloqueia uma vez: com `stop_hook_active`, o turno já é a continuação pedida.
-
-Edit e Write declaram o arquivo; o Bash só o deduz. O que outra sessão declarou
-durante um Bash desta, e ainda está na lista dela, não entra na desta, a não ser
-que esta o tenha declarado alguma vez. Para isso a foto leva `desde`, a hora de
-antes do `git status`. Isso vale enquanto a outra ainda terá um Stop: se ela morreu
-ou encerrou o turno depois de declarar, o arquivo volta para esta, e só o carimbo o
-livra. Cada Stop desta pergunta de novo. Escapam a outra que morre depois do último
-Stop desta e a interrompida (Esc não tem Stop) que fica aberta e parada.
 """
 
 import hashlib
@@ -64,7 +56,6 @@ import json
 import os
 import stat
 import sys
-import time
 
 
 def load_sibling(name):
@@ -163,10 +154,8 @@ def named_repos(command, cwd):
     que ele ainda vai criar. Leitura que falhe não nomeia nada: a foto do cwd sai do mesmo jeito."""
     try:
         folders, worktrees = named_paths(command, cwd)
-        # A pasta do `worktree add` que já é worktree tem o que fotografar: ele falha, ou a recria.
-        there = {w for w in worktrees if toques.repo_root(w) == w}
-        roots = {r for r in map(toques.repo_root, folders | there) if toques.opted_in(r)}
-        return roots, sorted(worktrees - there)
+        roots = {r for r in map(toques.repo_root, folders) if toques.opted_in(r)}
+        return roots, sorted(w for w in worktrees if toques.repo_root(w) != w)
     except Exception:
         return set(), []
 
@@ -191,32 +180,15 @@ def snapshot_path(session_id, tool_use_id):
 def mark(data):
     tool, tool_input = data.get("tool_name"), data.get("tool_input") or {}
     if tool == "Bash":
-        return snapshot_since(data)
+        return snapshot(data)
     if tool not in FILE_TOOLS:
         return
     target = tool_input.get("file_path") or tool_input.get("notebook_path")
     root = toques.repo_root(target) if target else None
     if toques.opted_in(root):
-        rel = os.path.relpath(os.path.realpath(os.path.expanduser(target)), root)
-        toques.add(data["session_id"], root, {rel})
-        toques.declare(data["session_id"], root, rel)
+        toques.add(data["session_id"], root, {os.path.relpath(os.path.realpath(os.path.expanduser(target)), root)})
     elif root:
         toques.note_root(data["session_id"], root)
-
-
-def snapshot_since(data):
-    """A foto, mais o `desde`: a hora lida antes do `git status` dela."""
-    since = time.time_ns()
-    snapshot(data)
-    path = snapshot_path(data["session_id"], data.get("tool_use_id"))
-    try:
-        with open(path) as fh:
-            snap = json.load(fh)
-    except (OSError, ValueError):
-        return  # não havia repo a fotografar
-    snap["desde"] = since
-    with open(path, "w") as fh:
-        json.dump(snap, fh)
 
 
 def snapshot(data):
@@ -291,13 +263,6 @@ def settle(session_id, path, at_stop=False, live=()):
         # Sujou durante o comando, ou já estava sujo e mudou de mtime ou de
         # existência: apagar e mover não deixam mtime, mas deixam de existir.
         touched = {rel for rel in now if rel not in before or mtime(root, rel) != before[rel]}
-        # A worktree nova dentro do repo aparece nele como uma pasta suja, mas é outro repo.
-        touched -= {rel for rel in touched if os.path.join(root, rel).rstrip("/") in snap.get("novas", ())}
-        # Foto sem `desde` (tirada antes de ele existir) não tira nada.
-        if "desde" in snap:
-            theirs = touched & toques.declared_by_others(session_id, root, snap["desde"])
-            toques.cede(session_id, root, theirs)
-            touched -= theirs
         toques.add(session_id, root, touched)
 
 
@@ -346,10 +311,8 @@ def unverified(session_id, tidy):
     Com `tidy` (o Stop), o que foi comitado ou desfeito sai da lista; sem, só lê.
     """
     pending = {}
-    lists = dict(toques.session_lists(session_id))
-    for root in dict.fromkeys([*lists, *toques.ceded_roots(session_id)]):
-        rels, back = lists.get(root, set()), toques.unanswered(session_id, root)
-        if not (rels or back) or not toques.opted_in(root):
+    for root, rels in toques.session_lists(session_id):
+        if not rels or not toques.opted_in(root):
             continue
         now = toques.dirty(root)
         if now is None:
@@ -359,9 +322,6 @@ def unverified(session_id, tidy):
             # Comitado ou desfeito: sai da lista, e quem sujar o arquivo depois não
             # cai na conta desta sessão.
             toques.discard(session_id, root, rels, still)
-        if tidy:
-            toques.trim_ceded(session_id, root, now)
-        still |= back & now
         stamp = read_stamp(root)
         left = sorted(rel for rel in still if stamp.get(rel) != fingerprint(root, rel))
         if left:
@@ -388,7 +348,7 @@ def stop(data):
         return
     pending = unverified(session_id, tidy=True)
     if not pending or data.get("stop_hook_active"):
-        return toques.ended(session_id)
+        return
     reason = (
         "Esta sessão mudou código sem verificação em: " + ", ".join(pending) + ". "
         "Antes de encerrar, rode a skill `verificar` (/verificar): ela roda os portões "

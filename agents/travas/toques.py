@@ -6,20 +6,13 @@ para as travas e a skill `fechar` não terem cada uma a sua leitura. Carregam: `
 Cada um por caminho (SourceFileLoader) e nunca por `import`: o `python3 -I` com que o hook roda tira a
 pasta do script do `sys.path`.
 
-Os formatos, todos por sessão (o id passa por `safe`):
+Dois formatos, os dois por sessão (o id passa por `safe`):
 
 - `verif-<sessão>-<hash da raiz>`, uma lista por repo: a raiz na primeira linha, `# toques v2` na
   segunda e depois um caminho relativo à raiz por linha, em ordem. Regravada inteira (tmp + replace),
   sob o `lock-<sessão>`. Quem grava é a `verificacao-no-stop`. Repo que não optou (sem
   `docs/agents/verificacao.md`) fica só com a raiz. Arquivo sem a segunda linha é do formato antigo
   (antes da ADR 0037) e vale como lista vazia.
-- `declarados-<sessão>-<hash da raiz>`: uma linha `<time_ns>\t<caminho relativo à raiz>` por Edit ou
-  Write em repo que optou, em append. Nunca se apara: "declarou alguma vez" sobrevive ao commit. Quem
-  grava é a `verificacao-no-stop`, e é o que separa as sessões no mesmo repo (`declared_by_others`).
-- `cedidos-<sessão>-<hash da raiz>`: no formato da lista, o que um Bash desta sujou e outra declarou. Fica
-  com a outra enquanto ela ainda terá um Stop, o que se lê de novo a cada vez (`unanswered`), de dois
-  arquivos dela: `processo-<sessão>`, com `<pid> <início>` do processo que declarou por último, e
-  `encerrou-<sessão>`, com o time_ns do último Stop que a deixou parar. Na dúvida, o arquivo é das duas.
 - `toques-vault-<sessão>`: uma linha `arquivo <caminho no vault>` ou `task <id>` por coisa escrita no
   vault. Só cresce, em append, e quem lê tira a repetição. Quem grava é a `doctor-no-stop`.
 
@@ -33,12 +26,10 @@ import os
 import re
 import subprocess
 import tempfile
-import time
 
 ADAPTER = os.path.join("docs", "agents", "verificacao.md")
 # Segunda linha da lista.
 LIST_TAG = "# toques v2"
-SHELLS = {"sh", "bash", "dash", "zsh", "fish"}
 
 
 def runtime_dir():
@@ -105,12 +96,8 @@ def dirty(root):
     return None if entries is None else {os.fsdecode(e[3:]) for e in entries}
 
 
-def root_key(root):
-    return hashlib.sha1(root.encode()).hexdigest()[:16]
-
-
 def list_path(session_id, root):
-    return runtime_file("verif", session_id, root_key(root))
+    return runtime_file("verif", session_id, hashlib.sha1(root.encode()).hexdigest()[:16])
 
 
 def list_lines(path):
@@ -199,150 +186,7 @@ def touched_files(session_id, root, lists=None):
         return None
     if lists is None:
         lists = dict(session_lists(session_id))
-    return lists.get(root, set()) | unanswered(session_id, root)
-
-
-def declarations_path(session_id, root):
-    return runtime_file("declarados", session_id, root_key(root))
-
-
-def declare(session_id, root, rel):
-    """Anota que a sessão disse, por Edit ou Write, que vai escrever `rel`."""
-    os.makedirs(runtime_dir(), exist_ok=True)
-    # Uma escrita só, em modo append: chamadas paralelas não se misturam.
-    with open(declarations_path(session_id, root), "a", encoding="utf-8", errors="surrogateescape") as fh:
-        fh.write("%d\t%s\n" % (time.time_ns(), rel))
-    process, path = owner_process(), runtime_file("processo", session_id)
-    if list_lines(path)[0] != process:
-        put(path, process)
-
-
-def read_declarations(path):
-    """`(time_ns, caminho)` de cada declaração; arquivo ilegível ou linha torta não declara nada."""
-    for line in list_lines(path):
-        when, tab, rel = line.partition("\t")
-        if tab and when.isdigit():
-            yield int(when), rel
-
-
-def owner_process():
-    """`<pid> <início>` do processo da conversa que chamou o hook: o primeiro acima deste que não é shell nem o
-    `adaptador.py` do OpenCode e do pi, que acabam com a chamada. O início separa o processo de outro que herde o
-    pid. "" sem `/proc`."""
-    pid = os.getppid()
-    while pid > 1:
-        name, parent, started = process_stat(pid)
-        if not started:
-            return ""
-        try:
-            with open("/proc/%d/cmdline" % pid, "rb") as fh:
-                adapter = any(os.path.basename(word) == b"adaptador.py" for word in fh.read().split(b"\0"))
-        except OSError:
-            return ""
-        if name not in SHELLS and not adapter:
-            return "%d %s" % (pid, started)
-        pid = parent
-    return ""
-
-
-def process_stat(pid):
-    """`(nome, pid do pai, início)` de um processo; o início é "" quando ele não existe ou já acabou (zumbi)."""
-    try:
-        with open("/proc/%d/stat" % pid, encoding="utf-8", errors="replace") as fh:
-            text = fh.read()
-    except OSError:
-        return "", 0, ""
-    # O nome vem entre parênteses e pode ter espaço e parêntese.
-    fields = text[text.rindex(")") + 2:].split()
-    return text[text.index("(") + 1:text.rindex(")")], int(fields[1]), "" if fields[0] in "ZX" else fields[19]
-
-
-def put(path, text):
-    """Grava inteiro: quem lê ao mesmo tempo vê o antigo ou o novo."""
-    tmp = os.path.join(os.path.dirname(path), "tmp-%d-%s" % (os.getpid(), os.path.basename(path)))
-    with open(tmp, "w") as fh:
-        fh.write(text)
-    os.replace(tmp, path)
-
-
-def ended(session_id):
-    """Anota que a conversa encerrou o turno: pelo que declarou até aqui, ela não terá outro Stop."""
-    if session_files("declarados", session_id):
-        put(runtime_file("encerrou", session_id), str(time.time_ns()))
-
-
-def will_stop_since(session_id):
-    """A hora (time_ns) a partir da qual o que a conversa declarou ainda terá um Stop dela: a do último turno
-    encerrado, ou 0. None se o processo dela morreu, ou se não dá para saber."""
-    pid, _, started = list_lines(runtime_file("processo", session_id))[0].partition(" ")
-    if not pid.isdigit() or not started or process_stat(int(pid))[2] != started:
-        return None
-    when = list_lines(runtime_file("encerrou", session_id))[0]
-    return int(when) if when.isdigit() else 0
-
-
-def others_declared(session_id, root):
-    """`(sessão, {caminho: hora da última declaração})` de cada outra conversa, só com o que ainda está na lista
-    dela em `root`."""
-    start, end = "declarados-", "-" + root_key(root)
-    try:
-        names = os.listdir(runtime_dir())
-    except OSError:
-        return
-    for name in names:
-        other = name[len(start):-len(end)]
-        if not (name.startswith(start) and name.endswith(end)) or other == safe(session_id):
-            continue
-        listed = read_list(list_path(other, root))[1]
-        last = {}
-        for when, rel in read_declarations(os.path.join(runtime_dir(), name)):
-            if rel in listed:
-                last[rel] = max(when, last.get(rel, 0))
-        yield other, last
-
-
-def declared_by_others(session_id, root, since):
-    """Os caminhos de `root` que outra conversa declarou de `since` (time_ns) em diante e que ainda estão na lista
-    dela. O que esta declarou alguma vez não entra."""
-    theirs = {rel for _, last in others_declared(session_id, root) for rel, when in last.items() if when >= since}
-    return theirs - {rel for _, rel in read_declarations(declarations_path(session_id, root))}
-
-
-def ceded_path(session_id, root):
-    return runtime_file("cedidos", session_id, root_key(root))
-
-
-def cede(session_id, root, rels):
-    """Deixa com a outra conversa o que um Bash desta sujou e ela declarou, enquanto ela responder por ele."""
-    if rels:
-        path = ceded_path(session_id, root)
-        with session_lock(session_id):
-            write_list(path, root, read_list(path)[1] | rels)
-
-
-def trim_ceded(session_id, root, still):
-    """Tira dos cedidos o que saiu do sujo (`still` é o que ficou)."""
-    path = ceded_path(session_id, root)
-    with session_lock(session_id):
-        rels = read_list(path)[1]
-        if rels - still:
-            write_list(path, root, rels & still)
-
-
-def ceded_roots(session_id):
-    return [root for root, rels in map(read_list, session_files("cedidos", session_id)) if root and rels]
-
-
-def unanswered(session_id, root):
-    """O que esta cedeu em `root` e nenhuma outra conversa ainda vai cobrar: volta a ser desta."""
-    rels = read_list(ceded_path(session_id, root))[1]
-    if not rels:
-        return rels
-    for other, last in others_declared(session_id, root):
-        since = will_stop_since(other)
-        if since is not None:
-            rels -= {rel for rel, when in last.items() if when > since}
-    return rels
+    return lists.get(root, set())
 
 
 def add_vault_toques(session_id, lines):
