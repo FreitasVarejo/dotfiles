@@ -186,7 +186,8 @@ the repo declares; whatever the machine added stays.
   `~/dotfiles/agents/bateria/bateria --help` has the syntax and where it writes; `normaliza.py` turns
   each CLI's stream into common events and `cenarios.py` holds the scenarios. Never in `precommit.sh`
   or a `check.sh`; its tests (`~/dotfiles/agents/tests/test_bateria_runner.py` and its sibling) use
-  recorded samples and fake CLIs.
+  recorded samples and fake CLIs. The layer without a model compares what a CLI loads with what the
+  repo declares: `~/dotfiles/agents/tests/test_opencode_carga.py` (subagents) and `test_pi_carga.py`.
 - Skills policy (ADRs 0004, 0006, 0010, 0017 and 0041, all in `supersedidas/`): third-party skills are vendored
   copies with `metadata.upstream` / `upstream-commit` in the frontmatter — never `npx`,
   marketplace plugin or submodule. A skill is global only when it was really used in two

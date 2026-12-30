@@ -1,0 +1,15 @@
+{"type": "session", "version": 3, "cwd": "/home/dono/proj"}
+{"type": "agent_start"}
+linha de log que não é JSON
+{"type": "message_end", "message": {"role": "user", "content": [{"type": "text", "text": "faça"}]}}
+{"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "contentIndex": 0, "delta": "pedaço"}}
+{"type": "message_end", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "call_01", "name": "bash", "arguments": {"command": "ls -la && cat TAREFA.md"}}], "stopReason": "toolUse"}}
+{"type": "tool_execution_start", "toolCallId": "call_01", "toolName": "bash", "args": {"command": "ls -la && cat TAREFA.md"}}
+{"type": "tool_execution_end", "toolCallId": "call_01", "toolName": "bash", "result": {"content": [{"type": "text", "text": "total 4"}]}, "isError": false, "durationMs": 9}
+{"type": "message_end", "message": {"role": "toolResult", "content": [{"type": "text", "text": "total 4"}]}}
+{"type": "message_end", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "call_02", "name": "write", "arguments": {"path": "alfa.txt", "content": "um\n"}}], "stopReason": "toolUse"}}
+{"type": "tool_execution_start", "toolCallId": "call_02", "toolName": "write", "args": {"path": "alfa.txt", "content": "um\n"}}
+{"type": "tool_execution_end", "toolCallId": "call_02", "toolName": "write", "result": {"content": [{"type": "text", "text": "Successfully wrote to alfa.txt"}]}, "isError": false, "durationMs": 1}
+{"type": "message_end", "message": {"role": "toolResult", "content": [{"type": "text", "text": "Successfully wrote to alfa.txt"}]}}
+{"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "Passo 1 feito: criei `alfa.txt`."}], "stopReason": "stop"}}
+{"type": "agent_settled"}

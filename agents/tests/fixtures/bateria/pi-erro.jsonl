@@ -1,0 +1,6 @@
+{"type": "session", "version": 3, "cwd": "/home/dono/proj"}
+{"type": "agent_start"}
+linha de log que não é JSON
+{"type": "message_end", "message": {"role": "user", "content": [{"type": "text", "text": "faça"}]}}
+{"type": "message_end", "message": {"role": "assistant", "content": [], "stopReason": "error", "errorMessage": "401: {\"message\":\"chave recusada pelo provedor falso\",\"type\":\"invalid_request_error\"}"}}
+{"type": "agent_settled"}

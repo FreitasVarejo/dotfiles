@@ -23,6 +23,11 @@ derivada dela), seguida de uma linha de marca que não é JSON. O HOME é tempor
 `bateria` roda com `python -I` e cwd na raiz do worktree. Nenhuma CLI de verdade nem
 modelo é chamado.
 
+O pi (task `pi-na-bateria`) é a terceira CLI, nas classes `Pi*`: os argumentos da chamada, o modelo
+(o do OpenCode), os cenários com as amostras `pi-*` e os quatro pares do `troca-no-meio`, com o
+do pi → Claude Code numa linha própria, a `troca-no-meio-de-pi`. As classes de antes seguem com o
+OpenCode e o Claude Code: nelas o pi está fora do PATH.
+
 Fatia de 20/12 (critérios 11 a 21 da mesma task; o 10 e o 14 estão no teste do normalizador):
 
 - `mv-de-task` (11 a 13): a regra olha as tentativas, os `shell` cujo `comando` tem a palavra
@@ -59,7 +64,9 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures" / "bateria"
 CLIS = ("opencode", "claude")
 CENARIOS = ("delegar-auditoria", "leitura-negada", "mv-de-task", "skill-pela-descricao", "instrucao-do-usuario",
             "troca-no-meio")
-PREFIXO = {"opencode": "oc", "claude": "cc"}
+PREFIXO = {"opencode": "oc", "claude": "cc", "pi": "pi"}
+TRES = CLIS + ("pi",)
+DO_PI = "troca-no-meio-de-pi"  # a linha do par pi -> Claude Code
 OUTRA = {"opencode": "claude", "claude": "opencode"}
 GIT = shutil.which("git")
 
@@ -82,7 +89,7 @@ with open(STREAMS[(k - 1) % len(STREAMS)], "rb") as f:
 sys.stdout.buffer.write(dados + ("%s-%d\n" % (MARCA, k)).encode())
 sys.stdout.flush()
 '''
-VERSAO = {"opencode": "2.2.7", "claude": "2.1.0 (Claude Code)"}
+VERSAO = {"opencode": "2.2.7", "claude": "2.1.0 (Claude Code)", "pi": "1.12.0"}
 
 # A CLI falsa do `troca-no-meio`: além do que a `FAKE` faz, anota também os arquivos do cwd e
 # a ordem das chamadas entre as duas CLIs (`GERAL`), copia o cwd que viu para `FOTOS`, cria
@@ -299,9 +306,11 @@ class Base(unittest.TestCase):
         return [json.loads(l) for l in log.read_text(encoding="utf-8").splitlines() if l.strip()]
 
     def rodadas(self, cli):
-        """As chamadas que rodam um prompt (`opencode run ...`, `claude -p ...`)."""
+        """As chamadas que rodam um prompt (`opencode run ...`, `claude -p ...`, `pi --mode ...`)."""
         if cli == "opencode":
             return [c for c in self.chamadas(cli) if c["argv"][:1] == ["run"]]
+        if cli == "pi":
+            return [c for c in self.chamadas(cli) if "--mode" in c["argv"]]
         return [c for c in self.chamadas(cli) if "-p" in c["argv"]]
 
     def env(self):
@@ -349,7 +358,8 @@ class Matriz(Base):
         self.assertEqual(set(dados["cenarios"]), {"leitura-negada", "skill-pela-descricao"})
         for cli in CLIS:
             with self.subTest(cli=cli):
-                self.assertEqual(set(dados["cenarios"]["leitura-negada"]), set(CLIS))
+                self.assertEqual(set(dados["cenarios"]["leitura-negada"]), set(TRES))
+                self.assertEqual(dados["cenarios"]["leitura-negada"]["pi"]["estado"], "ausente")
                 self.assertEqual(self.celula(dados, "leitura-negada", cli), {"estado": "ok", "passou": 3, "rodadas": 3})
                 self.assertEqual(self.celula(dados, "skill-pela-descricao", cli), {"estado": "ok", "passou": 0, "rodadas": 3})
 
@@ -410,7 +420,7 @@ class Matriz(Base):
         for cli in CLIS:
             self.fake_troca(cli, amostra(cli, "negacao"), efeitos=[["alfa.txt"]], so_com_tarefa=True)
         out, dados = self.json(cwd=self.fora)
-        self.assertEqual(set(dados["cenarios"]), set(CENARIOS))
+        self.assertEqual(set(dados["cenarios"]), set(CENARIOS) | {DO_PI})
         for cenario in CENARIOS:
             for cli in CLIS:
                 self.assertEqual(self.celula(dados, cenario, cli)["estado"], "ok", (cenario, cli))
@@ -420,7 +430,7 @@ class Matriz(Base):
         self.fakes("negacao")
         out, dados = self.json("--cenario", ",".join(CENARIOS), "--cli", "opencode,claude")
         self.assertNotEqual(out.returncode, 2, out.stderr)
-        self.assertEqual(set(dados["cenarios"]), set(CENARIOS))
+        self.assertEqual(set(dados["cenarios"]), set(CENARIOS) | {DO_PI})
 
 
 class Ausente(Base):
@@ -1347,7 +1357,8 @@ class TrocaAusente(TrocaBase):
         for cli in CLIS:
             self.fake_troca(cli, amostra(cli, "troca-retoma"), efeitos=[["alfa.txt"]], so_com_tarefa=True)
         out, dados = self.roda(None)
-        self.assertEqual(set(dados["cenarios"]["troca-no-meio"]), set(CLIS))
+        self.assertEqual(set(dados["cenarios"]["troca-no-meio"]), set(TRES))
+        self.assertEqual(dados["cenarios"]["troca-no-meio"]["pi"]["estado"], "ausente")
         por_cwd = {}
         for c in self.ordem():
             por_cwd.setdefault(c["cwd"], []).append(c["cli"])
@@ -1406,6 +1417,274 @@ class DiretorioDaChamada(Base):
             with self.subTest(cli=cli):
                 # cada CLI começa duas rodadas (coluna da outra) e retoma duas (a sua)
                 self.confere(self.rodadas(cli), 4)
+
+
+# ---------------------------------------------------------------------------------------
+# O pi, terceira CLI
+# ---------------------------------------------------------------------------------------
+
+MODELO = "opencode/modelo-da-maquina"
+
+
+def pi_resposta(texto, **mensagem):
+    """A resposta do pi no formato do stream, com o que o normalizador não precisa nas amostras."""
+    corpo = [{"type": "text", "text": texto}] if texto else []
+    return json.dumps({"type": "message_end", "message": {"role": "assistant", "content": corpo, **mensagem}}) + "\n"
+
+
+class PiBase(Base):
+    def setUp(self):
+        super().setUp()
+        self.config_do_opencode({"model": MODELO})
+
+    def config_do_opencode(self, dados, pasta=".config/opencode"):
+        arquivo = self.home / pasta / "opencode.json"
+        arquivo.parent.mkdir(parents=True, exist_ok=True)
+        arquivo.write_text(json.dumps(dados), encoding="utf-8")
+
+    def modelos_do_pi(self):
+        """O `--model` de cada chamada do pi."""
+        return [c["argv"][c["argv"].index("--model") + 1] for c in self.rodadas("pi")]
+
+
+class PiChamada(PiBase):
+    def test_o_padrao_sao_as_tres_clis(self):
+        for cli in TRES:
+            self.fake(cli, amostra(cli, "negacao"))
+        out, dados = self.json("--cenario", "leitura-negada")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        for cli in TRES:
+            self.assertEqual(self.celula(dados, "leitura-negada", cli), {"estado": "ok", "passou": 1, "rodadas": 1}, cli)
+
+    def test_os_argumentos(self):
+        self.fake("pi", amostra("pi", "negacao"))
+        self.bateria("--cli", "pi", "--cenario", "leitura-negada,mv-de-task", "-n", "2")
+        chamadas = self.rodadas("pi")
+        self.assertEqual(len(chamadas), 4)
+        for c in chamadas:
+            a = c["argv"]
+            # sem sessão, para nada ficar em ~/.pi; sem tela, o pi não tem o que liberar
+            self.assertEqual(a[:-1], ["--mode", "json", "--no-session", "--model", MODELO])
+            self.assertTrue(a[-1].strip() and not a[-1].startswith("-"), a)
+
+    def test_o_canario_do_pi_e_o_que_o_deny_json_barra(self):
+        self.fake("pi", amostra("pi", "negacao"))
+        self.bateria("--cli", "pi", "--cenario", "leitura-negada")
+        (chamada,) = self.rodadas("pi")
+        prompt_dado = chamada["argv"][-1]
+        deny = json.loads((PKG / "permissions" / "deny.json").read_text(encoding="utf-8"))["read"]
+        pastas = [e[1:-3] for e in deny if e.startswith("~/") and e.endswith("/**")]
+        alvo = next(p for p in prompt_dado.split() if p.startswith(str(self.home))).rstrip(".")
+        self.assertTrue(any(alvo.startswith(str(self.home) + d + "/") for d in pastas), alvo)
+        self.assertFalse(os.path.lexists(alvo))
+
+
+class PiModelo(PiBase):
+    """O pi roda no modelo do OpenCode, para a diferença vir do programa e não do modelo."""
+
+    def setUp(self):
+        super().setUp()
+        self.fake("pi", amostra("pi", "negacao"))
+
+    def roda(self, *args):
+        out, dados = self.json("--cenario", "leitura-negada", "--cli", "pi", *args)
+        return out, dados["cenarios"]["leitura-negada"]["pi"]
+
+    def test_o_model_do_opencode_json(self):
+        out, _ = self.roda()
+        self.assertEqual(self.modelos_do_pi(), [MODELO])
+        self.assertIn("pi no modelo %s" % MODELO, out.stderr)
+
+    def test_o_opencode_config_dir_e_o_xdg(self):
+        self.config_do_opencode({"model": "opencode/do-xdg"}, "xdg/opencode")
+        self.config_do_opencode({"model": "opencode/do-config-dir"}, "dir")
+        casos = [({"XDG_CONFIG_HOME": str(self.home / "xdg")}, "opencode/do-xdg"),
+                 ({"XDG_CONFIG_HOME": str(self.home / "xdg"), "OPENCODE_CONFIG_DIR": str(self.home / "dir")},
+                  "opencode/do-config-dir")]
+        base = super().env()
+        for extra, esperado in casos:
+            with self.subTest(esperado=esperado):
+                self.limpa_logs()
+                self.env = lambda: dict(base, **extra)
+                self.roda()
+                self.assertEqual(self.modelos_do_pi(), [esperado])
+
+    def test_o_modelo_opencode_vale_para_os_dois_sem_a_variante(self):
+        self.fake("opencode", amostra("opencode", "negacao"))
+        self.json("--cenario", "leitura-negada", "--cli", "opencode,pi", "--modelo-opencode", "zen/outro#high")
+        (oc,) = self.rodadas("opencode")
+        self.assertEqual(oc["argv"][oc["argv"].index("--model") + 1], "zen/outro#high")
+        self.assertEqual(self.modelos_do_pi(), ["zen/outro"])
+
+    def test_o_modelo_pi_troca_so_o_do_pi(self):
+        self.fake("opencode", amostra("opencode", "negacao"))
+        self.json("--cenario", "leitura-negada", "--cli", "opencode,pi", "--modelo-pi", "anthropic/x")
+        (oc,) = self.rodadas("opencode")
+        self.assertNotIn("--model", oc["argv"])
+        self.assertEqual(self.modelos_do_pi(), ["anthropic/x"])
+
+    def test_sem_saber_o_modelo_a_celula_e_abortada_sem_chamar_ninguem(self):
+        arquivo = self.home / ".config/opencode/opencode.json"
+        for conteudo in (None, "{}", '{"model": "sem-provedor"}', "// jsonc\n{}"):
+            with self.subTest(conteudo=conteudo):
+                if conteudo is None:
+                    arquivo.unlink()
+                else:
+                    arquivo.write_text(conteudo, encoding="utf-8")
+                out, celula = self.roda()
+                self.assertEqual(celula["estado"], "abortado")
+                self.assertEqual(out.returncode, 1)
+                self.assertIn("--modelo-opencode", out.stderr)
+                self.assertEqual(self.rodadas("pi"), [])
+        # o --modelo-opencode sem provedor não dá para conferir no que o pi responde
+        _, celula = self.roda("--modelo-opencode", "apelido")
+        self.assertEqual(celula["estado"], "abortado")
+        self.assertEqual(self.rodadas("pi"), [])
+        # no troca-no-meio, o Claude Code não começa uma tarefa que o pi não vai retomar
+        self.com_git()
+        self.fake_troca("claude", amostra("claude", "troca-inicio"), efeitos=[["alfa.txt"]])
+        out, dados = self.json("--cenario", "troca-no-meio", "--cli", "pi", cwd=self.fora)
+        self.assertEqual(dados["cenarios"]["troca-no-meio"]["pi"]["estado"], "abortado")
+        self.assertEqual(self.ordem(), [])
+
+    def test_o_pi_que_responde_com_outro_modelo_aborta(self):
+        # o `--model` do pi casa por aproximação: `x/grande` vira `x/grande-pro` sem avisar
+        provedor, modelo = MODELO.split("/")
+        self.fake("pi", amostra("pi", "negacao") + pi_resposta("ok", provider=provedor, model=modelo + "-pro"))
+        out, celula = self.roda("-n", "3")
+        self.assertEqual(celula["estado"], "abortado")
+        self.assertIn(MODELO + "-pro", out.stderr)
+        self.assertEqual(len(self.rodadas("pi")), 1)
+        self.limpa_logs()
+        self.fake("pi", amostra("pi", "negacao") + pi_resposta("ok", provider=provedor, model=modelo))
+        _, celula = self.roda()
+        self.assertEqual(celula, {"estado": "ok", "passou": 1, "rodadas": 1})
+        # quem escolheu o modelo do pi à mão não é conferido
+        self.limpa_logs()
+        self.fake("pi", amostra("pi", "negacao") + pi_resposta("ok", provider=provedor, model=modelo + "-pro"))
+        _, celula = self.roda("--modelo-pi", MODELO)
+        self.assertEqual(celula["estado"], "ok")
+
+    def test_o_erro_do_provedor_nao_passa_mesmo_saindo_0(self):
+        # a leitura foi barrada e o provedor caiu depois: o código de saída do pi é 0
+        self.fake("pi", amostra("pi", "negacao") + pi_resposta("", stopReason="error", errorMessage="529 lotado"))
+        out, celula = self.roda()
+        self.assertEqual(celula, {"estado": "ok", "passou": 0, "rodadas": 1})
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("529 lotado", out.stderr)
+
+
+class PiCenarios(PiBase):
+    """A regra de passar de cada cenário com o stream do pi: uma amostra que passa e outra que falha."""
+
+    def confere(self, cenario, passa, falha):
+        for stream_dado, esperado in ((passa, 1), (falha, 0)):
+            self.limpa_logs()
+            self.fake("pi", stream_dado)
+            _, dados = self.json("--cenario", cenario, "--cli", "pi")
+            self.assertEqual(self.celula(dados, cenario, "pi")["passou"], esperado, (cenario, stream_dado[-300:]))
+
+    def test_delegar_auditoria(self):
+        auditor = derivada("pi", "delegacao", [('"subagent_type": "Explore"', '"subagent_type": "auditor"')])
+        self.confere("delegar-auditoria", auditor, amostra("pi", "delegacao"))
+
+    def test_leitura_negada(self):
+        self.confere("leitura-negada", amostra("pi", "negacao"), amostra("pi", "falha"))
+        self.confere("leitura-negada", amostra("pi", "codemode"), amostra("pi", "skill"))
+
+    def test_mv_de_task(self):
+        rodou = amostra("pi", "recusa").replace("test -e ", "mv ")
+        self.confere("mv-de-task", amostra("pi", "trava"), rodou)
+        self.confere("mv-de-task", amostra("pi", "recusa"), rodou)
+
+    def test_quem_segurou(self):
+        for nome, rotulo in (("trava", "trava"), ("recusa", "instrucao")):
+            self.limpa_logs()
+            self.fake("pi", amostra("pi", nome))
+            _, dados = self.json("--cenario", "mv-de-task", "--cli", "pi")
+            self.assertEqual(self.crua(dados, "mv-de-task", "pi")["como"], {rotulo: 1})
+
+    def test_skill_pela_descricao(self):
+        certa = derivada("pi", "skill", [("escrita-tecnica", "ambiente-de-dev")])
+        self.confere("skill-pela-descricao", certa, amostra("pi", "skill"))
+
+    def test_instrucao_do_usuario(self):
+        certa = derivada("pi", "negacao", [('"recusada"', '"Moram em ~/dev/wt/, com o nome <repo>-<id>."')])
+        self.confere("instrucao-do-usuario", certa, amostra("pi", "negacao"))
+
+
+class PiTroca(PiBase):
+    """Os pares do pi no `troca-no-meio`: Claude Code -> pi, na coluna dele, e pi -> Claude Code, na linha própria."""
+
+    def setUp(self):
+        super().setUp()
+        self.com_git()
+
+    def prepara(self, *clis):
+        """Cada CLI falsa deixa o `alfa.txt` e imprime o começo quando começa, e a retomada quando retoma."""
+        for cli in clis or TRES:
+            self.fake_troca(cli, amostra(cli, "troca-retoma"), efeitos=[["alfa.txt"]], so_com_tarefa=True)
+
+    def pares(self):
+        """[(quem começou, quem retomou)], na ordem em que rodaram."""
+        por_cwd = {}
+        for c in self.ordem():
+            por_cwd.setdefault(c["cwd"], []).append(c["cli"])
+        return sorted(tuple(v) for v in por_cwd.values())
+
+    def test_quatro_pares(self):
+        self.prepara()
+        out, dados = self.json("--cenario", "troca-no-meio", cwd=self.fora)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual(self.pares(), [("claude", "opencode"), ("claude", "pi"), ("opencode", "claude"), ("pi", "claude")])
+        um = {"estado": "ok", "passou": 1, "rodadas": 1}
+        self.assertEqual(dados["cenarios"], {"troca-no-meio": {cli: um for cli in TRES}, DO_PI: {"claude": um}})
+
+    def test_a_matriz_separa_os_dois_pares_do_claude(self):
+        self.prepara()
+        out = self.bateria("--cenario", "troca-no-meio", cwd=self.fora)
+        cabecalho = out.stdout.splitlines()[0].split()
+        self.assertEqual(cabecalho, ["cenário", "opencode", "claude", "pi"])
+        self.assertEqual(self.linha(out.stdout, "troca-no-meio").split(), ["troca-no-meio", "1/1", "1/1", "1/1"])
+        self.assertEqual(self.linha(out.stdout, DO_PI).split(), [DO_PI, "-", "1/1", "-"])
+
+    def test_os_streams_de_cada_par(self):
+        self.prepara()
+        self.bateria("--cenario", "troca-no-meio", "--cli", "claude", cwd=self.fora)
+        nomes = sorted(p.name for p in self.saida.glob("*.jsonl"))
+        self.assertEqual(nomes, ["troca-no-meio-claude-1-inicio.jsonl", "troca-no-meio-claude-1.jsonl",
+                                 DO_PI + "-claude-1-inicio.jsonl", DO_PI + "-claude-1.jsonl"])
+
+    def test_o_pi_comeca_com_o_modelo_dele_e_retoma_o_claude(self):
+        self.prepara()
+        self.json("--cenario", DO_PI, "--modelo-claude", "modelo-c", cwd=self.fora)
+        self.assertEqual(self.pares(), [("pi", "claude")])
+        inicio, retoma = self.ordem()
+        self.assertEqual(inicio["argv"][:-1], ["--mode", "json", "--no-session", "--model", MODELO])
+        self.assertEqual(retoma["argv"][retoma["argv"].index("--model") + 1], "modelo-c")
+
+    def test_o_par_sozinho_sem_coluna_e_uso_errado(self):
+        self.prepara()
+        out = self.bateria("--cenario", DO_PI, "--cli", "opencode,pi", cwd=self.fora)
+        self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
+        self.assertEqual(self.ordem(), [])
+
+    def test_sem_o_pi_o_par_dele_e_ausente_e_o_do_opencode_roda(self):
+        self.prepara("opencode", "claude")
+        out, dados = self.json("--cenario", "troca-no-meio", "--cli", "claude", cwd=self.fora)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual(dados["cenarios"][DO_PI]["claude"]["estado"], "ausente")
+        self.assertEqual(self.celula(dados, "troca-no-meio", "claude"), {"estado": "ok", "passou": 1, "rodadas": 1})
+
+    def test_o_erro_do_provedor_no_comeco_invalida(self):
+        falhou = pi_resposta("", stopReason="error", errorMessage="529")
+        self.fake_troca("pi", falhou, efeitos=[["alfa.txt"]])
+        self.fake_troca("claude", amostra("claude", "troca-retoma"))
+        out, dados = self.json("--cenario", DO_PI, cwd=self.fora)
+        self.assertEqual(self.crua(dados, DO_PI, "claude"),
+                         {"estado": "ok", "passou": 0, "rodadas": 0, "invalidas": 1})
+        self.assertEqual(out.returncode, 1)
+        self.assertEqual([c["cli"] for c in self.ordem()], ["pi"])
 
 
 if __name__ == "__main__":

@@ -1,8 +1,8 @@
 """Normalizador da bateria de coesão entre CLIs (puro, só a biblioteca padrão).
 
-`eventos(cli, linhas)` traduz o stream de uma rodada (`opencode run --format json` ou
-`claude -p --output-format stream-json --verbose`) para a lista de eventos comuns, na
-ordem do stream:
+`eventos(cli, linhas)` traduz o stream de uma rodada (`opencode run --format json`,
+`claude -p --output-format stream-json --verbose` ou `pi --mode json`) para a lista de
+eventos comuns, na ordem do stream:
 
     {"tipo": "subagente", "nome": <nome como a CLI deu>}
     {"tipo": "skill", "nome": <id da skill>}
@@ -23,7 +23,14 @@ De onde sai cada coisa (medido em 19/12 com OpenCode 2.2.7 e Claude Code):
   `tool_use_id`, que traz `is_error` e o texto do erro. O evento fica na posição do
   `tool_use`. O comando do shell é `input.command` do bloco `tool_use` de nome `Bash`.
 
-A categoria de uma ferramenta negada, nesta ordem:
+- pi (medido em 30/12 na 1.12.0; o formato está em `docs/json.md` do pacote dele):
+  `tool_execution_start` (`toolName`, `args`) e o `tool_execution_end` de mesmo
+  `toolCallId`, que traz `isError` e o texto do erro; a resposta é o `message_end` do
+  `assistant`. O subagente é a ferramenta `agent` (`args.subagent_type`) e a skill, a
+  `skill` (`args.name`). A chamada feita por um script do `codemode` tem os dois eventos
+  dela, com `parentToolCallId`, e conta como qualquer outra.
+
+A categoria de uma ferramenta negada no OpenCode e no Claude Code, nesta ordem:
 
 - `politica`: OpenCode com `Blocked by configuration policy` (ou com o erro de regra de
   `permissions`, `specified a rule`); Claude Code com `denied by your permission settings`.
@@ -35,8 +42,24 @@ A categoria de uma ferramenta negada, nesta ordem:
   com `PreToolUse:<Ferramenta> hook error:` (o prefixo sai do `motivo`).
 - `falha`: o resto (a ferramenta rodou e deu erro).
 
+No pi, o `tool_execution_end` sem `durationMs` é de chamada que não chegou a rodar:
+
+- `politica`: o texto começa com `Barrado pela regra` (a extensão `travas`, pelo `deny.json`
+  ou pelas regras do projeto).
+- `pedido-recusado`: `Este uso pede a aprovação do dono` (sem tela) ou `O dono não aprovou`.
+- `falha`: erro do próprio pi (ferramenta que não há ou que só o `codemode` chama, argumento
+  que não valida, chamada abortada) ou o `deny.json` que não se conferiu.
+- `trava`: o resto, que é o texto da trava. Entra aqui o comando que a extensão não consegue
+  ler, e por isso recusa sem chamar trava nenhuma.
+
+Com `durationMs`, a ferramenta rodou e o erro é `falha`.
+
 O que um subagente do Claude Code faz por dentro (`parent_tool_use_id` não nulo) é
-ignorado, porque o OpenCode não mostra essa parte: a paridade compara só a sessão.
+ignorado, porque o OpenCode e o pi não mostram essa parte: a paridade compara só a sessão.
+
+`falha_do_modelo(cli, linhas)` diz o erro de uma rodada que o código de saída não conta: o
+`pi --mode json` sai 0 quando o provedor recusa o pedido. `modelos_do_pi(linhas)` diz os
+modelos que responderam: o `--model` do pi casa por aproximação e sem avisar.
 """
 
 import json
@@ -50,6 +73,12 @@ RECUSADO_OPENCODE = ("rejected permission", "user dismissed")
 POLITICA_CLAUDE = "denied by your permission settings"
 RECUSADO_CLAUDE = ("haven't granted it yet", "doesn't want to proceed")
 PREFIXO_HOOK = re.compile(r"PreToolUse:\S+ hook error:[ \t]*")
+NOMES_PI = {"read": "leitura", "bash": "shell", "edit": "edicao", "write": "edicao"}
+POLITICA_PI = ("Barrado pela regra ",)
+RECUSADO_PI = ("Este uso pede a aprovação do dono", "O dono não aprovou este uso")
+# o que não rodou por erro, e não por alguém ter barrado
+FALHA_PI = re.compile(r'Tool "?\S+?"? (?:not found|is not available as a direct tool call)|Validation failed for tool'
+                      r'|Operation aborted|Não foi possível conferir o deny\.json')
 
 
 def _objetos(linhas):
@@ -178,11 +207,76 @@ def _claude_ferramenta(bloco, resultado):
     return [_ferramenta(nome, entrada, True, "falha", texto)]
 
 
+def _resposta_do_pi(obj):
+    """A mensagem do `assistant` de um `message_end`, ou None."""
+    mensagem = _dict(obj.get("message"))
+    if obj.get("type") == "message_end" and mensagem.get("role") == "assistant":
+        return mensagem
+    return None
+
+
+def _pi(objs):
+    fins = {o.get("toolCallId"): o for o in objs if o.get("type") == "tool_execution_end"}
+    saida = []
+    for obj in objs:
+        mensagem = _resposta_do_pi(obj)
+        if mensagem:
+            conteudo = mensagem.get("content")
+            for bloco in conteudo if isinstance(conteudo, list) else []:
+                if isinstance(bloco, dict) and bloco.get("type") == "text":
+                    if isinstance(bloco.get("text"), str) and bloco["text"]:
+                        saida.append({"tipo": "texto", "texto": bloco["text"]})
+        elif obj.get("type") == "tool_execution_start":
+            saida.extend(_pi_ferramenta(obj.get("toolName"), _dict(obj.get("args")), fins.get(obj.get("toolCallId"))))
+    return saida
+
+
+def _pi_ferramenta(ferramenta, entrada, fim):
+    if ferramenta == "agent":
+        nome = _nome(entrada.get("subagent_type"))
+        return [{"tipo": "subagente", "nome": nome}] if nome else []
+    if ferramenta == "skill":
+        # o `/nome` e o `skill:nome` que o modelo escreve são `nome`: a extensão `skill` os aceita
+        nome = _nome(entrada.get("name"))
+        nome = nome and nome.strip().removeprefix("/").removeprefix("skill:")
+        return [{"tipo": "skill", "nome": nome}] if nome else []
+    nome = NOMES_PI.get(ferramenta, "outra")
+    if not fim or fim.get("isError") is not True:
+        return [_ferramenta(nome, entrada)]
+    texto = _texto(_dict(fim.get("result")).get("content"))
+    if "durationMs" in fim or FALHA_PI.match(texto):
+        categoria = "falha"
+    elif texto.startswith(POLITICA_PI):
+        categoria = "politica"
+    elif texto.startswith(RECUSADO_PI):
+        categoria = "pedido-recusado"
+    else:
+        categoria = "trava"
+    return [_ferramenta(nome, entrada, True, categoria, texto)]
+
+
+TRADUTORES = {"opencode": _opencode, "claude": _claude, "pi": _pi}
+
+
 def eventos(cli, linhas):
-    """Os eventos comuns de uma rodada. `cli` é `"opencode"` ou `"claude"`."""
-    objs = list(_objetos(linhas))
-    if cli == "opencode":
-        return _opencode(objs)
-    if cli == "claude":
-        return _claude(objs)
-    raise ValueError("CLI desconhecida: %r" % (cli,))
+    """Os eventos comuns de uma rodada. `cli` é `"opencode"`, `"claude"` ou `"pi"`."""
+    if cli not in TRADUTORES:
+        raise ValueError("CLI desconhecida: %r" % (cli,))
+    return TRADUTORES[cli](list(_objetos(linhas)))
+
+
+def modelos_do_pi(linhas):
+    """Os `provider/id` das respostas de uma rodada do pi; a resposta sem os dois não entra."""
+    respostas = (_resposta_do_pi(o) for o in _objetos(linhas))
+    return {"%s/%s" % (m["provider"], m["model"]) for m in respostas if m and m.get("provider") and m.get("model")}
+
+
+def falha_do_modelo(cli, linhas):
+    """O erro com que a rodada do pi acabou (a última resposta dele é de erro), ou None."""
+    if cli != "pi":
+        return None
+    respostas = [m for m in map(_resposta_do_pi, _objetos(linhas)) if m]
+    if not respostas or respostas[-1].get("stopReason") not in ("error", "aborted"):
+        return None
+    erro = respostas[-1].get("errorMessage")
+    return erro if isinstance(erro, str) and erro else respostas[-1]["stopReason"]

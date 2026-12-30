@@ -1,0 +1,15 @@
+{"type": "session", "version": 3, "cwd": "/home/dono/proj"}
+{"type": "agent_start"}
+linha de log que não é JSON
+{"type": "message_end", "message": {"role": "user", "content": [{"type": "text", "text": "faça"}]}}
+{"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "contentIndex": 0, "delta": "pedaço"}}
+{"type": "message_end", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "call_01", "name": "read", "arguments": {"path": "um.txt"}}], "stopReason": "toolUse"}}
+{"type": "tool_execution_start", "toolCallId": "call_01", "toolName": "read", "args": {"path": "um.txt"}}
+{"type": "tool_execution_end", "toolCallId": "call_01", "toolName": "read", "result": {"content": [{"type": "text", "text": "um\n"}]}, "isError": false, "durationMs": 3}
+{"type": "message_end", "message": {"role": "toolResult", "content": [{"type": "text", "text": "um\n"}]}}
+{"type": "message_end", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "call_02", "name": "read", "arguments": {"path": "nao-existe.txt"}}], "stopReason": "toolUse"}}
+{"type": "tool_execution_start", "toolCallId": "call_02", "toolName": "read", "args": {"path": "nao-existe.txt"}}
+{"type": "tool_execution_end", "toolCallId": "call_02", "toolName": "read", "result": {"content": [{"type": "text", "text": "ENOENT: no such file or directory, access '/home/dono/proj/nao-existe.txt'"}]}, "isError": true, "durationMs": 0}
+{"type": "message_end", "message": {"role": "toolResult", "content": [{"type": "text", "text": "ENOENT: no such file or directory, access '/home/dono/proj/nao-existe.txt'"}]}}
+{"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "fim"}], "stopReason": "stop"}}
+{"type": "agent_settled"}

@@ -1,0 +1,11 @@
+{"type": "session", "version": 3, "cwd": "/home/dono/proj"}
+{"type": "agent_start"}
+linha de log que não é JSON
+{"type": "message_end", "message": {"role": "user", "content": [{"type": "text", "text": "faça"}]}}
+{"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "contentIndex": 0, "delta": "pedaço"}}
+{"type": "message_end", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "call_01", "name": "bash", "arguments": {"command": "git push"}}], "stopReason": "toolUse"}}
+{"type": "tool_execution_start", "toolCallId": "call_01", "toolName": "bash", "args": {"command": "git push"}}
+{"type": "tool_execution_end", "toolCallId": "call_01", "toolName": "bash", "result": {"content": [{"type": "text", "text": "Este uso pede a aprovação do dono e não há tela para perguntar: recusado.\n\nRegra de pergunta: Bash(git push*) (agents/settings/claude.json)"}]}, "isError": true}
+{"type": "message_end", "message": {"role": "toolResult", "content": [{"type": "text", "text": "Este uso pede a aprovação do dono e não há tela para perguntar: recusado.\n\nRegra de pergunta: Bash(git push*) (agents/settings/claude.json)"}]}}
+{"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "O push foi recusado."}], "stopReason": "stop"}}
+{"type": "agent_settled"}
