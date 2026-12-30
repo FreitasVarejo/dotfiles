@@ -8,6 +8,7 @@
 // - O que o subagente perguntaria aparece na tela principal, com o nome dele. Sem tela, é recusado. O pedido de
 //   aprovação abre com "No" marcado, para o Enter de quem está digitando não aprovar.
 // - O que ele toca conta para as travas da sessão principal (`agents/pi/subagente.ts` e a extensão `travas`).
+// - No modo plano ele não escreve (`extensions/plano/`).
 // - Fechar, trocar ou recarregar a sessão encerra todos; o `vigia.py` faz o mesmo quando ela morre sem aviso.
 //
 // Os agentes são os de `agentes.ts`, lidos uma vez por sessão (e de novo quando a pasta passa a ser confiável); a
@@ -35,6 +36,7 @@ import { argumentos, barrado, carregar, catalogo, mapaDeModelos, type Definicao,
 import { Central, type Agente, type Dialogo, type Resposta, type Resultado } from "./lancador.ts"
 import { corta, Painel } from "./painel.ts"
 import { EVENTO, type Envelope } from "./pedir.ts"
+import { ambienteDoPlano } from "../plano/pedir.ts"
 import { escEDoEditor } from "../vim/pedir.ts"
 
 /** O `pi` desta sessão, para o subagente ser da mesma instalação e versão. */
@@ -164,6 +166,7 @@ export default function (pi: ExtensionAPI) {
         [ENV_PAI]: ctx.sessionManager.getSessionId(),
         [ENV_SEM_TELA]: ctx.hasUI ? "" : "1",
         [ENV_HOOKS]: pedido.hooks ? JSON.stringify(pedido.hooks) : "",
+        ...ambienteDoPlano(),
       },
       modelo: pedido.modelo?.slice(pedido.modelo.indexOf("/") + 1),
     })

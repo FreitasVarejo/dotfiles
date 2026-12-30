@@ -11,7 +11,8 @@
 //   na sessão, e roda os toques (`PostToolUse` e `PostToolUseFailure`).
 // - `input`: o `UserPromptSubmit`, a cada prompt do dono; aceito o prompt, o `/nome` de uma skill vira o texto pronto
 //   dela (`agents/pi/extensions/skill/pedir.ts`).
-// - `pedir.ts`: o `bash` que outra extensão roda passa pelo mesmo que o `tool_call` e o `tool_result` de um do modelo.
+// - `pedir.ts`: o `bash` que outra extensão roda passa pelo mesmo que o `tool_call` e o `tool_result` de um do modelo,
+//   o modo plano (`extensions/plano/`) incluído.
 // - `agent_before_settle`: o Stop. Cobra uma vez por prompt (`stop_hook_active` na segunda passada).
 //
 // O `.claude/` do projeto (`projeto.ts`) só entra em pasta confiável (`agents/pi/confianca.ts`). A pergunta é
@@ -35,6 +36,7 @@ import { randomUUID } from "node:crypto"
 import { homedir } from "node:os"
 import { readTrust, saveTrust, trustFile, trustKey, trusted } from "../../confianca.ts"
 import { subagente } from "../../subagente.ts"
+import { recusaDoPlano } from "../plano/pedir.ts"
 import { expandirSkill } from "../skill/pedir.ts"
 import { EVENTO as RODAR, type Envelope, type PedidoDeBash, type Saida } from "./pedir.ts"
 import { loadProject, needsTrust, projectSkills } from "./projeto.ts"
@@ -236,6 +238,9 @@ export default function (pi: ExtensionAPI) {
     if (!pi.getActiveTools().includes("bash")) return { texto: "Esta sessão não tem a ferramenta bash.", erro: true }
     const call = "skill_" + randomUUID()
     const input = { command: comando, timeout: PRAZO }
+    // O `tool_call` do modo plano não vê este comando.
+    const plano = await recusaDoPlano("bash", input, ctx.cwd, sinal)
+    if (plano) return { texto: plano, erro: true }
     const reason = await conferir(ctx, "bash", input, call, quem)
     if (reason) {
       pending.delete(call)

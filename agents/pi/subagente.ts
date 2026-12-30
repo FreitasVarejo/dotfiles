@@ -10,6 +10,10 @@ export const ENV_ID = "PI_SUBAGENTE_ID"
 export const ENV_SEM_TELA = "PI_SUBAGENTE_SEM_TELA"
 /** Os hooks do frontmatter do agente, em JSON: `{"raiz": <pasta do projeto>, "hooks": {...}}`. */
 export const ENV_HOOKS = "PI_SUBAGENTE_HOOKS"
+/** "1": lançado no modo plano (`extensions/plano/`), e só lê até o fim. */
+export const ENV_PLANO = "PI_SUBAGENTE_PLANO"
+/** Um arquivo que existe enquanto a sessão principal está no modo plano. */
+export const ENV_SINAL_DO_PLANO = "PI_SUBAGENTE_PLANO_SINAL"
 
 export type Hooks = { raiz: string; hooks: Record<string, unknown> }
 export type Subagente = { pai: string; id: string; semTela: boolean; hooks?: Hooks }
