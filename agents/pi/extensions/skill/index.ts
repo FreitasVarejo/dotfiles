@@ -29,6 +29,9 @@ import { EVENTO, type Envelope, type Expansao, type Pedido } from "./pedir.ts"
 import { comandoDeSkill, ler, nomeDaSkill, rodaScript, secaoDeSkills, textoPronto } from "./skills.ts"
 import type { Achada, Parse, Rodar, Skill } from "./skills.ts"
 
+// Só com o texto da skill, sem um pedido, o modelo às vezes responde que entendeu e não faz nada.
+const ORDEM = "Siga agora as instruções desta skill, até o fim, e devolva o resultado que ela pede."
+
 export default function (pi: ExtensionAPI) {
   const home = homedir()
   // Num subagente, o id é o da sessão principal, com que as travas anotam.
@@ -61,10 +64,11 @@ export default function (pi: ExtensionAPI) {
   const separado = async (
     ctx: ExtensionContext,
     skill: Skill,
-    tarefa: string,
+    texto: string,
     espera: { sinal?: AbortSignal; esc?: boolean },
   ): Promise<Resultado> => {
     const descricao = "skill " + skill.nome
+    const tarefa = texto + "\n\n" + ORDEM
     return lancarSubagente(pi, { ctx, tarefa, descricao, modelo: skill.modelo, esforco: skill.esforco, ...espera })
   }
 
