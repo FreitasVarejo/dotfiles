@@ -9,6 +9,7 @@
 //   especificador (`Bash(git *)`) também sai do `tools`: liberar a ferramenta inteira daria mais do que ela pede.
 //   Uma ferramenta MCP nomeada leva junto o `codemode`: por ele se chama a de um servidor que não a declara
 //   ao modelo (a exposição padrão do pi), e ele só alcança o que está na lista.
+//   Quem leva o `bash` leva o `kill_shell`, para parar o que deixou em segundo plano (`extensions/segundo-plano/`).
 //   `WebFetch` é o `web_fetch` da extensão `web`. `WebSearch` não tem par: o agente que o pede é avisado de que
 //   aqui só há o `agy-busca`, e o relatório dele é marcado quando nenhuma busca foi feita.
 // - `model`: o apelido passa pelo mapa de modelos da máquina (o `modelos.json` do OpenCode, o único);
@@ -192,6 +193,7 @@ function ferramentas(def: Definicao): string[] {
     const permitidas = [...new Set(def.ferramentas.map(traduz).filter((nome): nome is string => Boolean(nome)))]
     if (!todas) {
       if (permitidas.length === 0) return ["--no-tools", "--no-mcp"]
+      if (permitidas.includes("bash")) permitidas.push("kill_shell")
       const mcp = permitidas.some((nome) => nome.startsWith("mcp__"))
       args.push("--tools", [...permitidas, ...(mcp ? ["codemode"] : [])].join(","))
       if (!mcp) args.push("--no-mcp")

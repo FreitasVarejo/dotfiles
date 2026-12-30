@@ -9,6 +9,9 @@
 //   que não se lê, com o motivo); a trava que falha não barra.
 // - `tool_result`: tira do `grep` as linhas de arquivo barrado, também da cópia que o `details.truncation` guarda
 //   na sessão, e roda os toques (`PostToolUse` e `PostToolUseFailure`).
+// - O `bash` em segundo plano (`extensions/segundo-plano/`) volta antes de o comando acabar, e o `PostToolUse` do
+//   lançamento não assenta a foto que as travas tiraram antes dele. Ela vai com o processo do pi, para o Stop não a
+//   apagar, e é assentada quando a extensão avisa o fim (`pedir.ts`).
 // - `input`: o `UserPromptSubmit`, a cada prompt do dono; aceito o prompt, o `/nome` de uma skill vira o texto pronto
 //   dela (`agents/pi/extensions/skill/pedir.ts`).
 // - `pedir.ts`: o `bash` que outra extensão roda passa pelo mesmo que o `tool_call` e o `tool_result` de um do modelo,
@@ -38,7 +41,7 @@ import { readTrust, saveTrust, trustFile, trustKey, trusted } from "../../confia
 import { subagente } from "../../subagente.ts"
 import { recusaDoPlano } from "../plano/pedir.ts"
 import { expandirSkill } from "../skill/pedir.ts"
-import { EVENTO as RODAR, type Envelope, type PedidoDeBash, type Saida } from "./pedir.ts"
+import { EVENTO as RODAR, FIM, type Envelope, type Fim, type PedidoDeBash, type Saida } from "./pedir.ts"
 import { loadProject, needsTrust, projectSkills } from "./projeto.ts"
 import type { Project } from "./projeto.ts"
 import { askRules, denyRules, evaluate, filterGrep, onDisk, trustRules } from "./regras.ts"
@@ -69,6 +72,8 @@ export default function (pi: ExtensionAPI) {
   const pending = new Map<string, string[]>()
   // Num subagente, os `bash` que as travas fotografaram e que ainda não voltaram.
   const fotografados = new Map<string, Record<string, unknown>>()
+  // Os `bash` em segundo plano que ainda não acabaram: o pedido que assenta a foto de cada um.
+  const noFundo = new Map<string, Request>()
 
   const current = (cwd: string): Project | undefined => {
     if (snapshot) return snapshot
@@ -106,8 +111,11 @@ export default function (pi: ExtensionAPI) {
     const full: Request = { ...request, sessao: filho?.pai ?? ctx.sessionManager.getSessionId(), cwd: ctx.cwd }
     // Dois processos na mesma sessão podem repetir o id de uma chamada: o do subagente leva o nome dele.
     if (filho && full.chamada) full.chamada = filho.id + "-" + full.chamada
-    // O Bash dele pode seguir rodando quando o turno principal acaba, e a trava precisa saber que vive.
-    if (filho) full.agente_pid = process.pid
+    // O Bash dele, ou o em segundo plano, pode seguir rodando quando o turno principal acaba, e a trava precisa
+    // saber que vive.
+    if (filho || (full.entrada as { run_in_background?: unknown } | undefined)?.run_in_background) {
+      full.agente_pid = process.pid
+    }
     return full
   }
 
@@ -192,7 +200,10 @@ export default function (pi: ExtensionAPI) {
       return "Barrado pela regra " + verdict.deny + ". Não há aprovação para este uso, e não o faça por outro caminho."
     }
     const answer = await run(ctx, { evento: "antes", ferramenta: tool, entrada: input, chamada: call })
-    if (filho && tool === "bash") fotografados.set(call, input)
+    if (tool === "bash" && input.run_in_background) {
+      const end = { evento: "depois" as const, ferramenta: "bash", entrada: { command: input.command }, chamada: call }
+      noFundo.set(call, asRequest(ctx, end))
+    } else if (filho && tool === "bash") fotografados.set(call, input)
     if (answer.barra) return answer.barra
     if (answer.contexto) keep(call, answer.contexto)
 
@@ -210,7 +221,10 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("tool_call", async (event, ctx) => {
     const reason = await conferir(ctx, event.toolName, event.input as Record<string, unknown>, event.toolCallId)
-    if (reason) return { block: true, reason }
+    if (reason) {
+      await assentar(event.toolCallId)
+      return { block: true, reason }
+    }
   })
 
   /** O `grep` varre pastas: o que ele achou em arquivo barrado sai do resultado. */
@@ -230,7 +244,22 @@ export default function (pi: ExtensionAPI) {
     const end = { evento: "depois" as const, ferramenta: "bash", entrada: input, chamada: call, erro: true }
     await ask(asRequest(ctx, end), ctx.signal)
   }
-  pi.on("tool_execution_end", (event, ctx) => soltar(ctx, event.toolCallId))
+  /** Assenta a foto de um `bash` em segundo plano: ele acabou, ou nem chegou a ser lançado. Só as travas. */
+  const assentar = async (call: string) => {
+    const end = noFundo.get(call)
+    if (!end) return
+    noFundo.delete(call)
+    await ask(end)
+  }
+  pi.on("tool_execution_end", async (event, ctx) => {
+    await soltar(ctx, event.toolCallId)
+    // Abortado antes de rodar, ele não tem `tool_result`. O lançado volta sem erro, e a foto dele espera o fim.
+    if (event.isError) await assentar(event.toolCallId)
+  })
+  pi.events.on(FIM, (dados) => {
+    const { chamada, responde } = dados as Fim
+    responde(assentar(chamada))
+  })
 
   /** Um `bash` que outra extensão pede (`pedir.ts`), do `tool_call` ao `tool_result`, como um do modelo. */
   const rodar = async ({ ctx, comando, quem, env, sinal }: PedidoDeBash<ExtensionContext>): Promise<Saida> => {
@@ -276,6 +305,7 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("tool_result", async (event, ctx) => {
     fotografados.delete(event.toolCallId)
+    if (event.isError) await assentar(event.toolCallId)
     // O Stop da sessão principal tira da lista o arquivo anotado e ainda limpo, e a escrita de um subagente pode vir
     // depois dele (esperando a aprovação): anota de novo, já com o arquivo sujo. Só as travas, sem os hooks do projeto.
     if (filho && !event.isError && (event.toolName === "write" || event.toolName === "edit")) {

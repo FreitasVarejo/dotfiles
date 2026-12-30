@@ -178,6 +178,10 @@ the repo declares; whatever the machine added stays.
   subagent enters it). `leitura.py` judges a shell command by an allow list, over `travas/comando.py`, and
   `plano.ts` the other tools: what only reads is added there. An extension that runs a command or starts an agent
   by its own path asks `pedir.ts`: `~/dotfiles/agents/tests/test_pi_plano.py`.
+  `extensions/segundo-plano/` is Claude Code's `run_in_background` on pi: its own `bash` with one more option,
+  never a second shell tool, so the rules, the travas and plan mode see it, and `kill_shell` (its header says
+  what ends a command). `comandos.ts` holds the processes, free of the pi package, each under
+  `extensions/subagentes/vigia.py`: `~/dotfiles/agents/tests/test_pi_segundo_plano.py`.
 - `bateria/`: the cross-CLI cohesion battery, run by hand against real models (it spends quota).
   `~/dotfiles/agents/bateria/bateria --help` has the syntax and where it writes; `normaliza.py` turns
   each CLI's stream into common events and `cenarios.py` holds the scenarios. Never in `precommit.sh`

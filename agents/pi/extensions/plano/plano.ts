@@ -15,10 +15,11 @@ const TEMPO_MS = 30_000
 /**
  * Não escrevem por si. `agent` e `send_message`: o subagente entra no modo plano junto. `codemode`: o script dele só
  * alcança o mundo pelas outras ferramentas, e cada chamada de dentro passa por aqui. `skill`: o script de uma skill
- * passa pelo `bash` das travas, que pergunta a este modo.
+ * passa pelo `bash` das travas, que pergunta a este modo. `kill_shell`: só para o que a própria sessão deixou
+ * rodando.
  */
 const LIVRES = new Set(
-  "read grep find ls web_fetch skill agent send_message codemode tool_search exit_plan_mode".split(" "),
+  "read grep find ls web_fetch skill agent send_message codemode tool_search exit_plan_mode kill_shell".split(" "),
 )
 
 export type Anotacoes = { readOnlyHint?: boolean; destructiveHint?: boolean }

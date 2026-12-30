@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
-"""Vigia de um subagente: roda o `pi` dele e não deixa processo para trás, nem quando a sessão principal morre sem
-aviso.
+"""Vigia de um subagente, ou de um `bash` em segundo plano (`extensions/segundo-plano/`): roda o comando dele e não
+deixa processo para trás, nem quando o pi que o lançou morre sem aviso.
 
     vigia.py <prazo em segundos> <pasta> -- <comando...>
 
 O stdin, o stdout e o stderr são do comando. O descritor 3 é a linha de vida: quem lança segura a outra ponta, e o
 kernel a fecha quando ele morre, do jeito que for. O comando se encerra quando:
 
-- a linha de vida fecha: quem lançou morreu, e a `<pasta>` (as sessões dos subagentes) é apagada;
-- chega SIGTERM, SIGHUP ou SIGINT: quem lançou quer este subagente fora;
+- a linha de vida fecha: quem lançou morreu, e a `<pasta>` (as sessões dos subagentes, as saídas do `bash`) é
+  apagada;
+- chega SIGTERM, SIGHUP ou SIGINT: quem lançou quer este comando fora;
 - o próprio comando sai.
 
 Encerrar é mandar SIGTERM ao comando, que no pi mata o que o `bash` abriu, esperar o prazo e mandar SIGKILL em tudo o
 que descende daqui. O vigia é o `subreaper` dos descendentes (Linux): o neto que se solta do pai volta para cá, e é
-por isso que nenhum escapa. Sai com o código do comando.
+por isso que nenhum escapa. Sai com o código do comando, ou com 128 mais o sinal que o matou.
 """
 
 import ctypes
@@ -125,7 +126,9 @@ def main(argv):
     # Quem morre costuma fechar o stdin antes: a linha de vida se confere de novo na saída.
     if sozinho or (not pedido and orfao(PASSO)):
         shutil.rmtree(pasta, ignore_errors=True)
-    return codigo if codigo is not None and codigo >= 0 else 1
+    if codigo is None:
+        return 1
+    return codigo if codigo >= 0 else 128 - codigo
 
 
 if __name__ == "__main__":

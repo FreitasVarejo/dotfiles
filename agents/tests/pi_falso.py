@@ -31,13 +31,14 @@ def pedaco(delta, fim=None):
 
 
 def resposta(item):
-    """`item`: um texto, ou (ferramenta, argumentos) para o modelo falso chamar."""
+    """`item`: um texto, ou (ferramenta, argumentos) para o modelo falso chamar, ou uma lista deles na mesma
+    resposta."""
     if isinstance(item, str):
         return pedaco({"role": "assistant", "content": item}) + pedaco({}, "stop")
-    name, args = item
-    call = {"index": 0, "id": "chamada_%d" % abs(hash((name, json.dumps(args)))), "type": "function",
-            "function": {"name": name, "arguments": json.dumps(args)}}
-    return pedaco({"role": "assistant", "tool_calls": [call]}) + pedaco({}, "tool_calls")
+    calls = [{"index": index, "id": "chamada_%d" % abs(hash((name, json.dumps(args)))), "type": "function",
+              "function": {"name": name, "arguments": json.dumps(args)}}
+             for index, (name, args) in enumerate(item if isinstance(item, list) else [item])]
+    return pedaco({"role": "assistant", "tool_calls": calls}) + pedaco({}, "tool_calls")
 
 
 class Provedor:

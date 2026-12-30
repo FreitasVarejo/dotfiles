@@ -324,7 +324,7 @@ class Agentes(unittest.TestCase):
         nomes = sorted(p.stem for p in (PKG / "subagents").glob("*.md"))
         self.assertEqual((sorted(agentes), saida["avisos"]), (nomes, []))
         auditor = agentes["auditor"]["args"]
-        self.assertEqual(self.opcao(auditor, "--tools"), "read,grep,find,bash")
+        self.assertEqual(self.opcao(auditor, "--tools"), "read,grep,find,bash,kill_shell")
         self.assertIn("--no-mcp", auditor)
         self.assertEqual(self.opcao(auditor, "--model"), "p/grande")
         self.assertEqual(self.opcao(auditor, "--thinking"), "medium")
