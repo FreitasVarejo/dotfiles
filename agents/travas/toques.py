@@ -218,25 +218,28 @@ def read_declarations(path):
 
 
 def declared_by_others(session_id, root, since):
-    """Os caminhos de `root` que um Bash desta sessão, começado em `since` (time_ns), não leva: o que outra
-    declarou dali em diante e ainda está na lista dela, que é o que garante que alguém cobra. O que esta
-    declarou alguma vez não sai."""
+    """`{caminho: hora da última declaração}` do que, em `root`, um Bash desta sessão começado em `since`
+    (time_ns) não leva: o que outra declarou dali em diante e ainda está na lista dela. O que esta declarou
+    alguma vez não sai."""
     start, end = "declarados-", "-" + root_key(root)
     try:
         names = os.listdir(runtime_dir())
     except OSError:
-        return set()
-    theirs = set()
+        return {}
+    theirs = {}
     for name in names:
         if not (name.startswith(start) and name.endswith(end)):
             continue
         other = name[len(start):-len(end)]
         if other == safe(session_id):
             continue
-        recent = {rel for when, rel in read_declarations(os.path.join(runtime_dir(), name)) if when >= since}
-        if recent:
-            theirs |= recent & read_list(list_path(other, root))[1]
-    return theirs - {rel for _, rel in read_declarations(declarations_path(session_id, root))}
+        recent = [(when, rel) for when, rel in read_declarations(os.path.join(runtime_dir(), name)) if when >= since]
+        listed = read_list(list_path(other, root))[1] if recent else set()
+        for when, rel in recent:
+            if rel in listed:
+                theirs[rel] = max(when, theirs.get(rel, 0))
+    mine = {rel for _, rel in read_declarations(declarations_path(session_id, root))}
+    return {rel: when for rel, when in theirs.items() if rel not in mine}
 
 
 def add_vault_toques(session_id, lines):

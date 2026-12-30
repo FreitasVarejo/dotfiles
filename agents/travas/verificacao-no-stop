@@ -51,7 +51,8 @@ Bloqueia uma vez: com `stop_hook_active`, o turno já é a continuação pedida.
 Edit e Write declaram o arquivo; o Bash só o deduz. O que outra sessão declarou
 durante um Bash desta, e ainda está na lista dela, não entra na desta, a não ser
 que esta o tenha declarado alguma vez. Para isso a foto leva `desde`, a hora de
-antes do `git status`.
+antes do `git status`. O que mudou depois de um carimbo mais novo que a declaração
+entra nas duas: a outra pode ter verificado e encerrado, sem outro Stop que cobre.
 """
 
 import hashlib
@@ -265,6 +266,17 @@ def live_subagents(data):
     return [t for t in tasks if isinstance(t, dict) and t.get("type") == "subagent" and t.get("status") == "running"]
 
 
+def left_to_others(session_id, root, since):
+    """O que um Bash desta sessão sujou em `root` e fica só com a que o declarou (`declared_by_others`),
+    menos o que mudou depois de verificado."""
+    theirs = toques.declared_by_others(session_id, root, since)
+    if not theirs:
+        return set()
+    stamp, stamped = read_stamp(root), mtime(*os.path.split(stamp_path(root)))
+    return {rel for rel, when in theirs.items()
+            if rel not in stamp or when > stamped or stamp[rel] == fingerprint(root, rel)}
+
+
 def settle(session_id, path, at_stop=False, live=()):
     """Atribui à sessão o que um Bash mudou, a partir da foto tirada antes dele."""
     try:
@@ -288,7 +300,7 @@ def settle(session_id, path, at_stop=False, live=()):
         touched = {rel for rel in now if rel not in before or mtime(root, rel) != before[rel]}
         # Foto sem `desde` (tirada antes de ele existir) não tira nada.
         if "desde" in snap:
-            touched -= toques.declared_by_others(session_id, root, snap["desde"])
+            touched -= left_to_others(session_id, root, snap["desde"])
         toques.add(session_id, root, touched)
 
 

@@ -17,7 +17,7 @@ def git(root, *args):
     subprocess.run(["git", "-C", root, *args], check=True, capture_output=True)
 
 
-class Pendente(unittest.TestCase):
+class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -46,6 +46,15 @@ class Pendente(unittest.TestCase):
     def pendente(self):
         return self.run_script("pendente", SESSION)
 
+    def bash(self, *args, **extra):
+        return self.run_script(*args, event=dict({"session_id": SESSION, "tool_use_id": "c1", "cwd": self.root,
+                                                  "tool_name": "Bash", "tool_input": {"command": "x"}}, **extra))
+
+    def stop(self):
+        return self.run_script(event={"session_id": SESSION})
+
+
+class Pendente(Base):
     def test_sem_toque_nada_pendente(self):
         self.assertEqual(self.pendente(), "")
 
@@ -70,13 +79,6 @@ class Pendente(unittest.TestCase):
         self.assertEqual(self.pendente(), "")
         self.assertEqual([p.read_text() for p in lists], before)
 
-    def bash(self, *args, **extra):
-        return self.run_script(*args, event=dict({"session_id": SESSION, "tool_use_id": "c1", "cwd": self.root,
-                                                  "tool_name": "Bash", "tool_input": {"command": "x"}}, **extra))
-
-    def stop(self):
-        return self.run_script(event={"session_id": SESSION})
-
     def test_o_stop_no_meio_do_bash_de_um_subagente_vivo_nao_perde_o_que_ele_suja_depois(self):
         self.bash("marca", agente_pid=os.getpid())
         self.assertEqual(self.stop(), "")
@@ -90,6 +92,37 @@ class Pendente(unittest.TestCase):
         self.bash("marca", agente_pid=proc.pid)
         self.stop()
         self.assertEqual(list(Path(self.env["XDG_RUNTIME_DIR"], "claude-travas").glob("prebash-*")), [])
+
+
+class OutraConversaVerificouEEncerrou(Base):
+    """A outra declara o arquivo durante o Bash desta, verifica e encerra: não terá outro Stop."""
+
+    OUTRA = "outra-conversa"
+
+    def outra_edita(self, text):
+        path = os.path.join(self.root, "a.txt")
+        self.run_script("marca", event={"session_id": self.OUTRA, "tool_name": "Edit",
+                                        "tool_input": {"file_path": path}})
+        Path(path).write_text(text)
+
+    def test_o_que_o_bash_grava_depois_do_carimbo_e_cobrado_de_quem_o_rodou(self):
+        self.bash("marca")
+        self.outra_edita("da outra\n")
+        self.run_script("carimba", self.root)
+        self.assertEqual(self.run_script(event={"session_id": self.OUTRA}), "")
+        Path(self.root, "a.txt").write_text("desta, sem verificar\n")
+        self.bash("pos-bash")
+        self.assertEqual(self.pendente(), "1\t%s\n" % self.root)
+        self.assertIn('"decision": "block"', self.stop())
+
+    def test_carimbo_de_antes_da_declaracao_nao_traz_o_arquivo_de_volta(self):
+        self.outra_edita("da outra\n")
+        self.run_script("carimba", self.root)
+        self.bash("marca")
+        self.outra_edita("da outra, de novo\n")
+        self.bash("pos-bash")
+        self.assertEqual(self.pendente(), "")
+        self.assertEqual(self.run_script("pendente", self.OUTRA), "1\t%s\n" % self.root)
 
 
 if __name__ == "__main__":
