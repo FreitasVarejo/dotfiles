@@ -27,7 +27,10 @@ Depois: `freitask set <A> --desc "DD/MM: <o que entrou>"`.
 
 ## A B sai (só com task B)
 
-Grave a A antes. A B só se move pelo `freitask` (`~/ObsidianVault/AGENTS.md`):
+Grave a A antes. A B só se move pelo `freitask` (`~/ObsidianVault/AGENTS.md`).
+
+Se a B tem `prioridade: alta` (`freitask show <B> --json` → `prioridade`) e a
+A não, leve-a antes de arquivar a B: `freitask set <A> --prioridade alta`.
 
 ```bash
 freitask archive <B> dropped
