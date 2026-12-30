@@ -154,8 +154,10 @@ def named_repos(command, cwd):
     que ele ainda vai criar. Leitura que falhe não nomeia nada: a foto do cwd sai do mesmo jeito."""
     try:
         folders, worktrees = named_paths(command, cwd)
-        roots = {r for r in map(toques.repo_root, folders) if toques.opted_in(r)}
-        return roots, sorted(w for w in worktrees if toques.repo_root(w) != w)
+        # A pasta do `worktree add` que já é worktree tem o que fotografar: ele falha, ou a recria.
+        there = {w for w in worktrees if toques.repo_root(w) == w}
+        roots = {r for r in map(toques.repo_root, folders | there) if toques.opted_in(r)}
+        return roots, sorted(worktrees - there)
     except Exception:
         return set(), []
 
@@ -263,6 +265,8 @@ def settle(session_id, path, at_stop=False, live=()):
         # Sujou durante o comando, ou já estava sujo e mudou de mtime ou de
         # existência: apagar e mover não deixam mtime, mas deixam de existir.
         touched = {rel for rel in now if rel not in before or mtime(root, rel) != before[rel]}
+        # A worktree nova dentro do repo aparece nele como uma pasta suja, mas é outro repo.
+        touched -= {rel for rel in touched if os.path.join(root, rel).rstrip("/") in snap.get("novas", ())}
         toques.add(session_id, root, touched)
 
 

@@ -17,7 +17,7 @@ def git(root, *args):
     subprocess.run(["git", "-C", root, *args], check=True, capture_output=True)
 
 
-class Pendente(unittest.TestCase):
+class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -46,6 +46,15 @@ class Pendente(unittest.TestCase):
     def pendente(self):
         return self.run_script("pendente", SESSION)
 
+    def bash(self, *args, **extra):
+        return self.run_script(*args, event=dict({"session_id": SESSION, "tool_use_id": "c1", "cwd": self.root,
+                                                  "tool_name": "Bash", "tool_input": {"command": "x"}}, **extra))
+
+    def stop(self):
+        return self.run_script(event={"session_id": SESSION})
+
+
+class Pendente(Base):
     def test_sem_toque_nada_pendente(self):
         self.assertEqual(self.pendente(), "")
 
@@ -70,13 +79,6 @@ class Pendente(unittest.TestCase):
         self.assertEqual(self.pendente(), "")
         self.assertEqual([p.read_text() for p in lists], before)
 
-    def bash(self, *args, **extra):
-        return self.run_script(*args, event=dict({"session_id": SESSION, "tool_use_id": "c1", "cwd": self.root,
-                                                  "tool_name": "Bash", "tool_input": {"command": "x"}}, **extra))
-
-    def stop(self):
-        return self.run_script(event={"session_id": SESSION})
-
     def test_o_stop_no_meio_do_bash_de_um_subagente_vivo_nao_perde_o_que_ele_suja_depois(self):
         self.bash("marca", agente_pid=os.getpid())
         self.assertEqual(self.stop(), "")
@@ -90,6 +92,49 @@ class Pendente(unittest.TestCase):
         self.bash("marca", agente_pid=proc.pid)
         self.stop()
         self.assertEqual(list(Path(self.env["XDG_RUNTIME_DIR"], "claude-travas").glob("prebash-*")), [])
+
+
+class SubagenteVivo(Base):
+    def test_o_stop_adiado_nao_apara_a_lista(self):
+        self.edit("a.txt", "dois\n")
+        lista = next(Path(self.env["XDG_RUNTIME_DIR"], "claude-travas").glob("verif-*"))
+        antes = lista.read_text()
+        Path(self.root, "a.txt").write_text("um\n")
+        self.run_script(event={"session_id": SESSION,
+                               "background_tasks": [{"id": "B", "type": "subagent", "status": "running"}]})
+        self.assertEqual(lista.read_text(), antes)
+        self.stop()
+        self.assertNotEqual(lista.read_text(), antes)
+
+
+class WorktreeQueOBashCria(Base):
+    def setUp(self):
+        super().setUp()
+        self.fora = os.path.join(os.path.realpath(self.tmp.name), "fora")
+        os.mkdir(self.fora)
+
+    def roda(self, command):
+        event = {"cwd": self.fora, "tool_input": {"command": command}}
+        self.bash("marca", **event)
+        subprocess.run(["bash", "-c", command], cwd=self.fora, env=self.env, capture_output=True)
+        self.bash("pos-bash", **event)
+
+    def test_na_pasta_que_ja_e_worktree(self):
+        git(self.root, "worktree", "add", "-q", "../wt")
+        wt = os.path.join(os.path.dirname(self.root), "wt")
+        self.roda("git -C ../repo worktree add ../wt; echo x >> ../wt/a.txt")
+        self.assertEqual(self.pendente(), "1\t%s\n" % wt)
+
+    def test_limpa_dentro_do_repo_nao_cobra_o_repo(self):
+        self.roda("cd ../repo && git worktree add -q arvores/nova")
+        self.assertTrue(Path(self.root, "arvores", "nova", "a.txt").exists())
+        self.assertEqual(self.pendente(), "")
+
+    def test_em_repo_que_nao_optou_nao_abre_lista(self):
+        git(self.root, "rm", "-q", "-r", "docs")
+        git(self.root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x")
+        self.roda("git -C ../repo worktree add -q ../wt && echo x >> ../wt/a.txt")
+        self.assertEqual(list(Path(self.env["XDG_RUNTIME_DIR"], "claude-travas").glob("verif-*")), [])
 
 
 if __name__ == "__main__":
