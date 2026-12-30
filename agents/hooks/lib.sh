@@ -252,3 +252,37 @@ pi_extension_links() {
   done
   return 0
 }
+
+# Antigravity CLI (`agy`): só onde está instalado. Ele lê a config em ~/.gemini; o GEMINI_DIR é
+# nosso, para teste (o agy não o lê). As skills não são linkadas: o config/skills.json dele
+# aponta para o diretório do repo.
+AGENTS_AGY_DIR="$AGENTS_PKG_DIR/agy"
+GEMINI_DIR="${GEMINI_DIR:-$HOME/.gemini}"
+AGY_MACHINE_MD="$GEMINI_DIR/config/AGENTS.md"
+# A versão do agy em que o alvo é testado. Outra versão é aviso, nunca bloqueio.
+# shellcheck disable=SC2034  # consumido pelos hooks via source
+AGY_TESTED_VERSION="1.6.6"
+
+# agy_version — o X.Y.Z de `agy --version`; vazio sem agy ou sem X.Y.Z na saída.
+agy_version() {
+  command -v agy &>/dev/null || return 0
+  agy --version 2>/dev/null | head -n1 | grep -oE '^[0-9]+\.[0-9]+\.[0-9]+'
+}
+
+# points_into_agy_sources <symlink> — idem points_into_instructions, para o que o agy_links
+# liga: instructions/ e agy/.
+points_into_agy_sources() {
+  points_into_instructions "$1" || [[ "$(link_target "$1")" == "$AGENTS_AGY_DIR"/* ]]
+}
+
+# agy_links — "<fonte>\t<destino>" para cada arquivo de instruções do agy: user.md, o da
+# máquina se houver, e o agy/instructions.md, que só ele lê.
+agy_links() {
+  local user="$AGENTS_INSTRUCTIONS_DIR/user.md"
+  local machine="$AGENTS_INSTRUCTIONS_DIR/machines/$AGENTS_MACHINE.md"
+  local own="$AGENTS_AGY_DIR/instructions.md"
+  [[ -f "$user" ]] && printf '%s\t%s\n' "$user" "$GEMINI_DIR/GEMINI.md"
+  [[ -f "$machine" ]] && printf '%s\t%s\n' "$machine" "$AGY_MACHINE_MD"
+  [[ -f "$own" ]] && printf '%s\t%s\n' "$own" "$GEMINI_DIR/AGENTS.md"
+  return 0
+}

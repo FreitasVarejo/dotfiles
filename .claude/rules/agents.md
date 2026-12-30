@@ -5,10 +5,10 @@ paths:
 
 # The `agents/` package
 
-Serves Claude Code (personal machines), Cursor CLI (work WSL), OpenCode (work WSL, notebook) and
-pi (notebook); Claude Code comes first (ADRs 0027, 0046 and 0054 in
-`~/ObsidianVault/projects/workflow-ia/decisoes/`, ADR 0024 in its `supersedidas/`). OpenCode and pi
-are served only by files the setup generates, merges or links from the same sources, and no file
+Serves Claude Code (personal machines), Cursor CLI (work WSL), OpenCode (work WSL, notebook),
+pi (notebook) and the Antigravity CLI (`agy`); Claude Code comes first (ADRs 0027, 0046 and 0054 in
+`~/ObsidianVault/projects/workflow-ia/decisoes/`, ADR 0024 in its `supersedidas/`). OpenCode, pi and
+agy are served only by files the setup generates, merges or links from the same sources, and no file
 Claude Code or Cursor read changes for them. Not stowed: every
 target is a file the agents also write, so the setup hook links or merges instead
 (`agents/hooks/lib.sh` says where each agent reads from). Merges only add or update what
@@ -182,6 +182,24 @@ the repo declares; whatever the machine added stays.
   never a second shell tool, so the rules, the travas and plan mode see it, and `kill_shell` (its header says
   what ends a command). `comandos.ts` holds the processes, free of the pi package, each under
   `extensions/subagentes/vigia.py`: `~/dotfiles/agents/tests/test_pi_segundo_plano.py`.
+- `agy/`: only what the Antigravity CLI reads; it is the owner's backup agent for when the Claude
+  Code quota ends. The setup and the check act only where `agy` is installed; the tested version is
+  `AGY_TESTED_VERSION` in `~/dotfiles/agents/hooks/lib.sh`: another one warns and never blocks.
+  Where each file it reads comes from: `agy_links` in that `lib.sh` and the agy section of
+  `~/dotfiles/agents/hooks/agent_config.py`, which also translates `permissions/deny.json` and the
+  `permissions.ask` of `settings/claude.json` into its grammar (never a second list). Its file
+  rules bar only an absolute path, and one they cannot express is silently ignored by agy: measure
+  in the installed version before changing the translation. `config.json` is the fragment merged
+  into its `settings.json`; `instructions.md` is the instructions file only agy reads.
+  `hooks.json` declares its hooks, each name starting with `dotfiles-`, with `${AGY_DIR}` for this
+  directory's path; a user hook that fails lets the tool through, so a command that bars answers
+  `deny` by itself when its script breaks. `contexto/` injects at `SessionStart` what Claude Code
+  would load there and agy does not read; `travas/adaptador.py` translates its events for
+  `comum/travas.py` and bars the `edit` entries of `deny.json` that agy cannot express. It never
+  answers `allow`, which would skip the owner's approval. The handoff from a Claude Code session is
+  `claude-passagem --help`. Tests run with a fake `agy` and a temporary `HOME` and
+  `GEMINI_DIR`: `~/dotfiles/agents/tests/test_agy_setup.py`, `test_agy_contexto.py` and
+  `test_agy_travas.py` beside it.
 - `bateria/`: the cross-CLI cohesion battery, run by hand against real models (it spends quota).
   `~/dotfiles/agents/bateria/bateria --help` has the syntax and where it writes; `normaliza.py` turns
   each CLI's stream into common events and `cenarios.py` holds the scenarios. Never in `precommit.sh`

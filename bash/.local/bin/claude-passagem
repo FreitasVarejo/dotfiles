@@ -1,0 +1,687 @@
+#!/usr/bin/env python3
+"""claude-passagem: resume uma sessão do Claude Code para outro agente continuar.
+
+Lê o transcrito de ~/.claude/projects e imprime Markdown. Nada é escrito. Só
+biblioteca padrão.
+"""
+
+import argparse
+import datetime
+import glob
+import json
+import os
+import re
+import sys
+
+MAX_PADRAO = 40000
+MAX_AGENTE = 1500
+MAX_COMANDO = 200
+MAX_ARQUIVOS = 100
+MAX_TAREFAS = 50
+RESERVA_DO_AVISO = 130
+NA_LISTA = 10
+OMITIDO = "[segredo omitido]"
+DE_AGENTE = "Outro agente"
+FERRAMENTAS_DE_EDICAO = ("Edit", "Write", "NotebookEdit", "MultiEdit")
+AVISO_DE_AGENTE = "Another Claude session sent a message"
+
+AJUDA = f"""\
+Resume uma sessão do Claude Code para outro agente continuar. Só leitura.
+
+Sem argumento, a última sessão da pasta atual (também a da raiz do repo e, num
+worktree, a do clone principal); a de um `claude -p` só vale se não houver outra.
+Com o id, ou o começo dele, a sessão de qualquer projeto.
+
+Sai em Markdown: título, hora, pasta e branch; o último resumo de compactação; a
+conversa depois dele (o que o dono digitou, o texto do assistente e uma linha por
+ferramenta); os arquivos editados e a lista de tarefas. Não saem: resultado de
+ferramenta, raciocínio, imagem, subagente nem o que o Claude Code injeta. O que
+tem cara de segredo vira {OMITIDO}. Passando do teto, a conversa é cortada pelo
+começo.
+
+A máscara pega os formatos conhecidos (tokens, senha em atribuição, opção, URL
+ou `curl -u`, chave privada) e não garante todo segredo.
+
+Códigos de saída: 0 ok, 1 sem sessão, 2 uso errado.
+"""
+
+# --------------------------------------------------------------------------
+# Segredo
+#
+# Só os formatos abaixo. Toda máscara vem antes de qualquer corte por tamanho: o
+# corte no meio de um segredo o esconderia do padrão. E só se mascara o que pode
+# sair: a conversa inteira de um transcrito grande custaria segundos.
+
+CHAVE_PRIVADA = re.compile(
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----.*?"
+    r"(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\Z)", re.S)
+# Os que se reconhecem sozinhos; o último é o JWT.
+TOKEN = re.compile(
+    r"(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}|sk-[A-Za-z0-9_-]{16,}"
+    r"|AIza[A-Za-z0-9_-]{20,}|xox[a-z]-[A-Za-z0-9-]{8,}|(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Za-z0-9])"
+    r"|eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*)")
+# Com algarismo ou comprido: "Bearer authentication" em prosa não é token.
+BEARER = re.compile(
+    r"\b([Bb]earer[ \t]+)(?:(?=[A-Za-z._~+/=-]*[0-9])[A-Za-z0-9._~+/=-]{8,}|[A-Za-z0-9._~+/=-]{24,})")
+# A senha de `https://usuario:senha@host`.
+URL = re.compile(r"(?<![A-Za-z0-9+.-])([A-Za-z][A-Za-z0-9+.-]*://[^\s/:@\"'`]*:)([^\s/?#\"'`]+)@")
+# A de `curl -u usuario:senha`, com as linhas de continuação.
+CURL = re.compile(r"\bcurl\b(?:\\\r?\n|[^\n])*")
+CURL_USUARIO = re.compile(
+    r"(?<![A-Za-z0-9_-])((?:-[A-Za-z]*u|--user)(?:=|[ \t]*))"
+    r"(?:([\"'])([^:\"'\n]*:)((?:(?!\2)[^\n])+)\2|([^\s:\"'=-][^\s:\"']*:)([^\s\"']+))")
+# Um valor entre aspas (também as escapadas, de um JSON dentro de um texto; sem fechar, vai até o fim da linha).
+ENTRE_ASPAS = (r"\\\"(?:(?!\\\")[^\n])*(?:\\\"|$)|\"(?:\\.|[^\"\\\n])*(?:\"|\\?$)"
+               r"|'(?:\\.|[^'\\\n])*(?:'|\\?$)")
+# `--nome valor`; o `--nome=valor` é da atribuição.
+OPCAO = re.compile(
+    r"(?<![A-Za-z0-9_-])(--(?i:[a-z0-9-]*?(?:token|secret|password|passwd|senha|api-?key|access-key|private-key))"
+    r"[ \t]+)(?!-)(" + ENTRE_ASPAS + r"|[^\s\"'`;&|]+)", re.M)
+# `nome=valor`, `nome: valor`, `"nome": "valor"`. `KEY` sozinho só em maiúsculas: `key=` é código.
+ATRIBUICAO = re.compile(
+    r"(?<![A-Za-z0-9_.-])"
+    r"(?P<aspas>\\?[\"'`])?"
+    r"(?P<nome>(?i:[a-z0-9_.-]*?(?:token|secret|password|passwd|api[_-]?key|access[_-]?key|private[_-]?key"
+    r"|secret[_-]?key)|(?:[a-z0-9_.-]*?[_.-])?senha)|[A-Z0-9_]*KEY)"
+    r"(?(aspas)(?P=aspas))"
+    r"(?P<sinal>\*{0,2}[ \t]*(?:=>|:=|=(?!=)|:(?![:/]))\*{0,2}[ \t]*)"
+    r"(?P<valor>" + ENTRE_ASPAS + r"|`[^`\n]*`|[^\s\"'`,;&]+)", re.M)
+# Valor que é tipo, constante ou nada.
+PALAVRAS = frozenset(("none", "null", "nil", "true", "false", "undefined", "str", "string", "bytes", "int",
+                      "bool", "boolean", "number", "any", "optional", "required", "inherit"))
+
+
+def sem_aspas(valor):
+    """(a aspa que abre, o miolo, a que fecha)."""
+    abre = re.match(r"\\?[\"'`]", valor)
+    if not abre:
+        return "", valor, ""
+    aspa = abre.group(0)
+    if len(valor) >= 2 * len(aspa) and valor.endswith(aspa):
+        return aspa, valor[len(aspa):-len(aspa)], aspa
+    return aspa, valor[len(aspa):], ""
+
+
+def pode_ser_segredo(nome, valor):
+    """Fora o que claramente não é: referência, espaço reservado, constante, o próprio nome e contagem."""
+    if not valor or valor.startswith(("$", "<", "{", "%", "[segredo")) or set(valor) <= set(".…*xX"):
+        return False
+    nome, baixo = nome.lstrip("-").lower(), valor.lower()
+    return baixo not in PALAVRAS and baixo != nome and not (nome.endswith("token") and valor.isdigit())
+
+
+def parece_segredo(valor):
+    """Com algarismo, símbolo ou maiúscula no meio, ou comprido: separa uma senha de uma palavra de prosa."""
+    valor = valor.rstrip(".:!?)]}")
+    return len(valor) >= 20 or (len(valor) >= 5 and bool(re.search(r"[0-9!@#$%^*+=~]|[a-z][A-Z]", valor)))
+
+
+def sozinho_na_linha(achado):
+    """O par ocupa a linha inteira, como num YAML ou num JSON formatado."""
+    texto = achado.string
+    antes = texto[texto.rfind("\n", 0, achado.start()) + 1:achado.start()]
+    fim = texto.find("\n", achado.end())
+    depois = texto[achado.end():len(texto) if fim < 0 else fim]
+    return bool(re.fullmatch(r"[ \t]*(?:[-*+] |export )?\*{0,2}", antes)
+                and re.fullmatch(r"\*{0,2},?[ \t]*(?:#.*)?\r?", depois))
+
+
+def mascara_atribuicao(achado):
+    nome, sinal, valor = achado.group("nome", "sinal", "valor")
+    abre, miolo, fecha = sem_aspas(valor)
+    sobra = ""
+    if not abre:
+        miolo = valor.rstrip(".:)]}")
+        sobra = valor[len(miolo):]
+        # `getpass(`, `os.environ[`, `z.string(`: código, não valor.
+        if re.match(r"[A-Za-z_][\w.]*[(\[]", valor):
+            return achado.group(0)
+    if not pode_ser_segredo(nome, miolo):
+        return achado.group(0)
+    # Depois de `:` sem aspas vem muita prosa ("o token: ele expira").
+    if ":" in sinal and "=" not in sinal and abre in ("", "`"):
+        if not (parece_segredo(miolo) or (not abre and len(miolo) >= 3 and sozinho_na_linha(achado))):
+            return achado.group(0)
+    return achado.group(0)[:achado.start("valor") - achado.start()] + abre + OMITIDO + fecha + sobra
+
+
+def mascara_opcao(achado, comando):
+    opcao, valor = achado.group(1), achado.group(2)
+    abre, miolo, fecha = sem_aspas(valor)
+    nome = opcao.strip()
+    # Fora de um comando, `--token para autenticar` é prosa.
+    if not pode_ser_segredo(nome, miolo) or not (comando or abre or parece_segredo(miolo) or len(miolo) >= 12):
+        return achado.group(0)
+    return opcao + abre + OMITIDO + fecha
+
+
+def mascara_usuario(achado):
+    opcao, aspa, usuario, senha, usuario_nu, senha_nua = achado.groups()
+    if (senha or senha_nua).startswith(("$", "<", "{", "[segredo")):
+        return achado.group(0)
+    if aspa:
+        return opcao + aspa + usuario + OMITIDO + aspa
+    return opcao + usuario_nu + OMITIDO
+
+
+def mascara_url(achado):
+    if achado.group(2).startswith(("$", "<", "{")):
+        return achado.group(0)
+    return achado.group(1) + OMITIDO + "@"
+
+
+def mascara(texto, comando=False):
+    """`comando` diz que o texto é um comando do shell, onde o que segue `--token` é o valor dele."""
+    texto = CHAVE_PRIVADA.sub(OMITIDO, texto)
+    texto = TOKEN.sub(OMITIDO, texto)
+    texto = BEARER.sub(lambda m: m.group(1) + OMITIDO, texto)
+    texto = URL.sub(mascara_url, texto)
+    texto = CURL.sub(lambda m: CURL_USUARIO.sub(mascara_usuario, m.group(0)), texto)
+    texto = OPCAO.sub(lambda m: mascara_opcao(m, comando), texto)
+    return ATRIBUICAO.sub(mascara_atribuicao, texto)
+
+
+def em_uma_linha(texto, limite, comando=False):
+    linha = " ".join(mascara(texto, comando).split())
+    return linha if len(linha) <= limite else linha[:limite - 1] + "…"
+
+
+# --------------------------------------------------------------------------
+# Onde estão as sessões
+
+
+def pasta_dos_projetos():
+    return os.path.expanduser("~/.claude/projects")
+
+
+def slug(caminho):
+    return re.sub(r"[^A-Za-z0-9]", "-", caminho)
+
+
+def pastas_da_sessao(cwd):
+    """A pasta, a raiz do repo dela e, num worktree, o clone principal."""
+    pastas = [cwd]
+    atual = cwd
+    while True:
+        git = os.path.join(atual, ".git")
+        if os.path.exists(git):
+            pastas.append(atual)
+            if os.path.isfile(git):
+                try:
+                    with open(git, encoding="utf-8", errors="replace") as f:
+                        achado = re.search(r"^gitdir:\s*(.+?)\s*$", f.read(4096), re.M)
+                except OSError:
+                    achado = None
+                if achado:
+                    gitdir = os.path.normpath(os.path.join(atual, achado.group(1)))
+                    principal = re.match(r"(.*)/\.git/worktrees/[^/]+$", gitdir)
+                    if principal:
+                        pastas.append(principal.group(1))
+            break
+        if os.path.dirname(atual) == atual:
+            break
+        atual = os.path.dirname(atual)
+    return list(dict.fromkeys(pastas))
+
+
+def linhas_do_fim(caminho):
+    """As linhas do arquivo, da última para a primeira."""
+    with open(caminho, "rb") as f:
+        posicao = f.seek(0, os.SEEK_END)
+        bloco, resto = 1 << 16, b""
+        while posicao > 0:
+            n = min(bloco, posicao)
+            posicao -= n
+            f.seek(posicao)
+            partes = (f.read(n) + resto).split(b"\n")
+            resto = partes[0]
+            yield from reversed(partes[1:])
+            bloco = min(bloco * 2, 1 << 22)
+        if resto:
+            yield resto
+
+
+def objeto(linha):
+    """A linha como objeto; None para a quebrada (sessão ainda aberta)."""
+    try:
+        d = json.loads(linha.decode("utf-8", errors="replace"))
+    except (ValueError, RecursionError):
+        return None
+    return d if isinstance(d, dict) else None
+
+
+def instante(carimbo):
+    if not isinstance(carimbo, str):
+        return None
+    try:
+        return datetime.datetime.fromisoformat(carimbo.replace("Z", "+00:00")).timestamp()
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def ultima_atividade(caminho):
+    for linha in linhas_do_fim(caminho):
+        if b'"timestamp"' in linha:
+            quando = instante((objeto(linha) or {}).get("timestamp"))
+            if quando is not None:
+                return quando
+    return None
+
+
+def por_atividade(caminhos):
+    """(instante, caminho), a mais recente primeiro, pela última linha com `timestamp`."""
+    achadas = []
+    for caminho in caminhos:
+        try:
+            quando = ultima_atividade(caminho)
+        except OSError:
+            continue
+        if quando is not None:
+            achadas.append((quando, caminho))
+    return sorted(achadas, reverse=True)
+
+
+def da_pasta(cwd):
+    caminhos = []
+    for pasta in pastas_da_sessao(cwd):
+        caminhos += glob.glob(os.path.join(glob.escape(pasta_dos_projetos()), slug(pasta), "*.jsonl"))
+    return por_atividade(dict.fromkeys(caminhos))
+
+
+# --------------------------------------------------------------------------
+# Quem disse o quê
+
+
+def textos(conteudo):
+    """Só os blocos de texto: resultado de ferramenta, raciocínio e imagem ficam."""
+    if isinstance(conteudo, str):
+        return [conteudo]
+    if not isinstance(conteudo, list):
+        return []
+    return [b["text"] for b in conteudo
+            if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)]
+
+
+def limpa(texto):
+    """O que o dono digitou num bloco de texto da linha `user`, ou ""."""
+    texto = re.sub(r"<system-reminder>.*?(?:</system-reminder>|\Z)", "", texto, flags=re.S).strip()
+    if texto.startswith(("<local-command-", "<task-notification>", "<bash-stdout>", "<bash-stderr>",
+                         "Stop hook feedback:", "[Request interrupted")):
+        return ""
+    if texto.startswith(("<command-name>", "<command-message>")):
+        nome = re.search(r"<command-name>(.*?)</command-name>", texto, re.S)
+        args = re.search(r"<command-args>(.*?)</command-args>", texto, re.S)
+        if nome:
+            return f"{nome.group(1).strip()} {args.group(1).strip() if args else ''}".strip()
+    comando = re.match(r"<bash-input>(.*?)</bash-input>", texto, re.S)
+    if comando:
+        return "! " + comando.group(1).strip()
+    return texto
+
+
+def origem(d):
+    o = d.get("origin")
+    return o.get("kind") if isinstance(o, dict) else None
+
+
+def fala_do_usuario(d):
+    """(quem, texto cru) de uma linha `user` ou de um anexo `queued_command`, ou None."""
+    if d.get("type") == "attachment":
+        anexo = d.get("attachment")
+        if not isinstance(anexo, dict) or anexo.get("type") != "queued_command":
+            return None
+        kind, meta = origem(anexo), anexo.get("isMeta")
+        blocos = textos(anexo.get("prompt"))
+        if kind != "human" and kind != "peer":
+            return None
+    else:
+        mensagem = d.get("message")
+        kind, meta = origem(d), d.get("isMeta") or d.get("isVisibleInTranscriptOnly")
+        blocos = textos(mensagem.get("content")) if isinstance(mensagem, dict) else []
+    junto = "\n".join(blocos).strip()
+    # A de outro agente vem marcada como `isMeta`, e mesmo assim entra, cortada.
+    if kind == "peer" or junto.startswith(AVISO_DE_AGENTE):
+        return (DE_AGENTE, junto) if junto else None
+    if meta or kind not in (None, "human"):
+        return None
+    texto = "\n".join(filter(None, map(limpa, blocos)))
+    return ("Dono", texto) if texto else None
+
+
+def linha_de_ferramenta(nome, entrada):
+    for chave in ("file_path", "notebook_path", "path"):
+        if isinstance(entrada.get(chave), str):
+            return em_uma_linha(f"{nome} {entrada[chave]}", MAX_COMANDO + len(nome) + 1)
+    if isinstance(entrada.get("command"), str):
+        return f"{nome} {em_uma_linha(entrada['command'], MAX_COMANDO, comando=True)}"
+    return nome
+
+
+class Sessao:
+    def __init__(self, caminho):
+        self.id = os.path.basename(caminho)[:-len(".jsonl")]
+        self.titulo = self.titulo_do_dono = self.cwd = self.branch = self.quando = None
+        self.resumo = ""
+        self.conversa = []  # (quem, texto cru); numa ferramenta, (None, (nome, entrada))
+        self.arquivos = {}
+        self.todos = []
+        self.tarefas = {}  # id da chamada TaskCreate -> tarefa
+        self.usa_tarefas = False
+        vistos = set()
+        with open(caminho, "rb") as f:
+            for bruta in f:
+                d = objeto(bruta)
+                if d is None or d.get("isSidechain"):
+                    continue
+                uuid = d.get("uuid")
+                if uuid:
+                    if uuid in vistos:
+                        continue
+                    vistos.add(uuid)
+                self.le(d)
+
+    def le(self, d):
+        tipo = d.get("type")
+        if tipo == "ai-title":
+            self.titulo = d.get("aiTitle") or self.titulo
+        elif tipo == "custom-title":
+            self.titulo_do_dono = d.get("customTitle") or self.titulo_do_dono
+        self.quando = instante(d.get("timestamp")) or self.quando
+        self.cwd = d.get("cwd") or self.cwd
+        self.branch = d.get("gitBranch") or self.branch
+        mensagem = d.get("message") if isinstance(d.get("message"), dict) else {}
+        if tipo == "user" and d.get("isCompactSummary"):
+            self.resumo = "\n".join(textos(mensagem.get("content"))).strip()
+            self.conversa = []
+            return
+        if tipo == "user":
+            self.id_de_tarefa(d, mensagem)
+        if tipo in ("user", "attachment"):
+            fala = fala_do_usuario(d)
+            if fala:
+                self.conversa.append(fala)
+        elif tipo == "assistant" and not d.get("isApiErrorMessage") and mensagem.get("model") != "<synthetic>":
+            conteudo = mensagem.get("content")
+            if isinstance(conteudo, str):
+                conteudo = [{"type": "text", "text": conteudo}]
+            for bloco in conteudo if isinstance(conteudo, list) else []:
+                if not isinstance(bloco, dict):
+                    continue
+                if bloco.get("type") == "text" and str(bloco.get("text", "")).strip():
+                    self.conversa.append(("Claude", str(bloco["text"]).strip()))
+                elif bloco.get("type") == "tool_use":
+                    self.ferramenta(bloco)
+
+    def ferramenta(self, bloco):
+        nome = str(bloco.get("name"))
+        entrada = bloco.get("input") if isinstance(bloco.get("input"), dict) else {}
+        self.conversa.append((None, (nome, entrada)))
+        caminho = entrada.get("file_path") or entrada.get("notebook_path")
+        if nome in FERRAMENTAS_DE_EDICAO and isinstance(caminho, str):
+            self.arquivos.pop(caminho, None)  # a última edição fica no fim
+            self.arquivos[caminho] = None
+        if nome == "TodoWrite" and isinstance(entrada.get("todos"), list):
+            self.todos = [(t.get("status"), t.get("content")) for t in entrada["todos"] if isinstance(t, dict)]
+            self.usa_tarefas = False
+        elif nome == "TaskCreate":
+            self.tarefas[bloco.get("id")] = {"id": str(len(self.tarefas) + 1), "status": "pending",
+                                             "texto": entrada.get("subject")}
+            self.usa_tarefas = True
+        elif nome == "TaskUpdate":
+            for tarefa in self.tarefas.values():
+                if tarefa["id"] == str(entrada.get("taskId")):
+                    tarefa["status"] = entrada.get("status") or tarefa["status"]
+                    tarefa["texto"] = entrada.get("subject") or tarefa["texto"]
+            self.usa_tarefas = True
+
+    def id_de_tarefa(self, d, mensagem):
+        """O id que o Claude Code deu a uma tarefa criada: só o número, nada mais do resultado."""
+        resultado = d.get("toolUseResult")
+        tarefa = resultado.get("task") if isinstance(resultado, dict) else None
+        if not isinstance(tarefa, dict) or tarefa.get("id") is None:
+            return
+        conteudo = mensagem.get("content")
+        for bloco in conteudo if isinstance(conteudo, list) else []:
+            if isinstance(bloco, dict) and bloco.get("tool_use_id") in self.tarefas:
+                self.tarefas[bloco["tool_use_id"]]["id"] = str(tarefa["id"])
+
+    def lista_de_tarefas(self):
+        if not self.usa_tarefas:
+            return self.todos
+        return [(t["status"], t["texto"]) for t in self.tarefas.values() if t["status"] != "deleted"]
+
+    def nome(self):
+        return em_uma_linha(str(self.titulo or self.titulo_do_dono or "(sem título)"), MAX_COMANDO)
+
+
+def tem_conversa(caminho):
+    """A sessão tem o que passar adiante: a aberta só para um `/exit` ou um `/clear` não conta."""
+    try:
+        with open(caminho, "rb") as f:
+            for bruta in f:
+                d = objeto(bruta)
+                if d is None or d.get("isSidechain"):
+                    continue
+                if d.get("isCompactSummary"):
+                    return True
+                if d.get("type") in ("user", "attachment"):
+                    fala = fala_do_usuario(d)
+                    if fala and not re.fullmatch(r"/\S+", fala[1]):
+                        return True
+                mensagem = d.get("message")
+                if d.get("type") == "assistant" and isinstance(mensagem, dict) and not d.get("isApiErrorMessage"):
+                    if mensagem.get("model") != "<synthetic>" and any(t.strip() for t in textos(mensagem.get("content"))):
+                        return True
+    except OSError:
+        pass
+    return False
+
+
+def automatica(caminho):
+    """A sessão é de um `claude -p`: roda por um script, e não é o trabalho que o dono deixou aberto."""
+    try:
+        with open(caminho, "rb") as f:
+            for bruta in f:
+                entrada = (objeto(bruta) or {}).get("entrypoint") if b'"entrypoint"' in bruta else None
+                if entrada:
+                    return entrada == "sdk-cli"
+    except OSError:
+        pass
+    return False
+
+
+# --------------------------------------------------------------------------
+# Saída
+
+
+def hora_local(quando):
+    return datetime.datetime.fromtimestamp(quando).strftime("%Y-%m-%d %H:%M") if quando else "?"
+
+
+def mostra(quem, cru):
+    """O texto de um item da conversa como sai: mascarado e, se preciso, cortado."""
+    if quem is None:
+        return linha_de_ferramenta(*cru)
+    texto = mascara(cru)
+    if quem == DE_AGENTE and len(texto) > MAX_AGENTE:
+        texto = texto[:MAX_AGENTE] + " [mensagem cortada]"
+    return texto
+
+
+def conversa_que_cabe(conversa, espaco):
+    """O fim da conversa em até `espaco` caracteres, com o aviso do que saiu do começo."""
+    def bloco(n):
+        quem, cru = conversa[n]
+        if quem is None:
+            return ("\n" if n > 0 and conversa[n - 1][0] is None else "\n\n") + "- " + mostra(quem, cru)
+        return f"\n\n**{quem}:**\n{mostra(quem, cru)}"
+
+    do_fim, usado, n = [], 0, len(conversa)
+    while n > 0 and usado <= espaco:
+        n -= 1
+        do_fim.append(bloco(n))
+        usado += len(do_fim[-1])
+    if usado <= espaco:
+        return "".join(reversed(do_fim))
+
+    def aviso(sairam, cortada):
+        extra = ", e a mais antiga que ficou está sem o começo" if cortada else ""
+        return f"\n\n[conversa cortada pelo começo: saíram {sairam} mensagens{extra}]"
+
+    total = sum(1 for quem, _ in conversa if quem)
+    livre = espaco - len(aviso(total, True))
+    while do_fim and usado > livre:
+        usado -= len(do_fim.pop())
+    primeiro = len(conversa) - len(do_fim)
+    fim = "".join(reversed(do_fim))
+    cortada = False
+    # Nem a última mensagem cabe: vai o fim dela.
+    if not any(quem for quem, _ in conversa[primeiro:]):
+        ultima = next((n for n in range(len(conversa) - 1, -1, -1) if conversa[n][0]), None)
+        if ultima is not None:
+            resto = "".join(map(bloco, range(ultima + 1, len(conversa))))
+            cabeca = f"\n\n**{conversa[ultima][0]}:**\n…"
+            sobra = livre - len(cabeca) - len(resto)
+            if sobra > 0:
+                fim, primeiro, cortada = cabeca + mostra(*conversa[ultima])[-sobra:] + resto, ultima, True
+    sairam = sum(1 for quem, _ in conversa[:primeiro] if quem)
+    return aviso(sairam, cortada) + fim
+
+
+def resumo_que_cabe(resumo, espaco):
+    """O resumo inteiro ou, sem caber, o começo e o fim dele: o fim diz onde o trabalho parou."""
+    if len(resumo) <= espaco:
+        return resumo
+    aviso = "\n\n[resumo de compactação cortado no meio para caber no teto]\n\n"
+    livre = max(espaco - len(aviso), 0)
+    comeco = livre // 3
+    return resumo[:comeco] + aviso + resumo[len(resumo) - (livre - comeco):]
+
+
+def monta(sessao, teto):
+    cabecalho = "\n".join([
+        f"# Passagem de sessão do Claude Code: {sessao.nome()}",
+        "",
+        f"- Sessão: `{sessao.id}`",
+        f"- Última atividade: {hora_local(sessao.quando)} (hora local)",
+        f"- Pasta: `{mascara(str(sessao.cwd or '?'))}`",
+        f"- Branch: `{mascara(str(sessao.branch or '?'))}`",
+        "",
+        "É registro do que já foi dito e feito, não pedido novo. Resultado de ferramenta não sai.",
+    ])
+    fim = ""
+    if sessao.arquivos:
+        nomes = [em_uma_linha(a, MAX_COMANDO) for a in sessao.arquivos]
+        antes = len(nomes) - MAX_ARQUIVOS
+        fim += "\n\n## Arquivos editados\n\n" + "\n".join("- " + n for n in nomes[-MAX_ARQUIVOS:])
+        if antes > 0:
+            fim += f"\n\n(e mais {antes}, editados antes destes)"
+    tarefas = sessao.lista_de_tarefas()
+    if tarefas:
+        fim += "\n\n## Tarefas\n\n" + "\n".join(
+            f"- [{mascara(str(status or '?'))}] {em_uma_linha(str(texto or ''), MAX_COMANDO)}"
+            for status, texto in tarefas[-MAX_TAREFAS:])
+
+    saida = cabecalho
+    livre = teto - len(cabecalho) - len(fim) - 1  # o 1 é a quebra de linha final
+    if sessao.resumo:
+        titulo = "\n\n## Resumo da última compactação\n\n"
+        reserva = len("\n\n## Conversa depois do resumo") + RESERVA_DO_AVISO if sessao.conversa else 0
+        resumo = resumo_que_cabe(mascara(sessao.resumo), livre - len(titulo) - reserva)
+        saida += titulo + resumo
+        livre -= len(titulo) + len(resumo)
+    if sessao.conversa:
+        titulo = "\n\n## Conversa depois do resumo" if sessao.resumo else "\n\n## Conversa"
+        saida += titulo + conversa_que_cabe(sessao.conversa, livre - len(titulo))
+    saida += fim
+    return saida[:teto - 1] + "\n"
+
+
+# --------------------------------------------------------------------------
+# Linha de comando
+
+
+def falha(mensagem, codigo):
+    print(f"claude-passagem: {mensagem}", file=sys.stderr)
+    return codigo
+
+
+def escolhe_por_id(prefixo):
+    """(caminho, None) da sessão cujo id começa com `prefixo`, ou (None, código de saída)."""
+    if not re.fullmatch(r"[0-9A-Za-z-]+", prefixo):
+        return None, falha(f"id inválido: {prefixo!r}", 2)
+    achadas = por_atividade(glob.glob(os.path.join(glob.escape(pasta_dos_projetos()), "*", prefixo + "*.jsonl")))
+    achadas = [(q, c) for q, c in achadas if tem_conversa(c)]
+    exatas = [(q, c) for q, c in achadas if os.path.basename(c) == prefixo + ".jsonl"]
+    if exatas:
+        return exatas[0][1], None
+    ids = list(dict.fromkeys(os.path.basename(c)[:-len(".jsonl")] for _, c in achadas))
+    if not ids:
+        return None, falha(f"nenhuma sessão com o id {prefixo}", 1)
+    if len(ids) > 1:
+        return None, falha(f"mais de uma sessão começa com {prefixo}: {', '.join(ids[:NA_LISTA])}", 2)
+    return achadas[0][1], None
+
+
+def lista(cwd):
+    linhas = []
+    for _, caminho in da_pasta(cwd):
+        if len(linhas) == NA_LISTA:
+            break
+        if not tem_conversa(caminho):
+            continue
+        s = Sessao(caminho)
+        linhas.append(f"{hora_local(s.quando)}  {s.id[:8]}  {s.nome()}  ({mascara(str(s.branch or '?'))})")
+    if not linhas:
+        return falha("nenhuma sessão do Claude Code nesta pasta", 1)
+    print("\n".join(linhas))
+    return 0
+
+
+def teto_valido(texto):
+    n = int(texto)
+    if n <= 0:
+        raise argparse.ArgumentTypeError("o teto é um número maior que zero")
+    return n
+
+
+def main(argv):
+    p = argparse.ArgumentParser(prog="claude-passagem", description=AJUDA, add_help=False,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("-h", "--help", action="help", help="mostra esta ajuda")
+    p.add_argument("id", nargs="?", help="id da sessão, ou o começo dele")
+    p.add_argument("--lista", action="store_true", help=f"as últimas {NA_LISTA} sessões desta pasta")
+    p.add_argument("--max", metavar="N", type=teto_valido, default=MAX_PADRAO,
+                   help=f"teto da saída em caracteres (padrão {MAX_PADRAO})")
+    args = p.parse_args(argv)
+    if args.lista and args.id:
+        p.error("--lista não leva id")
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    cwd = os.getcwd()
+    if args.lista:
+        return lista(cwd)
+    if args.id is not None:
+        caminho, codigo = escolhe_por_id(args.id)
+        if caminho is None:
+            return codigo
+    else:
+        com_conversa = [c for _, c in da_pasta(cwd) if tem_conversa(c)]
+        # Só com automáticas na pasta, vale a última delas.
+        caminho = next((c for c in com_conversa if not automatica(c)), next(iter(com_conversa), None))
+        if caminho is None:
+            return falha("nenhuma sessão do Claude Code nesta pasta", 1)
+    try:
+        sys.stdout.write(monta(Sessao(caminho), args.max))
+    except OSError as erro:
+        if isinstance(erro, BrokenPipeError):
+            raise
+        return falha(f"não deu para ler {caminho}: {erro}", 1)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except BrokenPipeError:  # `claude-passagem | head`
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        sys.exit(0)

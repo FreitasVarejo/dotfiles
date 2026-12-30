@@ -8,8 +8,10 @@
 # permissions/deny.json em cada agente presente, o settings/claude.json, as
 # travas de travas/, as instruções de usuário de instructions/ e os subagentes
 # de subagents/ no Claude Code, o `excalidraw` no PATH (aviso), o alvo opencode
-# (opencode.json, arquivos gerados, comandos e plugins linkados) onde há OpenCode 2.x, e o
-# alvo pi (extensões linkadas, settings.json, mcp.json e a versão testada) onde há pi.
+# (opencode.json, arquivos gerados, comandos e plugins linkados) onde há OpenCode 2.x, o
+# alvo pi (extensões linkadas, settings.json, mcp.json e a versão testada) onde há pi, e o
+# alvo agy (instruções linkadas, settings.json, skills.json, mcp_config.json, hooks.json e a
+# versão testada) onde há agy.
 
 DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=../../lib/common.sh
@@ -42,6 +44,12 @@ if [[ -n "$PI_VER" ]]; then
   log_success "pi encontrado: $PI_VER ($(command -v pi))"
 else
   log_optional "pi não encontrado: o alvo pi se omite."
+fi
+AGY_VER=$(agy_version)
+if [[ -n "$AGY_VER" ]]; then
+  log_success "agy encontrado: $AGY_VER ($(command -v agy))"
+else
+  log_optional "agy não encontrado: o alvo agy se omite."
 fi
 
 # report_link <fonte> <destino> — o symlink que o setup.sh cria para um agente: faltar é
@@ -465,6 +473,64 @@ else
     fi
     if [[ ! -e "$OPENCODE_MODELS_FILE" ]]; then
       log_warn "pi: sem ${OPENCODE_MODELS_FILE/#$HOME/\~}; o modelo da sessão fica o que o pi tiver"
+    fi
+  fi
+fi
+
+# 10. Antigravity CLI ---------------------------------------------------------------
+# Só onde há agy. Versão diferente da testada é aviso. Instrução, skills, deny, ask e hooks que
+# faltam são vermelhos. MCP é aviso, como o dos outros agentes, e o resto do settings.json
+# também: é o arquivo em que o agy salva o que o dono muda na tela.
+echo ""
+log_info "--- Antigravity CLI (agents/agy/) ---"
+if [[ -z "$AGY_VER" ]]; then
+  log_optional "Sem agy: alvo agy não verificado."
+else
+  if [[ "$AGY_VER" != "$AGY_TESTED_VERSION" ]]; then
+    log_warn "agy $AGY_VER: o alvo agy foi testado na $AGY_TESTED_VERSION; confira o que o deny e os hooks fazem"
+  fi
+  mapfile -t AGY_LINKS < <(agy_links)
+  for pair in "${AGY_LINKS[@]}"; do
+    [[ -n "$pair" ]] || continue
+    IFS=$'\t' read -r src dest <<<"$pair"
+    report_link "$src" "$dest"
+  done
+  if [[ ! -f "$AGENTS_INSTRUCTIONS_DIR/machines/$AGENTS_MACHINE.md" ]] &&
+    [[ -L "$AGY_MACHINE_MD" ]] && points_into_instructions "$AGY_MACHINE_MD"; then
+    log_warn "${AGY_MACHINE_MD/#$HOME/\~} sobrou de outra época"
+    echo "    -> Rodar: ./setup.sh"
+  fi
+  if ! command -v python3 &>/dev/null; then
+    log_optional "Sem python3: config do agy não comparada com o repo."
+  else
+    diff=$(agent_config agy-plan "$GEMINI_DIR" "$AGENTS_PKG_DIR")
+    plan_status=$?
+    if ((plan_status != 0)); then
+      config_failed "agy"
+    elif [[ -z "$diff" ]]; then
+      log_success "agy: config em dia (${GEMINI_DIR/#$HOME/\~})"
+    else
+      while IFS=$'\t' read -r key verdict; do
+        case "$key" in
+          mcp_config.json:*)
+            log_warn "agy: MCP '${key##*.}' fora do repo ($verdict). Execute ./setup.sh para registrar."
+            ;;
+          settings.json:permissions*)
+            log_missing "agy: $key fora do repo ($verdict)"
+            echo "    -> Aplicar: ./setup.sh"
+            fail_check
+            ;;
+          settings.json:*)
+            log_warn "agy: $key diferente do repo ($verdict)"
+            echo "    -> Aplicar: ./setup.sh"
+            ;;
+          *)
+            log_missing "agy: $key fora do repo ($verdict)"
+            echo "    -> Aplicar: ./setup.sh"
+            fail_check
+            ;;
+        esac
+      done <<<"$diff"
     fi
   fi
 fi
