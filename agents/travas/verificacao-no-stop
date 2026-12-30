@@ -24,8 +24,10 @@ optou, Edit e Write deixam a lista só com a raiz, para a skill `fechar` saber o
 a sessão escreveu (ADR 0039); o Bash ali não conta. A lista é por sessão e por
 repo, e o que outra sessão suja no mesmo repo não entra nela. O que já estava
 sujo antes da sessão só entra se ela tocar o arquivo, e aí ela responde por ele
-inteiro. O Bash conta no repo do cwd e nos que a sessão já tocou. O formato da
-lista é do `toques.py`, ao lado deste script.
+inteiro. O Bash conta no repo do cwd, nos que a sessão já tocou e nos das pastas
+que o comando nomeia (`cd`, `git -C`, `git worktree add`); a worktree que ele
+mesmo cria não tinha nada antes. Só o literal: a pasta que vem de variável escapa.
+O formato da lista é do `toques.py`, ao lado deste script.
 
 O Bash de um subagente pode seguir rodando quando o turno principal acaba. Quando o
 pedido diz o processo dele (`agente_pid`, que só o pi manda), o Stop assenta a
@@ -62,19 +64,24 @@ import sys
 import time
 
 
-def load_toques():
-    """O dono dos toques (`toques.py`, ao lado deste script), por caminho: o `python3 -I` com
-    que o hook roda tira a pasta do script do `sys.path`."""
+def load_sibling(name):
+    """O módulo `<name>.py` ao lado deste script (`toques`, o dono dos toques, e `comando`, o
+    leitor de comando das travas), por caminho: o `python3 -I` com que o hook roda tira a pasta
+    do script do `sys.path`."""
     sys.dont_write_bytecode = True
-    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "toques.py")
-    loader = importlib.machinery.SourceFileLoader("toques", path)
-    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("toques", loader))
+    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), name + ".py")
+    loader = importlib.machinery.SourceFileLoader(name, path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
     loader.exec_module(module)
     return module
 
 
-toques = load_toques()
+toques = load_sibling("toques")
 FILE_TOOLS = {"Edit", "Write", "NotebookEdit", "MultiEdit"}
+# As opções globais do git, e as do `worktree add`, que levam o valor na palavra seguinte.
+GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env",
+                     "--attr-source"}
+WORKTREE_VALUE_OPTIONS = {"-b", "-B", "-fb", "-fB", "-qb", "-qB", "--reason"}
 # Primeira linha do carimbo. Arquivo sem ela é do formato da linha de base (antes
 # da ADR 0037) e vale como vazio.
 STAMP_TAG = "# carimbo v2"
@@ -117,6 +124,59 @@ def read(path):
             return fh.read().strip()
     except OSError:
         return None
+
+
+def named_paths(command, cwd):
+    """`(pastas, worktrees)` que o comando nomeia: a pasta em que roda cada comando simples (que
+    segue o `cd`), as do `git -C` e o caminho de cada `git worktree add`. Só o literal: o que sobra
+    com `$` ou crase só a execução sabe."""
+    comando = load_sibling("comando")
+    folders, worktrees = set(), set()
+    for cmd in comando.simple_commands(command, cwd):
+        folders.add(cmd.cwd)
+        words = cmd.words
+        if not words or os.path.basename(words[0]) != "git":
+            continue
+        here, i = cmd.cwd, 1
+        while i < len(words) and words[i].startswith("-"):
+            if words[i] == "-C" and i + 1 < len(words):
+                here = comando.resolve(words[i + 1], here)
+                folders.add(here)
+            i += 2 if words[i] in GIT_VALUE_OPTIONS else 1
+        if words[i:i + 2] != ["worktree", "add"]:
+            continue
+        args = iter(words[i + 2:])
+        for arg in args:
+            if arg in WORKTREE_VALUE_OPTIONS:
+                next(args, None)
+            elif not arg.startswith("-"):
+                worktrees.add(comando.resolve(arg, here))
+                break
+    return tuple({p for p in paths if "$" not in p and "`" not in p} for paths in (folders, worktrees))
+
+
+def named_repos(command, cwd):
+    """`(raízes, novas)`: os repos que optaram entre as pastas que o comando nomeia, e as worktrees
+    que ele ainda vai criar. Leitura que falhe não nomeia nada: a foto do cwd sai do mesmo jeito."""
+    try:
+        folders, worktrees = named_paths(command, cwd)
+        roots = {r for r in map(toques.repo_root, folders) if toques.opted_in(r)}
+        return roots, sorted(w for w in worktrees if toques.repo_root(w) != w)
+    except Exception:
+        return set(), []
+
+
+def note_new_worktrees(data):
+    """Junta à foto deste Bash, na chave `novas`, as worktrees que ele vai criar (o `snapshot` as
+    deixa no pedido)."""
+    if not data.get("novas"):
+        return
+    path = snapshot_path(data["session_id"], data.get("tool_use_id"))
+    with open(path) as fh:
+        snap = json.load(fh)
+    snap["novas"] = data["novas"]
+    with open(path, "w") as fh:
+        json.dump(snap, fh)
 
 
 def snapshot_path(session_id, tool_use_id):
@@ -162,12 +222,14 @@ def snapshot(data):
     for root, _ in toques.session_lists(data["session_id"]):
         if toques.opted_in(root):
             roots.add(root)
+    named, data["novas"] = named_repos((data.get("tool_input") or {}).get("command"), data.get("cwd"))
+    roots |= named
     sujos = {}
     for root in roots:
         now = toques.dirty(root)
         if now is not None:
             sujos[root] = {rel: mtime(root, rel) for rel in now}
-    if not sujos:
+    if not sujos and not data["novas"]:
         return
     os.makedirs(toques.runtime_dir(), exist_ok=True)
     with open(snapshot_path(data["session_id"], data.get("tool_use_id")), "w") as fh:
@@ -213,6 +275,10 @@ def settle(session_id, path, at_stop=False, live=()):
             os.remove(path)
     except (OSError, ValueError):
         return
+    for root in snap.get("novas", ()):
+        # A worktree que o Bash criou não tinha nada antes: tudo o que está sujo nela é dele.
+        if toques.repo_root(root) == root and toques.opted_in(root):
+            snap["sujos"].setdefault(root, {})
     for root, before in snap["sujos"].items():
         now = toques.dirty(root)
         if now is None:
@@ -336,6 +402,7 @@ def main():
         return
     if sys.argv[1:] == ["marca"]:
         mark(data)
+        note_new_worktrees(data)
     elif sys.argv[1:] == ["pos-bash"]:
         pos_bash(data)
     else:
