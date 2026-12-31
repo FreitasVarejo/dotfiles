@@ -13,12 +13,12 @@
         <platform>switch</platform>
         <theme>switch2</theme>
     </system>
-    <!-- Switch 1: substitui o sistema embutido porque os jogos moram em ~/Jogos/switch1,
-         fora do %ROMPATH%, e para abrir o Ryujinx em tela cheia. -->
+    <!-- Switch 1: substitui o sistema embutido porque os jogos moram em
+         %ROMPATH%/switch1, e não em switch, e para abrir o Ryujinx em tela cheia. -->
     <system>
         <name>switch</name>
         <fullname>Nintendo Switch</fullname>
-        <path>~/Jogos/switch1</path>
+        <path>%ROMPATH%/switch1</path>
         <extension>.nca .NCA .nro .NRO .nso .NSO .nsp .NSP .xci .XCI</extension>
         <command label="Ryujinx (Standalone)">~/.local/bin/romm-es-de abre ~/.local/bin/jogo-tela-cheia ryujinx %EMULATOR_RYUJINX% --fullscreen %ROM%</command>
         <platform>switch</platform>
@@ -31,7 +31,7 @@
     <system>
         <name>wii</name>
         <fullname>Nintendo Wii</fullname>
-        <path>~/Jogos/wii</path>
+        <path>%ROMPATH%/wii</path>
         <extension>.ciso .CISO .dff .DFF .dol .DOL .elf .ELF .gcm .GCM .gcz .GCZ .iso .ISO .json .JSON .m3u .M3U .rvz .RVZ .tgc .TGC .wad .WAD .wbfs .WBFS .wia .WIA .7z .7Z .zip .ZIP .sh</extension>
         <command label="Dolphin (Standalone)">%INJECT%=%BASENAME%.esprefix ~/.local/bin/romm-es-de abre ~/.local/bin/jogo-tela-cheia dolphin %EMULATOR_DOLPHIN% -b -C Dolphin.Display.RenderToMain=True -e %ROM%</command>
         <command label="Abrir emulador">bash %ROM%</command>
