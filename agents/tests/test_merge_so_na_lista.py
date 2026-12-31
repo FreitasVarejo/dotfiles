@@ -20,7 +20,7 @@ PKG = Path(__file__).resolve().parents[1]
 SCRIPT = PKG / "travas" / "merge-so-na-lista"
 DADOS = PKG / "travas" / "merge-so-na-lista.json"
 LISTA = ["freitask-mcp", "mcp-gateway", "freitask.nvim", "pessoal", "volume", "ui-library", "five-sols-on-mars",
-         "backup-essencial", "pi01-docker-system"]
+         "pi01-docker-system"]
 DENTRO = "FreitasVarejo/volume"
 FORA = "FreitasVarejo/bjju-vision"
 
@@ -367,6 +367,8 @@ class SempreRecusa(Trava):
         (self.dentro / "merge.graphql").write_text("mutation { mergePullRequest(input: {}) { clientMutationId } }")
         self.barram("gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'",
                     "gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {}) { x } }'",
+                    "gh api graphql -f query='mutation { enqueuePullRequest(input: {}) { x } }'",
+                    "gh api graphql -f query='mutation { mergeBranch(input: {}) { x } }'",
                     "gh api /graphql -F query=@merge.graphql", "gh api graphql --input merge.graphql",
                     "gh api graphql -F query=@- <<'E'\nmutation { mergePullRequest(input: {}) { x } }\nE",
                     "Q='mutation { mergePullRequest }'; gh api graphql -f query=\"$Q\"",

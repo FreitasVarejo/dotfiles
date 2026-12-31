@@ -7,8 +7,8 @@ resto são as permissões. Devolve `permissionDecision: "deny"` quando um comand
 - `gh pr merge` num repo fora da lista, ou que o texto e o disco não dizem com certeza qual é;
 - `gh pr merge --admin`, ou um merge dentro de `ssh host`, em qualquer repo;
 - `gh api` que mergeia, em qualquer repo: `pulls/<n>/merge` com PUT, `repos/<repo>/merges` com qualquer método
-  que escreve (o POST de `-f`, `-F` e `--input` sem `-X` entra) e graphql com `mergePullRequest` ou
-  `enablePullRequestAutoMerge`.
+  que escreve (o POST de `-f`, `-F` e `--input` sem `-X` entra) e graphql com `mergePullRequest`,
+  `enablePullRequestAutoMerge`, `enqueuePullRequest` ou `mergeBranch`.
 
 O repo se lê na precedência do `gh`: a URL da PR, `-R`/`--repo`, `GH_REPO` (prefixo do comando,
 `export` antes na linha, ambiente do hook) e os remotes da pasta em que o comando roda, com o
@@ -18,7 +18,7 @@ lugar do repo ou da PR, remotes que empatam ou um erro da própria trava recusam
 Não é muro técnico: passam um script em arquivo, um alias ou extensão do `gh`, `curl` na API, o que outro
 programa roda (`busybox sh -c`, `docker exec`, `uv run`, `chronic`, `systemd-run`, `tmux`, `python3 -c`,
 `source <(…)`), o nome do comando vindo de variável ou substituição, o que uma substituição solta em `--body`
-ainda abriria em opções, as mutações graphql `mergeBranch` e `enqueuePullRequest`, a consulta graphql que vem
+ainda abriria em opções, a consulta graphql que vem
 de `$(…)` ou de um `|`, o texto que chega a um shell por `|` ou `<<<`, e o que os limites do `comando.py`
 (ao lado desta trava) não leem. Depois de um `ssh … <<`, os comandos valem como remotos.
 
@@ -54,7 +54,7 @@ API_SHORT_VALUES = {"X": "method", "F": "field", "f": "raw-field", "H": "header"
 API_SHORT_FLAGS = {"i": "include", "h": "help"}
 API_LONG_VALUES = set(API_SHORT_VALUES.values()) | {"input", "hostname", "cache"}
 
-MUTATIONS = re.compile(r"mergePullRequest|enablePullRequestAutoMerge", re.I)
+MUTATIONS = re.compile(r"mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|mergeBranch", re.I)
 MERGE_PATH = re.compile(r"(?:^|/)pulls/[^/]+/merge$", re.I)
 MERGES_PATH = re.compile(r"(?:^|/)merges$", re.I)
 PULL_PATH = re.compile(r"/([^/]+)/([^/]+)/pull/\d+")
