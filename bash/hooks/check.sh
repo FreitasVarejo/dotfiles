@@ -78,4 +78,21 @@ else
   log_optional "systemd de usuário indisponível; timer não verificado."
 fi
 
+echo ""
+log_info "--- Faxina de worktrees e redes ---"
+HOST_ATUAL="$(hostname 2>/dev/null || true)"
+if [[ ${HOST_ATUAL%%.*} != fedora-41 ]]; then
+  log_optional "faxina.timer só é usado no notebook (fedora-41)."
+elif command -v systemctl &>/dev/null && systemctl --user show-environment &>/dev/null; then
+  if systemctl --user is-enabled faxina.timer &>/dev/null; then
+    log_success "faxina.timer habilitado"
+  else
+    log_missing "faxina.timer não habilitado"
+    echo "    -> Ativar: systemctl --user enable --now faxina.timer"
+    fail_check
+  fi
+else
+  log_optional "systemd de usuário indisponível; timer não verificado."
+fi
+
 exit "$CHECK_FAILED"
