@@ -4,7 +4,8 @@
       "matcher": "Bash",
       "hooks": [
         { "type": "command", "command": "'${TRAVAS_DIR}/tasks-so-pelo-freitask'", "timeout": 10 },
-        { "type": "command", "command": "'${TRAVAS_DIR}/chave-com-aprovacao'", "timeout": 10 }
+        { "type": "command", "command": "'${TRAVAS_DIR}/chave-com-aprovacao'", "timeout": 10 },
+        { "type": "command", "command": "'${TRAVAS_DIR}/push-com-aprovacao'", "timeout": 10 }
       ]
     },
     {

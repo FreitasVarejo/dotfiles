@@ -10,10 +10,12 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -153,17 +155,42 @@ class RenderPlan(unittest.TestCase):
         self.assertIn("depende do push (P1)", lines[1])
         self.assertIn("depende do pull (P2)", lines[2])
 
+    def test_faxina_com_plano_nao_promete_remover_worktree_desta_sessao_neste_fechamento(self):
+        ff = P.item("git -C /x merge --ff-only origin/main", "ff")
+        entries = [
+            {"where": "~/wt-a [a] já está em origin/main", "dep": ff, "sessao": False},
+            {"where": "~/wt-b [b] já está em origin/main", "dep": None, "sessao": False},
+            {"where": "~/wt-s [s] já está em origin/main", "dep": None, "sessao": True},
+        ]
+        lines = P.render_plan([ff], [], entries)
+        self.assertIn("- faxina: ~/wt-a [a] já está em origin/main; a faxina a remove depois de P1, numa rodada seguinte",
+                      lines)
+        self.assertIn("- faxina: ~/wt-b [b] já está em origin/main; a faxina a remove", lines)
+        self.assertIn("- faxina: ~/wt-s [s] já está em origin/main; com o plano por rodar, quem a remove é uma rodada seguinte da faxina",
+                      lines)
+        self.assertNotIn("neste fechamento", "\n".join(lines))
+
+    def test_faxina_sem_plano_diz_que_a_worktree_da_sessao_sai_neste_fechamento(self):
+        lines = P.render_plan([], [], [{"where": "~/wt-s [s] já está em origin/main", "dep": None, "sessao": True}])
+        self.assertEqual(lines, [
+            "(nada a propor)",
+            "- faxina: ~/wt-s [s] já está em origin/main; a faxina a remove neste fechamento",
+        ])
+
 
 class Repo(unittest.TestCase):
     """Um clone com bare como origin; a branch padrão é `main`."""
 
     def setUp(self):
-        patcher = mock.patch.dict(os.environ, GIT_ENV)
-        patcher.start()
-        self.addCleanup(patcher.stop)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(os.path.realpath(tmp.name))
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+        self.set_docker()
+        patcher = mock.patch.dict(os.environ, {**GIT_ENV, "PATH": str(self.bin) + os.pathsep + os.environ["PATH"]})
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.origin = self.tmp / "origin.git"
         self.work = self.tmp / "work"
         subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(self.origin)], check=True)
@@ -172,21 +199,36 @@ class Repo(unittest.TestCase):
         git(self.work, "push", "-q", "-u", "origin", "main")
         git(self.work, "remote", "set-head", "origin", "main")
 
-    def commit(self, root, subject, path=None):
+    def set_docker(self, containers=(), rc=0):
+        fake = self.bin / "docker"
+        fake.write_text("#!/bin/sh\ncase \"$1\" in\nps) printf %%s %s ;;\nnetwork) ;;\nesac\nexit %d\n"
+                        % (shlex.quote("\n".join(str(c) for c in containers)), rc))
+        fake.chmod(0o755)
+
+    def commit(self, root, subject, path=None, quando=None):
         path = path or subject.replace(" ", "-") + ".txt"
         target = Path(root) / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(subject + "\n")
         git(root, "add", "-A")
-        git(root, "commit", "-q", "-m", subject)
+        env = None if quando is None else {**os.environ, "GIT_AUTHOR_DATE": "%d +0000" % quando,
+                                           "GIT_COMMITTER_DATE": "%d +0000" % quando}
+        subprocess.run(["git", "-C", str(root), "commit", "-q", "-m", subject], check=True, capture_output=True,
+                       text=True, env=env)
+
+    def envelhece_reflog(self, wt, quando):
+        log = Path(git(wt, "rev-parse", "--path-format=absolute", "--git-path", "logs/HEAD"))
+        if log.exists():
+            text = re.sub(r"> \d+ ([+-]\d{4})\t", "> %d \\1\t" % quando, log.read_text())
+            log.write_text(text)
 
     def worktree(self, branch, start=None):
         path = self.tmp / branch
         git(self.work, "worktree", "add", "-q", "-b", branch, str(path), *([start] if start else []))
         return path
 
-    def plan(self, *roots, net=True):
-        return P.plan_repo(str(self.work), [str(r) for r in roots], net)
+    def plan(self, *roots, net=True, dela=(), faxina=None):
+        return P.plan_repo(str(self.work), [str(r) for r in roots], net, [str(r) for r in dela], faxina)
 
     def push_cmd(self, root, branch):
         return "git -C %s push origin %s" % (P.shpath(str(root)), shlex.quote(branch))
@@ -326,13 +368,35 @@ class PlanLimpeza(Repo):
         git(outro, "push", "-q")
         git(self.work, "fetch", "-q")
 
-    def sub_branch_mergeada(self, branch):
+    def sub_branch_mergeada(self, branch, quando=None):
         """Worktree de uma sub-branch sem upstream que o PR levou ao origin/main, com o principal parado antes dele:
         o `branch -d` só aceita depois do fast-forward (as `issue-105-*` do bjju-vision em 21/10)."""
         wt = self.worktree(branch)
-        self.commit(wt, "da " + branch)
+        self.commit(wt, "da " + branch, quando=quando)
+        if quando is not None:
+            self.envelhece_reflog(wt, quando)
         git(wt, "push", "-q", "origin", "%s:main" % branch)
         git(self.work, "fetch", "-q")
+        return wt
+
+    def antiga(self):
+        return int(time.time()) - 30 * 3600
+
+    def mergeada_antiga(self, branch, ignore=()):
+        wt = self.worktree(branch)
+        quando = self.antiga()
+        if ignore:
+            (wt / ".gitignore").write_text("\n".join(ignore) + "\n")
+            git(wt, "add", "-A")
+            env = {**os.environ, "GIT_AUTHOR_DATE": "%d +0000" % quando, "GIT_COMMITTER_DATE": "%d +0000" % quando}
+            subprocess.run(["git", "-C", str(wt), "commit", "-q", "-m", "ignora " + branch], check=True,
+                           capture_output=True, text=True, env=env)
+        else:
+            self.commit(wt, "da " + branch, quando=quando)
+        self.envelhece_reflog(wt, quando)
+        git(wt, "push", "-q", "-u", "origin", branch)
+        git(self.work, "merge", "-q", "--ff-only", branch)
+        git(self.work, "push", "-q")
         return wt
 
     def ff_cmd(self):
@@ -373,8 +437,26 @@ class PlanLimpeza(Repo):
         self.assertEqual(items, [])
         self.assertNotIn("fast-forward", " ".join(fora))
 
-    def test_worktree_que_so_sai_depois_do_fast_forward_depende_dele(self):
-        wt = self.sub_branch_mergeada("sub")
+    def test_worktree_limpa_que_so_sai_depois_do_fast_forward_vai_para_a_faxina(self):
+        self.sub_branch_mergeada("sub", quando=self.antiga())
+        faxina = []
+        items, fora = self.plan(self.work, faxina=faxina)
+        self.assertEqual(fora, [])
+        (ff,) = items
+        self.assertEqual(ff["cmd"], self.ff_cmd())
+        lines = P.render_plan(items, fora, faxina)
+        self.assertTrue(lines[0].startswith("P1. " + self.ff_cmd()))
+        self.assertIn("- faxina: %s [sub] já está em origin/main; a faxina a remove depois de P1, numa rodada seguinte"
+                      % P.tilde(str(self.tmp / "sub")), lines)
+
+    def test_worktree_com_ignorado_que_so_sai_depois_do_fast_forward_depende_dele(self):
+        wt = self.worktree("sub")
+        quando = self.antiga()
+        self.commit(wt, ".env", ".gitignore", quando=quando)
+        self.envelhece_reflog(wt, quando)
+        git(wt, "push", "-q", "origin", "sub:main")
+        git(self.work, "fetch", "-q")
+        (wt / ".env").write_text("S=1\n")
         items, fora = self.plan(self.work)
         self.assertEqual(fora, [])
         ff = self.by_cmd(items, "merge --ff-only")
@@ -383,6 +465,7 @@ class PlanLimpeza(Repo):
         lines = P.render_plan(items, fora)
         self.assertTrue(lines[0].startswith("P1. " + self.ff_cmd()))
         self.assertIn("depende do fast-forward (P1)", lines[1])
+        self.assertIn("o arquivo ignorado .env", lines[1])
         # Rodados na ordem do plano, o git aceita os dois.
         for it in (ff, rm):
             subprocess.run(["bash", "-c", it["cmd"]], check=True, capture_output=True)
@@ -396,45 +479,120 @@ class PlanLimpeza(Repo):
         self.assertIs(self.by_cmd(items, "branch -d sub")["dep"], self.by_cmd(items, "merge --ff-only"))
 
     def test_sem_fast_forward_possivel_a_worktree_fica_fora(self):
-        self.sub_branch_mergeada("sub")
+        self.sub_branch_mergeada("sub", quando=self.antiga())
         (self.work / "inicial.txt").write_text("mexido\n")
         items, fora = self.plan(self.work)
         self.assertEqual(items, [])
         self.assertIn("atualize o clone principal antes", " ".join(fora))
 
-    def test_worktree_de_outra_sessao_entra_e_o_motivo_so_informa(self):
-        wt = self.worktree("feita")
-        self.commit(wt, "da feita")
-        git(wt, "push", "-q", "-u", "origin", "feita")
-        git(self.work, "merge", "-q", "--ff-only", "feita")
-        git(self.work, "push", "-q")
+    def test_worktree_recente_com_processo_ou_container_fica_fora_sem_pedido(self):
+        self.sub_branch_mergeada("rec")
+        items, fora = self.plan(self.work)
+        self.assertEqual([i for i in items if "worktree remove" in i["cmd"]], [])
+        self.assertIn("recente", " ".join(fora))
+        git(self.work, "merge", "-q", "--ff-only", "origin/main")
+
+        wt = self.mergeada_antiga("ant")
+        proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], cwd=wt)
+        self.addCleanup(lambda: (proc.terminate(), proc.wait()))
+        faxina = []
+        items, fora = self.plan(self.work, faxina=faxina)
+        self.assertEqual(items, [])
+        self.assertEqual(faxina, [])
+        self.assertIn("processo com o cwd nela", " ".join(fora))
+        proc.terminate()
+        proc.wait()
+
+        self.set_docker(containers=[wt / "sub"])
+        items, fora = self.plan(self.work, faxina=faxina)
+        self.assertEqual(items, [])
+        self.assertEqual(faxina, [])
+        self.assertIn("container rodando", " ".join(fora))
+
+        self.set_docker(rc=1)
+        items, fora = self.plan(self.work, faxina=faxina)
+        self.assertEqual(items, [])
+        self.assertIn("docker não respondeu", " ".join(fora))
+
+    def test_worktree_de_outra_sessao_e_desta_sessao_entre_faxina_e_plano(self):
+        wt = self.mergeada_antiga("feita", ignore=[".env"])
+        faxina = []
+        items, fora = self.plan(self.work, faxina=faxina)
+        self.assertEqual(items, [])
+        self.assertEqual(fora, [])
+        self.assertEqual(len(faxina), 1)
+        self.assertFalse(faxina[0]["sessao"])
+
+        (wt / ".env").write_text("S=1\n")
         (rm,) = self.plan(self.work)[0]
         self.assertIn("worktree remove", rm["cmd"])
         self.assertIsNone(rm["dep"])
         self.assertFalse(rm["last"])
         self.assertIn("worktree [feita] de outra sessão já está em origin/main", rm["why"])
-        (rm,) = self.plan(self.work, wt)[0]
+        self.assertIn("o arquivo ignorado .env", rm["why"])
+
+        (rm,) = self.plan(self.work, wt, dela=[wt])[0]
         self.assertTrue(rm["last"])
         self.assertIn("desta sessão", rm["why"])
 
-    def test_o_motivo_nomeia_todo_arquivo_ignorado_avulso_e_resume_as_pastas(self):
-        wt = self.worktree("ign")
+        (wt / ".env").unlink()
+        faxina = []
+        items, fora = self.plan(self.work, wt, dela=[wt], faxina=faxina)
+        self.assertEqual(items, [])
+        self.assertEqual(fora, [])
+        self.assertEqual(len(faxina), 1)
+        self.assertTrue(faxina[0]["sessao"])
+
+    def test_o_motivo_nomeia_todo_ignorado_e_resume_as_pastas_que_se_recriam(self):
         avulsos = [".env", ".impeccable/hook.cache.json", "a.log", "b.log", "c.log", "d.log"]
-        pastas = ["build", "dist", "node_modules", "out", "target"]
-        self.commit(wt, "gitignore", ".gitignore")
-        (wt / ".gitignore").write_text("\n".join([".env", "hook.cache.json", "*.log"] + [p + "/" for p in pastas]) + "\n")
-        git(wt, "commit", "-q", "-am", "ignora")
-        git(wt, "push", "-q", "origin", "ign:main")
-        git(self.work, "pull", "-q")
-        for f in avulsos + [p + "/x" for p in pastas]:
+        recriaveis = ["build", "coverage", "dist", "node_modules", "target"]
+        outras = ["out"]
+        wt = self.mergeada_antiga("ign", ignore=[".env", "hook.cache.json", "*.log"] + [p + "/" for p in recriaveis + outras])
+        # Só pastas recriáveis: vai para a faxina, sem pedir OK.
+        for p in recriaveis:
+            (wt / p).mkdir(exist_ok=True)
+            (wt / p / "x").write_text("x\n")
+        faxina = []
+        items, fora = self.plan(self.work, faxina=faxina)
+        self.assertEqual(items, [])
+        self.assertEqual(fora, [])
+        self.assertEqual(len(faxina), 1)
+
+        # Com avulsos e pasta fora do conjunto: volta para o plano, nomeando cada um e resumindo as recriáveis.
+        for f in avulsos + ["out/x"]:
             (wt / f).parent.mkdir(parents=True, exist_ok=True)
             (wt / f).write_text("x\n")
         (rm,) = self.plan(self.work)[0]
         self.assertIn("os arquivos ignorados %s" % ", ".join(sorted(avulsos)), rm["why"])
-        self.assertIn("as pastas ignoradas build/, dist/, node_modules/, out/, …", rm["why"])
+        self.assertIn("a pasta ignorada out/", rm["why"])
+        self.assertIn("as pastas que se recriam build/, coverage/, dist/, node_modules/, …", rm["why"])
+
+    def test_pasta_recriavel_com_arquivo_rastreado_segura_o_ignorado_dentro_dela(self):
+        wt = self.worktree("rast")
+        quando = self.antiga()
+        (wt / ".gitignore").write_text("*.o\n")
+        (wt / "dist").mkdir()
+        (wt / "dist" / ".gitkeep").write_text("")
+        git(wt, "add", "-A")
+        env = {**os.environ, "GIT_AUTHOR_DATE": "%d +0000" % quando, "GIT_COMMITTER_DATE": "%d +0000" % quando}
+        subprocess.run(["git", "-C", str(wt), "commit", "-q", "-m", "dist rastreada"], check=True,
+                       capture_output=True, text=True, env=env)
+        self.envelhece_reflog(wt, quando)
+        git(wt, "push", "-q", "-u", "origin", "rast")
+        git(self.work, "merge", "-q", "--ff-only", "rast")
+        git(self.work, "push", "-q")
+        (wt / "dist" / "a.o").write_text("bin\n")
+        (rm,) = self.plan(self.work)[0]
+        self.assertIn("o arquivo ignorado dist/a.o", rm["why"])
 
     def test_nunca_forca_nem_poda(self):
-        self.sub_branch_mergeada("sub")
+        wt = self.worktree("sub")
+        quando = self.antiga()
+        self.commit(wt, ".env", ".gitignore", quando=quando)
+        self.envelhece_reflog(wt, quando)
+        git(wt, "push", "-q", "origin", "sub:main")
+        git(self.work, "fetch", "-q")
+        (wt / ".env").write_text("S=1\n")
         for text in [i["cmd"] for i in self.plan(self.work)[0]]:
             self.assertNotRegex(text, r"--force| -D |prune")
 
@@ -449,9 +607,10 @@ def avulsa(nome):
     return (nome, "", "")
 
 
-class PlanDocker(unittest.TestCase):
+class RedesVazias(unittest.TestCase):
     """As redes vêm de um `docker` falso no PATH: `network ls` e `ps --all`, como o script os chama. O falso
-    carrega os rótulos: com o `--filter label=com.docker.compose.network`, só lista as redes do compose."""
+    carrega os rótulos: com o `--filter label=com.docker.compose.network`, só lista as redes do compose. As
+    redes saem do `pendencias --plano` e ficam com a `faxina`."""
 
     def docker(self, redes, usadas, rc=0):
         tmp = tempfile.TemporaryDirectory()
@@ -467,39 +626,34 @@ class PlanDocker(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def test_rede_do_compose_sem_container_nenhum_vira_um_item_so(self):
+    def test_rede_do_compose_sem_container_nenhum_entra(self):
         # `parada_default` só tem container parado; `bridge`, `host` e `none` são do docker.
         self.docker([avulsa("bridge"), avulsa("host"), avulsa("none"), compose("a"), compose("parada"), compose("b")],
                     ["parada_default", "bridge,parada_default", ""])
-        (rm,), fora = P.plan_docker()
-        self.assertEqual(rm["cmd"], "docker network rm a_default b_default")
-        self.assertIn("2 redes do compose", rm["why"])
-        self.assertEqual(fora, [])
-        self.assertNotRegex(rm["cmd"], r"--force|-f |prune")
+        self.assertEqual(P.redes_vazias(), ["a_default", "b_default"])
 
     def test_rede_sem_o_rotulo_e_sem_container_nao_entra(self):
         # A criada à mão e usada como `external: true`: vazia, o docker a removeria sem recusar.
         self.docker([avulsa("bridge"), avulsa("externa"), compose("a")], [])
-        (rm,), _ = P.plan_docker()
-        self.assertEqual(rm["cmd"], "docker network rm a_default")
+        self.assertEqual(P.redes_vazias(), ["a_default"])
 
     def test_rede_do_compose_com_name_proprio_nao_entra(self):
         # Como a `proxy_net` do pi01: o compose que a criou com `name:` pode declará-la `external` depois.
         self.docker([compose("traefik", "proxy_net", nome="proxy_net"),
                      compose("bjju-vision", "interna", nome="bjju-vision-prod-interna")], [])
-        self.assertEqual(P.plan_docker(), ([], []))
+        self.assertEqual(P.redes_vazias(), [])
 
-    def test_toda_rede_com_container_nao_propoe_nada(self):
+    def test_toda_rede_com_container_nao_devolve_nada(self):
         self.docker([avulsa("bridge"), avulsa("host"), avulsa("none"), compose("a")], ["a_default"])
-        self.assertEqual(P.plan_docker(), ([], []))
+        self.assertEqual(P.redes_vazias(), [])
 
-    def test_docker_que_falha_diz_que_nao_consultou(self):
+    def test_docker_que_falha_devolve_none(self):
         self.docker([compose("a")], [], rc=1)
-        self.assertEqual(P.plan_docker(), ([], ["docker: não consultei as redes (o docker não respondeu)"]))
+        self.assertIsNone(P.redes_vazias())
 
     def test_sem_docker_nada(self):
         with mock.patch.object(P.shutil, "which", return_value=None):
-            self.assertEqual(P.plan_docker(), ([], []))
+            self.assertEqual(P.redes_vazias(), [])
 
 
 class Arquivar(unittest.TestCase):

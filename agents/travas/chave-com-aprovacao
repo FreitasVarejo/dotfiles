@@ -18,7 +18,8 @@ A citação se procura no texto inteiro, e o `chaves`, nos comandos que o texto 
 no que roda em outro shell: o comando remoto do `ssh` (o que vem depois do host) e o argumento de
 `bash -c` / `sh -c`. A citação também se procura em cada palavra já sem aspas, e aspas sem fechar não
 a escondem: o texto inteiro vale mesmo quando o shell recusaria o comando. O que é comando, e os
-redirecionamentos e prefixos de cada um, vêm do `comando.py` (ao lado desta trava); o alvo de um
+redirecionamentos e prefixos de cada um, e o texto que um `ssh` ou `bash -c` roda, vêm do `comando.py`
+(ao lado desta trava); o alvo de um
 redirecionamento e os prefixos também entram na busca pela citação.
 
 Entrada: o JSON do hook no stdin. Saída: nada (deixa seguir) ou o JSON de `permissionDecision: ask`.
@@ -33,9 +34,6 @@ import sys
 
 MAX_DEPTH = 4
 MAX_FILES = 5
-SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
-# Opções do ssh que levam argumento: o host é a primeira palavra que não é opção nem argumento de opção.
-SSH_WITH_ARG = set("bcDEeFIiJLlmOopQRSWw")
 
 HOME = r"(?:(?<![\w.-])~|\$HOME|\$\{HOME\}|(?<![\w.-])/home/[^/\s\"'`$()]+)"
 CITATION = re.compile(HOME + r"/\.config/claude(?![\w.-])(?:/[^\s\"'`;&|<>()$]*)?")
@@ -55,43 +53,6 @@ def load_comando():
 comando = load_comando()
 
 
-def ssh_remote(args):
-    """O comando remoto de `ssh [opções] host comando…` como um texto só, ou None."""
-    i = 0
-    while i < len(args):
-        word = args[i]
-        if word == "--":
-            i += 1
-            break
-        if not word.startswith("-") or len(word) == 1:
-            break
-        i += 2 if len(word) == 2 and word[1] in SSH_WITH_ARG else 1
-    rest = args[i + 1:]
-    return " ".join(rest) if rest else None
-
-
-def shell_script(args):
-    """O texto que `bash -c <texto>` roda, ou None."""
-    for i, word in enumerate(args):
-        if word.startswith("-") and not word.startswith("--"):
-            if "c" in word[1:]:
-                return args[i + 1] if i + 1 < len(args) else None
-        elif not word.startswith("-"):
-            return None
-    return None
-
-
-def inner_script(words):
-    if not words:
-        return None
-    name = os.path.basename(words[0])
-    if name == "ssh":
-        return ssh_remote(words[1:])
-    if name in SHELLS:
-        return shell_script(words[1:])
-    return None
-
-
 def runs_chaves(words):
     """A palavra de comando, depois dos prefixos, é `chaves` (nome nu ou com caminho)."""
     return bool(words) and os.path.basename(words[0]) == "chaves"
@@ -108,7 +69,7 @@ def scan(text, found, ran, depth=0):
             found.extend(m.group(0) for m in CITATION.finditer(word))
         if runs_chaves(cmd.words):
             ran.append("chaves")
-        inner = inner_script(cmd.words)
+        inner = comando.inner_script(cmd.words)
         if inner:
             scan(inner, found, ran, depth + 1)
 
