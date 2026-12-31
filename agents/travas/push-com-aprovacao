@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""Trava PreToolUse (Bash): o push e a PR que a regra `ask` não alcança pedem a aprovação do dono.
+
+O OK de um push é o prompt de permissão, pelas regras `Bash(git push*)` e `Bash(gh pr create*)` de
+`permissions.ask` (`settings/claude.json`). A regra casa o texto do comando, e `git -C <pasta> push` roda
+sem ela. A trava devolve `permissionDecision: "ask"` quando um comando simples é:
+
+- `git` com opção global antes do subcomando `push` (`-C dir`, `-c k=v`, `--git-dir=…`, `--no-pager`, `-P`…);
+- `git push` que a regra não alcança: dentro de `ssh host '…'` ou de `bash -c`, depois de um prefixo
+  (`sudo`, `env`, `X=1`, `timeout`, `xargs`…) ou com o git chamado por caminho (`/usr/bin/git push`);
+- o mesmo para o `gh pr create` (ou `pr new`, o apelido dele).
+
+O `git push` e o `gh pr create` puros, no nível de cima, são da regra: a trava fica calada, porque no
+OpenCode um `ask` de trava vira recusa, e o prompt de lá deixaria de servir. `push` como argumento de
+outra coisa (`git log --grep push`, `git stash push`, `git commit -m push`) não pergunta.
+
+O motivo diz a pasta, o remote e a branch que o comando nomeia. Não é muro técnico (um script em arquivo
+ou um alias do git passam): é o consentimento por uso, onde o texto do comando o deixa ver. O que é
+comando, e o texto que um `ssh` ou `bash -c` roda, vêm do `comando.py` (ao lado desta trava).
+
+Entrada: o JSON do hook no stdin. Saída: nada (deixa seguir) ou o JSON de `permissionDecision: ask`.
+"""
+
+import importlib.machinery
+import importlib.util
+import json
+import os
+import sys
+
+MAX_DEPTH = 4
+# Opções globais do git, e do gh, com o valor na palavra seguinte.
+GIT_VALUES = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--attr-source"}
+GH_VALUES = {"-R", "--repo"}
+# Opções do `git push` com o valor na palavra seguinte.
+PUSH_VALUES = {"-o", "--push-option", "--receive-pack", "--exec"}
+# Quem roda outro comando e não está entre os prefixos do comando.py: o `git` se procura nos argumentos.
+WRAPPERS = {"timeout", "stdbuf", "setsid", "ionice", "flock", "xargs", "find"}
+
+
+def load_comando():
+    """O leitor de comando das travas (`comando.py`, ao lado deste script), por caminho: o
+    `python3 -I` com que o hook roda tira a pasta do script do `sys.path`."""
+    sys.dont_write_bytecode = True
+    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "comando.py")
+    loader = importlib.machinery.SourceFileLoader("comando", path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("comando", loader))
+    loader.exec_module(module)
+    return module
+
+
+comando = load_comando()
+
+
+def git_push(words, substituted):
+    """`(opções de pasta, argumentos do push)` quando o `git` de `words` roda `push`, ou None.
+
+    `substituted`: o texto tem `$(…)` ou crase. Solta, a substituição some das palavras, e em
+    `git -C $(pwd) push` o `push` fica no lugar do valor do `-C`."""
+    folders, i = [], 1
+    while i < len(words) and words[i].startswith("-"):
+        option, eq, value = words[i].partition("=")
+        i += 1
+        if not eq and option in GIT_VALUES:
+            value = words[i] if i < len(words) else ""
+            if value == "push" and substituted:
+                return folders, words[i + 1:]
+            i += 1
+        if option in ("-C", "--work-tree", "--git-dir"):
+            folders.append((option, value))
+    return (folders, words[i + 1:]) if words[i:i + 1] == ["push"] else None
+
+
+def gh_pr(words):
+    """`(repo, head)` quando o `gh` de `words` abre uma PR (`pr create` ou `pr new`), ou None."""
+    positionals, named, i = [], {}, 1
+    while i < len(words):
+        option, eq, value = words[i].partition("=")
+        i += 1
+        if option in GH_VALUES or option in ("-H", "--head"):
+            if not eq:
+                value = words[i] if i < len(words) else ""
+                i += 1
+            named["repo" if option in GH_VALUES else "head"] = value
+        elif not option.startswith("-"):
+            positionals.append(option)
+    if positionals[:2] not in (["pr", "create"], ["pr", "new"]):
+        return None
+    return named.get("repo"), named.get("head")
+
+
+def remote_and_branches(args):
+    """O remote e as branches que os argumentos de um `git push` nomeiam: `(remote ou None, [branches])`."""
+    remote, positionals, i = None, [], 0
+    while i < len(args):
+        word = args[i]
+        option, eq, value = word.partition("=")
+        i += 1
+        if option == "--repo":
+            if eq:
+                remote = value
+            elif i < len(args):
+                remote, i = args[i], i + 1
+        elif option in PUSH_VALUES:
+            i += 0 if eq else 1
+        elif not word.startswith("-"):
+            positionals.append(word)
+    if positionals:
+        remote = positionals[0]
+    return remote, positionals[1:]
+
+
+def tilde(path):
+    home = os.path.expanduser("~")
+    return "~" + path[len(home):] if path == home or path.startswith(home + os.sep) else path
+
+
+def walk(cwd, step):
+    """A pasta `step` a partir de `cwd`, num host remoto: só o texto, que aqui não há o que resolver."""
+    return step if not cwd or step.startswith(("/", "~")) else os.path.join(cwd, step)
+
+
+def folder(options, cwd, host):
+    """A pasta em que o git roda: a do comando, andada pelos `-C`; sem `-C`, o `--work-tree` ou o `--git-dir`."""
+    steps = [v for o, v in options if o == "-C"] or [v for o, v in options if o != "-C"][:1]
+    for step in steps:
+        cwd = comando.resolve(step, cwd) if host is None else walk(cwd, step)
+    if host is None:
+        return tilde(cwd)
+    return "%s no host %s" % (cwd or "de login", host)
+
+
+def push_reason(found, cwd, host):
+    options, args = found
+    remote, branches = remote_and_branches(args)
+    return ("Push: o comando publica commits. Pasta: %s; remote: %s; branch: %s. Aprove só se for o push que o dono "
+            "pediu." % (folder(options, cwd, host), remote or "o do upstream (o comando não nomeia)",
+                        ", ".join(branches) or "a atual (o comando não nomeia)"))
+
+
+def pr_reason(found, cwd, host):
+    repo, head = found
+    return ("PR: o comando abre uma PR (`gh pr create`). Pasta: %s; repo: %s; branch: %s. Aprove só se for a PR que "
+            "o dono pediu." % (folder([], cwd, host), repo or "o do remote da pasta (o comando não nomeia)",
+                               head or "a atual (o comando não nomeia)"))
+
+
+def check(cmd, cwd, host, depth, substituted):
+    """O motivo de perguntar por este comando simples, ou None."""
+    words = cmd.words
+    # `plain`: a regra `ask` casa o comando como ele está escrito.
+    plain = depth == 0 and not cmd.prefixes
+    if os.path.basename(words[0]) in WRAPPERS:
+        at = next((i for i, w in enumerate(words) if os.path.basename(w) in ("git", "gh")), None)
+        if at is None:
+            return None
+        words, plain = words[at:], False
+    name = os.path.basename(words[0])
+    if name == "git":
+        found = git_push(words, substituted)
+        if found and not (plain and words[:2] == ["git", "push"]):
+            return push_reason(found, cwd, host)
+    elif name == "gh":
+        found = gh_pr(words)
+        if found and not (plain and words[:3] == ["gh", "pr", "create"]):
+            return pr_reason(found, cwd, host)
+    return None
+
+
+def scan(text, reasons, cwd=None, host=None, depth=0):
+    """Acrescenta a `reasons` o motivo de cada push ou PR que `text` roda, descendo nos shells de dentro.
+    Num host remoto, `cwd` é o texto do último `cd`, e não a pasta que o comando.py resolveria aqui."""
+    substituted = "$(" in text or "`" in text
+    there = cwd
+    for cmd in comando.simple_commands(text, None if host else cwd):
+        if not cmd.words:
+            continue
+        here = there if host else cmd.cwd
+        if host and cmd.words[0] == "cd":
+            there = walk(there, cmd.words[1]) if len(cmd.words) > 1 else None
+        reason = check(cmd, here, host, depth, substituted)
+        if reason:
+            reasons.append(reason)
+        inner = comando.inner_script(cmd.words) if depth < MAX_DEPTH else None
+        if inner:
+            remote = os.path.basename(cmd.words[0]) == "ssh" and comando.ssh_remote(cmd.words[1:])
+            scan(inner, reasons, None if remote else here, remote[0] if remote else host, depth + 1)
+
+
+def main():
+    try:
+        data = json.load(sys.stdin)
+    except ValueError:
+        return
+    if not isinstance(data, dict) or data.get("tool_name") != "Bash":
+        return
+    tool_input = data.get("tool_input")
+    command = tool_input.get("command") if isinstance(tool_input, dict) else None
+    if not isinstance(command, str):
+        return
+    cwd = data.get("cwd")
+    reasons = []
+    scan(command, reasons, cwd if isinstance(cwd, str) else None)
+    if reasons:
+        json.dump(
+            {
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "ask",
+                    "permissionDecisionReason": " ".join(dict.fromkeys(reasons)),
+                }
+            },
+            sys.stdout,
+            ensure_ascii=False,
+        )
+
+
+if __name__ == "__main__":
+    main()
