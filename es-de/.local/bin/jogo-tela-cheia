@@ -1,0 +1,123 @@
+#!/usr/bin/python3 -I
+"""Abre um emulador e põe a janela dele em tela cheia no monitor primário.
+
+Uso: jogo-tela-cheia <regex da WM_CLASS> <comando> [argumentos...]
+
+Por quê: no GNOME, a janela do emulador nasce pequena ou no monitor errado, ao lado
+do ES-DE. Só enxerga janela X11/XWayland (Dolphin, Ryujinx). Se algo falhar aqui,
+o jogo abre do mesmo jeito. Quem usa: ~/ES-DE/custom_systems/es_systems.xml
+"""
+import ctypes as C
+import re
+import subprocess
+import sys
+import threading
+import time
+
+VIGIA_S = 40  # o Ryujinx leva uns 10 s até a janela; com o PC cheio, mais
+
+
+def saida(*cmd):
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=5).stdout
+
+
+def janelas():
+    return set(re.findall(r"0x[0-9a-f]+", saida("xprop", "-root", "_NET_CLIENT_LIST")))
+
+
+def espera(pronto, limite=1.5):
+    fim = time.time() + limite
+    while time.time() < fim and not pronto():
+        time.sleep(0.03)
+
+
+def primario():
+    """(x, y, largura, altura) do monitor primário."""
+    for linha in saida("xrandr", "--listmonitors").splitlines():
+        m = re.match(r"\s*\d+: \+\*\S+ (\d+)/\d+x(\d+)/\d+\+(\d+)\+(\d+)", linha)
+        if m:
+            w, h, x, y = map(int, m.groups())
+            return x, y, w, h
+    return None
+
+
+class Evento(C.Structure):  # XClientMessageEvent
+    _fields_ = [("type", C.c_int), ("serial", C.c_ulong), ("send_event", C.c_int),
+                ("display", C.c_void_p), ("window", C.c_ulong), ("message_type", C.c_ulong),
+                ("format", C.c_int), ("data", C.c_long * 5), ("folga", C.c_long * 12)]
+
+
+class X:
+    def __init__(self):
+        self.x = C.CDLL("libX11.so.6")
+        self.x.XOpenDisplay.restype = C.c_void_p
+        self.x.XDefaultRootWindow.restype = C.c_ulong
+        self.x.XInternAtom.restype = C.c_ulong
+        self.d = C.c_void_p(self.x.XOpenDisplay(None))
+        # janela que some no meio do caminho não pode derrubar o lançador
+        self._erro = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p)(lambda *_: 0)
+        self.x.XSetErrorHandler(self._erro)
+        self.raiz = C.c_ulong(self.x.XDefaultRootWindow(self.d))
+
+    def atomo(self, nome):
+        return self.x.XInternAtom(self.d, nome.encode(), 0)
+
+    def posicao(self, janela):
+        x, y, filha = C.c_int(), C.c_int(), C.c_ulong()
+        self.x.XTranslateCoordinates(self.d, C.c_ulong(int(janela, 16)), self.raiz, 0, 0,
+                                     C.byref(x), C.byref(y), C.byref(filha))
+        return x.value, y.value
+
+    def pede(self, janela, tipo, *dados):
+        ev = Evento(type=33, send_event=1, window=int(janela, 16),
+                    message_type=self.atomo(tipo), format=32)
+        ev.data[:] = (list(dados) + [0] * 5)[:5]
+        self.x.XSendEvent(self.d, self.raiz, 0, C.c_long(0x180000), C.byref(ev))
+        self.x.XSync(self.d, 0)
+
+
+def vigia(classe, antes, proc):
+    tela = primario()
+    if not tela:
+        return
+    x, y, w, h = tela
+    con, feitas, fim = X(), set(), time.time() + VIGIA_S
+    while time.time() < fim and proc.poll() is None:
+        for j in janelas() - antes - feitas:
+            props = saida("xprop", "-id", j, "WM_CLASS", "_NET_WM_WINDOW_TYPE")
+            if not re.search(classe, props, re.I):
+                continue
+            feitas.add(j)
+            if "TYPE_NORMAL" not in props:  # diálogo e menu ficam como estão
+                continue
+            cheia = con.atomo("_NET_WM_STATE_FULLSCREEN")
+            if not x <= con.posicao(j)[0] < x + w or not y <= con.posicao(j)[1] < y + h:
+                # em tela cheia o GNOME ignora o pedido de mover: sai, move, volta
+                con.pede(j, "_NET_WM_STATE", 0, cheia, 0, 2)
+                espera(lambda: "FULLSCREEN" not in saida("xprop", "-id", j, "_NET_WM_STATE"))
+                con.pede(j, "_NET_MOVERESIZE_WINDOW", 0x2F00, x, y, w, h)
+                espera(lambda: x <= con.posicao(j)[0] < x + w)
+            con.pede(j, "_NET_WM_STATE", 1, cheia, 0, 2)
+        time.sleep(0.1)
+
+
+def main():
+    if len(sys.argv) < 3:
+        sys.exit(__doc__)
+    classe, cmd = sys.argv[1], sys.argv[2:]
+    try:
+        antes = janelas()
+    except Exception:
+        antes = None
+    proc = subprocess.Popen(cmd)
+    if antes is not None:
+        def tenta():
+            try:
+                vigia(classe, antes, proc)
+            except Exception as e:
+                print(f"jogo-tela-cheia: {e}", file=sys.stderr)
+        threading.Thread(target=tenta, daemon=True).start()
+    sys.exit(proc.wait())
+
+
+main()

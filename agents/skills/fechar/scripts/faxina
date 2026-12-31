@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""Remove, sem perguntar, as worktrees já mergeadas e as redes vazias do docker compose (skill `fechar`).
+
+  faxina [--sessao <id>] [--repo <dir>]... [--ensaio] [--sem-rede]
+
+Olha os clones principais que o `vault-vinculos repos` lista, mais os dos --repo e os da sessão. Em cada
+um que tem worktree faz `git fetch`, com timeout e sem pedir senha; se falhar, segue com as refs que tem
+e diz isso (--sem-rede não tenta).
+
+A worktree sai (`git worktree remove` e depois `git branch -d`) só se tudo valer:
+- a branch já está no origin/HEAD, teve commit próprio e não é a padrão;
+- não é o clone principal, não está trancada, não tem arquivo sujo nem novo, e o `branch -d` aceita;
+- o que o git ignora ali está todo em pasta que se recria (`node_modules`, `.venv`, `venv`, `__pycache__`,
+  `.pytest_cache`, `.ruff_cache`, `.mypy_cache`, `dist`, `build`, `target`, `.next`, `.turbo`, `coverage`)
+  e sem nada rastreado; arquivo avulso ou outra pasta a seguram, porque o remove os apagaria sem recusar;
+- se não é desta sessão: o commit do HEAD e o último movimento dele têm mais de 24 h, e nenhum processo
+  tem o cwd nela. Desta sessão são só as de --repo e as das listas de --sessao, que saem por último; o cwd
+  de quem chama não conta;
+- nenhum container rodando de um projeto compose de dentro dela (docker que não responde: ela fica; sem
+  docker instalado, não se aplica).
+Leitura que falha deixa a worktree.
+
+A rede sai (`docker network rm`, uma por vez) só a que o compose criou com o nome padrão
+(`<projeto>_<chave>`), sem container nenhum, nem parado, e criada há mais de 1 h. Branch solta fora de
+worktree não é daqui: vai para o `pendencias --plano`.
+
+As condições se conferem de novo logo antes de cada remoção. Nada é forçado: a recusa do git ou do docker
+vira linha de "ficou". Uma faxina por vez, pela trava em ${XDG_STATE_HOME:-~/.local/state}/faxina/: a
+segunda espera até 60 s e sai. Cada remoção vai para o `faxina.log` da mesma pasta, com a data, o SHA e o
+comando que desfaz. --ensaio só diz o que sairia: não remove, não pega a trava e não escreve o log.
+
+Sai 0 também quando algo fica; diferente de 0 só em erro da própria faxina.
+"""
+
+import argparse
+import datetime
+import fcntl
+import importlib.machinery
+import importlib.util
+import os
+import re
+import shlex
+import subprocess
+import sys
+import time
+
+ESPERA_S = 60
+# Rede mais nova que isto fica: um `compose up` de outro chat pode estar no meio.
+REDE_NOVA_S = 3600
+
+
+def carregar():
+    """O `pendencias`, ao lado deste script, por caminho: o critério é dele."""
+    sys.dont_write_bytecode = True
+    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "pendencias")
+    loader = importlib.machinery.SourceFileLoader("pendencias", path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("pendencias", loader))
+    loader.exec_module(module)
+    return module
+
+
+P = carregar()
+
+
+def pasta_de_estado():
+    base = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+    return os.path.join(base, "faxina")
+
+
+def travar(pasta):
+    """O arquivo com a trava desta faxina, ou None se outra a segurou por `ESPERA_S`."""
+    fh = open(os.path.join(pasta, "lock"), "a")
+    prazo = time.monotonic() + ESPERA_S
+    while True:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fh
+        except BlockingIOError:
+            if time.monotonic() >= prazo:
+                fh.close()
+                return None
+            time.sleep(0.2)
+
+
+def clones(roots):
+    """Os clones principais a olhar, ou None se o `vault-vinculos` não responde."""
+    linhas = P.vinculos("repos", cols=3)
+    if linhas is None:
+        return None
+    found = [clone for _, clone, _ in linhas if clone]
+    for root in roots:
+        clone = P.main_clone(root)
+        if clone is None:
+            return None
+        found.append(clone)
+    return list({os.path.realpath(c): c for c in found if os.path.isdir(c)}.values())
+
+
+def fetch(clone):
+    """O `git fetch` passou? Sem origin não há o que buscar. Sem terminal nem askpass, ninguém pede senha."""
+    if P.git(clone, "remote", "get-url", "origin")[0] != 0:
+        return True
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "", "SSH_ASKPASS_REQUIRE": "never"}
+    try:
+        return subprocess.run(["git", "-C", clone, "fetch", "--quiet", "origin"], env=env, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+                              timeout=40).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def tentar(args):
+    """Roda o comando que remove. Devolve '' se passou, ou o que ele disse ao recusar."""
+    try:
+        r = subprocess.run(args, capture_output=True, text=True, errors="surrogateescape", timeout=600)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return str(error)
+    if r.returncode == 0:
+        return ""
+    return " ".join(r.stderr.split()) or "saiu %d" % r.returncode
+
+
+def examinar(main, path, branch, da_sessao):
+    """O motivo de a worktree ficar, ou ''. Lê tudo de novo: é a conferência de logo antes de remover."""
+    base = P.default_ref(main)
+    if P.git(path, "rev-parse", "--abbrev-ref", "HEAD") != (0, branch) or not P.can_leave(main, branch, base):
+        return "mas mudou enquanto a faxina rodava"
+    motivo = P.motivo_de_ficar(main, path, branch, base, da_sessao)
+    if motivo:
+        return motivo
+    if not P.deletable(main, branch):
+        return "mas o `branch -d` recusaria (nem o upstream nem o HEAD de %s a contêm)" % P.tilde(main)
+    ignorado = P.ignorados(path)
+    if ignorado is None:
+        return "mas não consegui ler o que o git ignora ali"
+    arquivos, pastas, _ = ignorado
+    if arquivos or pastas:
+        return "mas o remove apagaria %s, que o git ignora: pede o seu OK (`pendencias --plano`)" % ", ".join(
+            arquivos + pastas)
+    return ""
+
+
+class Faxina:
+    def __init__(self, ensaio, log):
+        self.ensaio, self.log = ensaio, log
+        self.removi, self.ficou = [], []
+
+    def anota(self, o_que, sha, desfazer):
+        self.log.write("%s\t%s\t%s\tdesfazer: %s\n" % (
+            datetime.datetime.now().astimezone().isoformat(timespec="seconds"), o_que, sha, desfazer))
+        self.log.flush()
+
+    def saiu(self, o_que, sha, desfazer, resto=""):
+        self.removi.append("%s%s · desfazer: %s" % (o_que, resto, desfazer))
+        if not self.ensaio:
+            self.anota(o_que, sha, desfazer)
+
+    def worktree(self, main, path, branch, da_sessao):
+        o_que = "worktree %s [%s]" % (P.tilde(path), branch)
+        esta = "%s — já está em %s, " % (o_que, P.default_ref(main))
+        motivo = examinar(main, path, branch, da_sessao)
+        rc, sha = P.git(path, "rev-parse", "HEAD")
+        if not motivo and rc != 0:
+            motivo = "mas não consegui ler o HEAD dela"
+        if motivo:
+            self.ficou.append(esta + motivo)
+            return
+        recria = "git -C %s worktree add -b %s %s %s" % (P.shpath(main), shlex.quote(branch), P.shpath(path), sha)
+        if self.ensaio:
+            self.saiu(o_que, sha, recria)
+            return
+        recusa = tentar(["git", "-C", main, "worktree", "remove", path])
+        if recusa:
+            self.ficou.append(esta + "mas o git recusou: " + recusa)
+            return
+        try:
+            os.getcwd()
+        except OSError:  # a worktree era o cwd desta faxina
+            os.chdir(main)
+        recusa = tentar(["git", "-C", main, "branch", "-d", branch])
+        if recusa:
+            volta = "git -C %s worktree add %s %s" % (P.shpath(main), P.shpath(path), shlex.quote(branch))
+            self.saiu(o_que, sha, volta, " (a branch ficou)")
+            self.ficou.append("branch %s de %s — o `branch -d` recusou: %s" % (branch, P.tilde(main), recusa))
+        else:
+            self.saiu(o_que, sha, recria)
+
+    def redes(self):
+        nomes = P.redes_vazias()
+        if nomes is None:
+            self.ficou.append("redes — não consultei (o docker não respondeu)")
+        for nome in nomes or []:
+            motivo = self.motivo_da_rede(nome)
+            if not motivo and not self.ensaio:
+                recusa = tentar(["docker", "network", "rm", nome])
+                motivo = recusa and "o docker recusou: " + recusa
+            if motivo:
+                self.ficou.append("rede %s — %s" % (nome, motivo))
+            else:
+                self.saiu("rede %s" % nome, "-", "o `compose up` do projeto a recria")
+
+    def motivo_da_rede(self, nome):
+        rc, out = P.run(["docker", "network", "inspect", "--format", "{{json .Created}}", nome], timeout=15)
+        criada = re.match(r'^"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?(Z|[+-]\d\d:\d\d)"$', out)
+        if rc != 0 or not criada:
+            return "não consegui ler quando foi criada"
+        quando = datetime.datetime.fromisoformat(criada[1] + ("+00:00" if criada[2] == "Z" else criada[2]))
+        if time.time() - quando.timestamp() < REDE_NOVA_S:
+            return "criada há menos de 1 h (um `compose up` pode estar no meio)"
+        # Por último, colado no `rm`: outro chat pode ter ligado um container, ou removido a rede.
+        if nome not in (P.redes_vazias() or []):
+            return "deixou de estar vazia, ou o docker parou de responder"
+        return ""
+
+    def relatorio(self):
+        lines = []
+        for titulo, itens in (("removeria" if self.ensaio else "removi", self.removi), ("ficou", self.ficou)):
+            lines.append("%s:%s" % (titulo, "" if itens else " nada"))
+            lines += ["- " + i for i in itens]
+        return "\n".join(lines)
+
+
+def limpar(faxina, dela, sem_rede):
+    """A rodada inteira; False se não deu para saber que clones olhar."""
+    todos = clones(dela)
+    if todos is None:
+        print(P.falta_vinculos("que clones olhar"))
+        return False
+    nomeadas = {os.path.realpath(r) for r in dela}
+    alvos = []
+    for main in todos:
+        worktrees = [(p, b) for p, b in P.worktrees(main) if b and os.path.isdir(p)]
+        if not worktrees:
+            continue
+        if not sem_rede and not fetch(main):
+            faxina.ficou.append("%s — o `git fetch` falhou; segui com as refs que tinha" % P.tilde(main))
+        base = P.default_ref(main)
+        alvos += [(main, p, b, os.path.realpath(p) in nomeadas) for p, b in worktrees if P.can_leave(main, b, base)]
+    faxina.redes()
+    # A da sessão vai por último: removê-la tira o cwd de quem chamou.
+    for alvo in sorted(alvos, key=lambda a: a[3]):
+        faxina.worktree(*alvo)
+    return True
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="faxina", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    # Sem valor quando o agente não substitui ${CLAUDE_SESSION_ID} (Cursor).
+    ap.add_argument("--sessao", nargs="?", const="", default="")
+    ap.add_argument("--repo", action="append", default=[])
+    ap.add_argument("--ensaio", action="store_true")
+    ap.add_argument("--sem-rede", action="store_true")
+    a = ap.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="surrogateescape")
+    # Resolvido antes de qualquer remoção: um --repo relativo depende do cwd, que pode sair.
+    dela = list(P.session_lists(a.sessao)) + [P.repo_root(os.path.expanduser(d)) for d in a.repo]
+    dela = [r for r in dict.fromkeys(dela) if r and os.path.isdir(r)]
+
+    if a.ensaio:
+        faxina = Faxina(True, None)
+        if not limpar(faxina, dela, a.sem_rede):
+            return 1
+        print(faxina.relatorio())
+        return 0
+    pasta = pasta_de_estado()
+    os.makedirs(pasta, exist_ok=True)
+    trava = travar(pasta)
+    if trava is None:
+        print("outra faxina está rodando; esta não fez nada")
+        return 0
+    # O log abre antes de qualquer remoção: sem onde anotar o desfazer, nada sai.
+    with trava, open(os.path.join(pasta, "faxina.log"), "a", encoding="utf-8", errors="surrogateescape") as log:
+        faxina = Faxina(False, log)
+        if not limpar(faxina, dela, a.sem_rede):
+            return 1
+        print(faxina.relatorio())
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

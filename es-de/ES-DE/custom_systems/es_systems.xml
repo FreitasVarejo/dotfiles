@@ -1,0 +1,153 @@
+<?xml version="1.0"?>
+<!-- Sistema custom: Nintendo Switch 2 (Lichii). O ES-DE 3.5.0 não traz switch2
+     embutido; este arquivo o acrescenta. Jogos = scripts .sh que chamam
+     "lichii.AppImage -g <jogo>" (NUP ou exefs/main de dump extraído). -->
+<!-- jogo-tela-cheia (~/.local/bin): o jogo abre direto em tela cheia no monitor primário. -->
+<systemList>
+    <system>
+        <name>switch2</name>
+        <fullname>Nintendo Switch 2</fullname>
+        <path>%ROMPATH%/switch2</path>
+        <extension>.sh .SH</extension>
+        <command label="Lichii (script)">bash %ROM%</command>
+        <platform>switch</platform>
+        <theme>switch2</theme>
+    </system>
+    <!-- Switch 1: substitui o sistema embutido porque os jogos moram em ~/Jogos/switch1,
+         fora do %ROMPATH%, e para abrir o Ryujinx em tela cheia. -->
+    <system>
+        <name>switch</name>
+        <fullname>Nintendo Switch</fullname>
+        <path>~/Jogos/switch1</path>
+        <extension>.nca .NCA .nro .NRO .nso .NSO .nsp .NSP .xci .XCI</extension>
+        <command label="Ryujinx (Standalone)">~/.local/bin/romm-es-de abre ~/.local/bin/jogo-tela-cheia ryujinx %EMULATOR_RYUJINX% --fullscreen %ROM%</command>
+        <platform>switch</platform>
+        <theme>switch</theme>
+    </system>
+    <!-- Consoles abaixo: substituem os embutidos para (1) usar só os emuladores instalados,
+         com o certo como padrão, e (2) aceitar .sh, que é o atalho "Abrir <emulador>": ele
+         mantém o console visível sem jogo. O atalho roda pelo comando "Abrir emulador",
+         escolhido em ~/ES-DE/gamelists/<console>/gamelist.xml. -->
+    <system>
+        <name>wii</name>
+        <fullname>Nintendo Wii</fullname>
+        <path>~/Jogos/wii</path>
+        <extension>.ciso .CISO .dff .DFF .dol .DOL .elf .ELF .gcm .GCM .gcz .GCZ .iso .ISO .json .JSON .m3u .M3U .rvz .RVZ .tgc .TGC .wad .WAD .wbfs .WBFS .wia .WIA .7z .7Z .zip .ZIP .sh</extension>
+        <command label="Dolphin (Standalone)">%INJECT%=%BASENAME%.esprefix ~/.local/bin/romm-es-de abre ~/.local/bin/jogo-tela-cheia dolphin %EMULATOR_DOLPHIN% -b -C Dolphin.Display.RenderToMain=True -e %ROM%</command>
+        <command label="Abrir emulador">bash %ROM%</command>
+        <platform>wii</platform>
+        <theme>wii</theme>
+    </system>
+    <system>
+        <name>gc</name>
+        <fullname>Nintendo GameCube</fullname>
+        <path>%ROMPATH%/gc</path>
+        <extension>.ciso .CISO .dff .DFF .dol .DOL .elf .ELF .gcm .GCM .gcz .GCZ .iso .ISO .json .JSON .m3u .M3U .rvz .RVZ .tgc .TGC .wad .WAD .wbfs .WBFS .wia .WIA .7z .7Z .zip .ZIP .sh</extension>
+        <command label="Dolphin (Standalone)">%INJECT%=%BASENAME%.esprefix ~/.local/bin/romm-es-de abre ~/.local/bin/jogo-tela-cheia dolphin %EMULATOR_DOLPHIN% -b -C Dolphin.Display.RenderToMain=True -e %ROM%</command>
+        <command label="Abrir emulador">bash %ROM%</command>
+        <platform>gc</platform>
+        <theme>gc</theme>
+    </system>
+    <system>
+        <name>psx</name>
+        <fullname>Sony PlayStation</fullname>
+        <path>%ROMPATH%/psx</path>
+        <extension>.bin .BIN .cbn .CBN .ccd .CCD .chd .CHD .cue .CUE .ecm .ECM .exe .EXE .img .IMG .iso .ISO .m3u .M3U .mdf .MDF .mds .MDS .minipsf .MINIPSF .pbp .PBP .psexe .PSEXE .psf .PSF .toc .TOC .z .Z .znx .ZNX .7z .7Z .zip .ZIP .sh</extension>
+        <command label="DuckStation (Standalone)">%EMULATOR_DUCKSTATION% -batch -fullscreen %ROM%</command>
+        <command label="SwanStation">%EMULATOR_RETROARCH% -f -L %CORE_RETROARCH%/swanstation_libretro.so %ROM%</command>
+        <command label="Abrir emulador">bash %ROM%</command>
+        <platform>psx</platform>
+        <theme>psx</theme>
+    </system>
+    <system>
+        <name>n64</name>
+        <fullname>Nintendo 64</fullname>
+        <path>%ROMPATH%/n64</path>
+        <extension>.AppImage .bin .BIN .d64 .D64 .desktop .n64 .N64 .ndd .NDD .sh .u1 .U1 .v64 .V64 .z64 .Z64 .7z .7Z .zip .ZIP</extension>
+        <command label="Mupen64Plus-Next">%EMULATOR_RETROARCH% -f -L %CORE_RETROARCH%/mupen64plus_next_libretro.so %ROM%</command>
+        <command label="Abrir emulador">bash %ROM%</command>
+        <platform>n64</platform>
+        <theme>n64</theme>
+    </system>
+    <system>
+        <name>snes</name>
+        <fullname>Nintendo SNES (Super Nintendo)</fullname>
+        <path>%ROMPATH%/snes</path>
+        <extension>.bin .BIN .bml .BML .bs .BS .bsx .BSX .dx2 .DX2 .fig .FIG .gd3 .GD3 .gd7 .GD7 .mgd .MGD .sfc .SFC .smc .SMC .st .ST .swc .SWC .7z .7Z .zip .ZIP .sh</extension>
+        <command label="Snes9x - Current">%EMULATOR_RETROARCH% -f -L %CORE_RETROARCH%/snes9x_libretro.so %ROM%</command>
+        <command label="Abrir emulador">bash %ROM%</command>
+        <platform>snes</platform>
+        <theme>snes</theme>
+    </system>
+    <system>
+        <name>nes</name>
+        <fullname>Nintendo Entertainment System</fullname>
+        <path>%ROMPATH%/nes</path>
+        <extension>.3dsen .3DSEN .fds .FDS .nes .NES .unf .UNF .unif .UNIF .7z .7Z .zip .ZIP .sh</extension>
+        <command label="Nestopia UE">%EMULATOR_RETROARCH% -f -L %CORE_RETROARCH%/nestopia_libretro.so %ROM%</command>
+        <command label="Abrir emulador">bash %ROM%</command>
+        <platform>nes</platform>
+        <theme>nes</theme>
+    </system>
+    <system>
+        <name>megadrive</name>
+        <fullname>Sega Mega Drive</fullname>
+        <path>%ROMPATH%/megadrive</path>
+        <extension>.32x .32X .68k .68K .bin .BIN .bms .BMS .chd .CHD .cue .CUE .gen .GEN .gg .GG .iso .ISO .m3u .M3U .md .MD .mdx .MDX .sg .SG .sgd .SGD .smd .SMD .sms .SMS .7z .7Z .zip .ZIP .sh</extension>
+        <command label="Genesis Plus GX">%EMULATOR_RETROARCH% -f -L %CORE_RETROARCH%/genesis_plus_gx_libretro.so %ROM%</command>
+        <command label="Abrir emulador">bash %ROM%</command>
+        <platform>megadrive</platform>
+        <theme>megadrive</theme>
+    </system>
+    <system>
+        <name>gb</name>
+        <fullname>Nintendo Game Boy</fullname>
+        <path>%ROMPATH%/gb</path>
+        <extension>.bs .BS .cgb .CGB .dmg .DMG .gb .GB .gbc .GBC .gbx .GBX .sgb .SGB .sfc .SFC .smc .SMC .7z .7Z .zip .ZIP .sh</extension>
+        <command label="Gambatte">%EMULATOR_RETROARCH% -f -L %CORE_RETROARCH%/gambatte_libretro.so %ROM%</command>
+        <command label="Abrir emulador">bash %ROM%</command>
+        <platform>gb</platform>
+        <theme>gb</theme>
+    </system>
+    <system>
+        <name>gbc</name>
+        <fullname>Nintendo Game Boy Color</fullname>
+        <path>%ROMPATH%/gbc</path>
+        <extension>.bs .BS .cgb .CGB .dmg .DMG .gb .GB .gbc .GBC .gbx .GBX .sgb .SGB .sfc .SFC .smc .SMC .7z .7Z .zip .ZIP .sh</extension>
+        <command label="Gambatte">%EMULATOR_RETROARCH% -f -L %CORE_RETROARCH%/gambatte_libretro.so %ROM%</command>
+        <command label="Abrir emulador">bash %ROM%</command>
+        <platform>gbc</platform>
+        <theme>gbc</theme>
+    </system>
+    <system>
+        <name>gba</name>
+        <fullname>Nintendo Game Boy Advance</fullname>
+        <path>%ROMPATH%/gba</path>
+        <extension>.agb .AGB .bin .BIN .cgb .CGB .dmg .DMG .gb .GB .gba .GBA .gbc .GBC .gbx .GBX .sgb .SGB .7z .7Z .zip .ZIP .sh</extension>
+        <command label="mGBA">%EMULATOR_RETROARCH% -f -L %CORE_RETROARCH%/mgba_libretro.so %ROM%</command>
+        <command label="Abrir emulador">bash %ROM%</command>
+        <platform>gba</platform>
+        <theme>gba</theme>
+    </system>
+    <!-- Portes PC nativos (AppImage/script) em %ROMPATH%/pc-ports. -->
+    <system>
+        <name>pcports</name>
+        <fullname>Portes PC</fullname>
+        <path>%ROMPATH%/pc-ports</path>
+        <extension>.sh .SH</extension>
+        <command label="Porte PC (script)">bash %ROM%</command>
+        <platform>pc</platform>
+        <theme>pcports</theme>
+    </system>
+    <!-- Wii U (Cemu): substitui o embutido para aceitar .sh. O embutido lista o .rpx, que fica
+         enterrado em <jogo>/code/; o .sh põe o jogo na estante com o nome certo. -->
+    <system>
+        <name>wiiu</name>
+        <fullname>Nintendo Wii U</fullname>
+        <path>%ROMPATH%/wiiu</path>
+        <extension>.sh .SH</extension>
+        <command label="Cemu (script)">bash %ROM%</command>
+        <platform>wiiu</platform>
+        <theme>wiiu</theme>
+    </system>
+</systemList>

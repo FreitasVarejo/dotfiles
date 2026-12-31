@@ -3,7 +3,7 @@
 Uma trava que lê o texto de um Bash precisa saber quais comandos simples ele roda,
 com que palavras e de que pasta. Este arquivo é o dono dessa leitura, para as
 travas não terem cada uma a sua cópia (ADR 0028): `tasks-so-pelo-freitask`, `doctor-no-stop`,
-`verificacao-no-stop` e `chave-com-aprovacao`, e o `adaptador.py` das travas do pi. Cada um
+`verificacao-no-stop`, `chave-com-aprovacao` e `push-com-aprovacao`, e o `adaptador.py` das travas do pi. Cada um
 o carrega por caminho (SourceFileLoader, como o `sibling()` da `chave-com-aprovacao`) e
 nunca por `import`: o `python3 -I` com que o hook roda tira a pasta do script do `sys.path`.
 
@@ -24,7 +24,7 @@ também entre aspas duplas, num heredoc sem aspas no delimitador ou numa conta `
 como comando, na pasta do comando que o contém (na dúvida entre conta e comando, o texto
 é lido como comando). No lugar dele, a palavra fica com `$()` se ele estava entre aspas, e
 sem nada se estava solto. A descida no que roda em outro shell (`bash -c`, `ssh host '…'`)
-não é daqui.
+é de quem chama: `inner_script(words)` dá o texto a ler de novo.
 
 Aspas, `$(` ou crase sem fechar, e substituição aninhada além de `MAX_NEST`: os comandos de
 antes saem e o trecho torto não rende comando. A leitura não levanta por isso.
@@ -52,6 +52,10 @@ import os
 import re
 import shlex
 from typing import NamedTuple
+
+SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
+# Opções do ssh que levam argumento: o host é a primeira palavra que não é opção nem argumento de opção.
+SSH_WITH_ARG = set("bcDEeFIiJLlmOopQRSWw")
 
 # Palavras que só prefixam o comando de verdade (`sudo rm …`, `nice -n 5 mv …`).
 PREFIXES = {"sudo", "doas", "command", "builtin", "exec", "nice", "nohup", "time", "env"}
@@ -511,3 +515,42 @@ def simple_commands(command, cwd=None):
     """Cada comando simples que `command` roda, como `Command`; `cwd` é a pasta de onde o texto roda."""
     inners = []
     yield from read(clean(command, inners, lenient=True), inners, starting_at(cwd))
+
+
+def ssh_remote(args):
+    """`(host, comando remoto como um texto só)` de `ssh [opções] host comando…`, ou None sem comando remoto."""
+    i = 0
+    while i < len(args):
+        word = args[i]
+        if word == "--":
+            i += 1
+            break
+        if not word.startswith("-") or len(word) == 1:
+            break
+        i += 2 if len(word) == 2 and word[1] in SSH_WITH_ARG else 1
+    rest = args[i + 1:]
+    return (args[i], " ".join(rest)) if rest else None
+
+
+def shell_script(args):
+    """O texto que `bash -c <texto>` roda, ou None."""
+    for i, word in enumerate(args):
+        if word.startswith("-") and not word.startswith("--"):
+            if "c" in word[1:]:
+                return args[i + 1] if i + 1 < len(args) else None
+        elif not word.startswith("-"):
+            return None
+    return None
+
+
+def inner_script(words):
+    """O texto que o comando simples `words` roda em outro shell (`ssh host …`, `bash -c …`), ou None."""
+    if not words:
+        return None
+    name = os.path.basename(words[0])
+    if name == "ssh":
+        remote = ssh_remote(words[1:])
+        return remote[1] if remote else None
+    if name in SHELLS:
+        return shell_script(words[1:])
+    return None
