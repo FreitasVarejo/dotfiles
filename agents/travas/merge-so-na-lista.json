@@ -1,0 +1,12 @@
+{
+  "repos": [
+    "FreitasVarejo/freitask-mcp",
+    "FreitasVarejo/mcp-gateway",
+    "FreitasVarejo/freitask.nvim",
+    "FreitasVarejo/pessoal",
+    "FreitasVarejo/volume",
+    "FreitasVarejo/ui-library",
+    "FreitasVarejo/five-sols-on-mars",
+    "FreitasVarejo/pi01-docker-system"
+  ]
+}

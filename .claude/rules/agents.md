@@ -37,6 +37,9 @@ the repo declares; whatever the machine added stays.
   The touch lists of a session (in `$XDG_RUNTIME_DIR/claude-travas/`) are read and written only through
   `~/dotfiles/agents/travas/toques.py` (its docstring says who loads it, how, and the formats):
   never a trava either.
+  A list a trava judges by is a data file beside it, of the same name: `merge-so-na-lista.json`
+  holds the repos where an agent may merge a PR (the trava's docstring says what it refuses):
+  `~/dotfiles/agents/tests/test_merge_so_na_lista.py`.
 - `settings/claude.json`: keys only Claude Code reads (`skillOverrides`, `autoMode`, …),
   merged key by key into its `settings.json` (ADR 0028, in `supersedidas/`). `autoMode` holds no project
   fact: the classifier reads it only from user scope, so it reaches every repo.
