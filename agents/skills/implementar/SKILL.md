@@ -1,6 +1,6 @@
 ---
 name: implementar
-description: Implementa tasks do freitask que estão em Refinada ou Em implementação até Em homologação — uma, várias ou todas as disponíveis, em lote. Tria o que dá para fazer agora, executa uma task por vez num subagente pelo contrato do repo e propõe no fim o push, a PR, a label e o merge (quando o contrato tem o script dele e não o reserva ao dono) para o OK do dono. Use quando o dono pedir para implementar ou pegar uma task pelo id ou pelo nome, um lote delas, ou as que estão refinadas.
+description: Implementa tasks do freitask que estão em Refinada ou Em implementação até Em homologação — uma, várias ou todas as disponíveis, em lote. Tria o que dá para fazer agora (um id só em já e sem ressalvas começa direto), executa uma task por vez num subagente pelo contrato do repo e, no fim, chama o push e a PR no prompt de permissão e propõe a label e o merge (quando o contrato tem o script dele e não o reserva ao dono) para o OK do dono. Use quando o dono pedir para implementar ou pegar uma task pelo id ou pelo nome, um lote delas, ou as que estão refinadas.
 argument-hint: "[<id>...] (vazio: todas em Refinada e Em implementação)"
 allowed-tools:
   - Bash(~/.claude/skills/implementar/scripts/lote)
@@ -71,10 +71,13 @@ Nomeie a que fica e a que entra, e a soma dos itens. Com o OK, o passo é o de
 `~/.claude/skills/freitask/references/juntar.md`, e a que entrou sai do lote.
 Sem o OK, as duas seguem separadas.
 
-Mostre a tabela (task, classe, motivo), a ordem das **já** e as propostas de
-juntar, e espere o OK. O dono pode mudar uma task de classe, tirá-la do lote ou
-recusar uma junção. A triagem termina quando toda task do lote tem classe e
-motivo e o dono respondeu.
+Com um id só, passado pelo dono, em classe **já**, sem proposta de juntar, sem
+dúvida sobre a task e sem linha de aviso do `lote`, mostre a linha da triagem e
+comece sem esperar OK. Em qualquer outro caso, mostre a tabela (task, classe,
+motivo), a ordem das **já** e as propostas de juntar, e espere o OK — o dono
+pode mudar uma task de classe, tirá-la do lote ou recusar uma junção. A triagem
+termina quando toda task do lote tem classe e motivo e, nos casos que esperam,
+o dono respondeu.
 
 ## 3. Uma task por vez
 
@@ -139,11 +142,9 @@ vault diz qual.
 
 ## 4. Plano
 
-Depois da última task, um plano numerado (`P1`, `P2`…) com o que sai da
-máquina, cada item com o comando pronto e o motivo, na ordem em que roda. Só
-entram as tasks cujo contrato manda abrir PR (a task de lote sem PR própria,
-3.5, não entra: nem push, nem PR, e a PR do lote é de quem o contrato
-diz), e o plano só tem:
+Depois da última task, só entram as tasks cujo contrato manda abrir PR (a task
+de lote sem PR própria, 3.5, não entra: nem push, nem PR, e a PR do lote é de
+quem o contrato diz). O que sai da máquina é este conjunto, na ordem:
 
 - o push da branch `<id>`: `git -C <clone> push -u origin <id>`;
 - a PR, pelo template do repo, citando a task e com o roteiro de homologação no
@@ -156,13 +157,19 @@ diz), e o plano só tem:
   este item, porque o "ok" do plano não é esse ok; o comando e o lugar da
   evidência vão em "Espera você", na seção 5.
 
-O push na branch padrão é da `/fechar`. Sem script de merge no contrato, o merge
-é do dono.
+**Push e PR:** mostre os commits que vão e o título e o corpo da PR, e chame
+cada comando sem pedir OK no texto, um por chamada do Bash, na ordem — o prompt
+de permissão é o OK, e a PR só roda se o push rodou sem erro.
 
-A resposta vale pela intenção: "ok" ou "todas" aprovam tudo, números aprovam
-esses, "nenhum" não aprova nada. Rode um item por chamada do Bash, na ordem; o
-item que depende de outro só roda se aquele rodou sem erro. Feito o passo de PR
-ou label que o contrato pede, `freitask set <id> --status question --desc "DD/MM: …"`.
+**Label e merge:** saem num plano numerado (`P1`, `P2`…), cada item com o
+comando pronto e o motivo, e seguem esperando o OK no texto. A resposta vale
+pela intenção: "ok" ou "todas" aprovam tudo, números aprovam esses, "nenhum"
+não aprova nada. Rode um item por chamada do Bash, na ordem; o item que depende
+de outro só roda se aquele rodou sem erro.
+
+O push na branch padrão é da `/fechar`. Sem script de merge no contrato, o merge
+é do dono. Feito o passo de PR ou label que o contrato pede,
+`freitask set <id> --status question --desc "DD/MM: …"`.
 
 ## 5. Fim
 
