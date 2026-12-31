@@ -252,7 +252,7 @@ class Despacho(Ambiente):
         spec = adaptador.load_spec()
         commands = {c for event in spec.values() for group in event for h in group["hooks"] for c in [h["command"]]}
         for trava in ("tasks-so-pelo-freitask", "chave-com-aprovacao", "push-com-aprovacao",
-                      "verificacao-no-stop", "doctor-no-stop"):
+                      "merge-so-na-lista", "verificacao-no-stop", "doctor-no-stop"):
             self.assertTrue(any(trava in c for c in commands), trava)
         self.assertFalse(any("${TRAVAS_DIR}" in c for c in commands))
         self.assertEqual(adaptador.TRAVAS_DIR, str(TRAVAS.resolve()))
