@@ -2,8 +2,8 @@
 
 Uma trava que lê o texto de um Bash precisa saber quais comandos simples ele roda,
 com que palavras e de que pasta. Este arquivo é o dono dessa leitura, para as
-travas não terem cada uma a sua cópia (ADR 0028): `tasks-so-pelo-freitask`,
-`doctor-no-stop`, `chave-com-aprovacao` e `push-com-aprovacao`, e o `adaptador.py` das travas do pi. Cada um
+travas não terem cada uma a sua cópia (ADR 0028): `tasks-so-pelo-freitask`, `doctor-no-stop`,
+`verificacao-no-stop`, `chave-com-aprovacao` e `push-com-aprovacao`, e o `adaptador.py` das travas do pi. Cada um
 o carrega por caminho (SourceFileLoader, como o `sibling()` da `chave-com-aprovacao`) e
 nunca por `import`: o `python3 -I` com que o hook roda tira a pasta do script do `sys.path`.
 

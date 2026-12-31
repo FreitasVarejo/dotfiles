@@ -24,11 +24,21 @@ optou, Edit e Write deixam a lista só com a raiz, para a skill `fechar` saber o
 a sessão escreveu (ADR 0039); o Bash ali não conta. A lista é por sessão e por
 repo, e o que outra sessão suja no mesmo repo não entra nela. O que já estava
 sujo antes da sessão só entra se ela tocar o arquivo, e aí ela responde por ele
-inteiro. O Bash conta no repo do cwd e nos que a sessão já tocou.
+inteiro. O Bash conta no repo do cwd, nos que a sessão já tocou e nos das pastas
+que o comando nomeia (`cd`, `git -C`, `git worktree add`); a worktree que ele
+mesmo cria não tinha nada antes. Só o literal: a pasta que vem de variável escapa.
+O formato da lista é do `toques.py`, ao lado deste script.
 
 O Bash de um subagente pode seguir rodando quando o turno principal acaba. Quando o
 pedido diz o processo dele (`agente_pid`, que só o pi manda), o Stop assenta a
 foto e a deixa enquanto ele vive, e o PostToolUse assenta o resto.
+
+No Claude Code, a foto leva o `agent_id`, e o Stop diz em `background_tasks` quem
+ainda roda. Vivo é o item com `type` `subagent` e `status` `running`: com um, o
+Stop assenta todas as fotos, guarda as dos vivos e sai sem aparar nem cobrar. O
+que morre não perde a cobrança: o interrompido não tem PostToolUse, mas some da
+lista, e o Stop seguinte assenta a foto órfã e cobra. O Stop que vem depois de um
+adiado chega com `stop_hook_active` falso.
 
 O carimbo não tem dono: a `verificar` lê o diff inteiro e roda os portões na
 árvore toda, então cobre o que estava sujo antes do primeiro portão: o script dela
@@ -39,55 +49,37 @@ Mudança comitada sai da trava e da lista: a rede para ela é o pre-commit do re
 Bloqueia uma vez: com `stop_hook_active`, o turno já é a continuação pedida.
 """
 
-import fcntl
 import hashlib
+import importlib.machinery
+import importlib.util
 import json
 import os
-import re
 import stat
-import subprocess
 import sys
-import tempfile
 
-ADAPTER = os.path.join("docs", "agents", "verificacao.md")
+
+def load_sibling(name):
+    """O módulo `<name>.py` ao lado deste script (`toques`, o dono dos toques, e `comando`, o
+    leitor de comando das travas), por caminho: o `python3 -I` com que o hook roda tira a pasta
+    do script do `sys.path`."""
+    sys.dont_write_bytecode = True
+    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), name + ".py")
+    loader = importlib.machinery.SourceFileLoader(name, path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(module)
+    return module
+
+
+toques = load_sibling("toques")
 FILE_TOOLS = {"Edit", "Write", "NotebookEdit", "MultiEdit"}
-# Segunda linha da lista e primeira do carimbo. Arquivo sem ela é do formato da
-# linha de base (antes da ADR 0037) e vale como vazio.
-LIST_TAG = "# toques v2"
+# As opções globais do git, e as do `worktree add`, que levam o valor na palavra seguinte.
+GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env",
+                     "--attr-source"}
+WORKTREE_VALUE_OPTIONS = {"-b", "-B", "-fb", "-fB", "-qb", "-qB", "--reason"}
+# Primeira linha do carimbo. Arquivo sem ela é do formato da linha de base (antes
+# da ADR 0037) e vale como vazio.
 STAMP_TAG = "# carimbo v2"
 BIG = 8 << 20
-
-
-def git(root, *args):
-    return subprocess.run(["git", "-C", root, *args], capture_output=True)
-
-
-def repo_root(path):
-    """Raiz do repo que contém `path` (que pode ainda não existir), ou None."""
-    path = os.path.realpath(os.path.expanduser(path))
-    while path and not os.path.isdir(path):
-        path = os.path.dirname(path)
-    if not path:
-        return None
-    r = git(path, "rev-parse", "--show-toplevel")
-    return r.stdout.decode().strip() if r.returncode == 0 else None
-
-
-def opted_in(root):
-    return bool(root) and os.path.isfile(os.path.join(root, ADAPTER))
-
-
-def dirty(root):
-    """Caminhos, relativos à raiz, que diferem do HEAD, rastreados ou não; None se o git falha.
-
-    Roda duas vezes por Bash: `--no-optional-locks` impede o status de regravar o
-    índice e disputar o index.lock com o `git add` de outra sessão.
-    """
-    r = git(root, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--no-renames",
-            "--untracked-files=all")
-    if r.returncode != 0:
-        return None
-    return {os.fsdecode(e[3:]) for e in r.stdout.split(b"\0") if len(e) > 3}
 
 
 def fingerprint(root, rel):
@@ -108,7 +100,7 @@ def fingerprint(root, rel):
 
 
 def stamp_path(root):
-    gd = git(root, "rev-parse", "--absolute-git-dir").stdout.decode().strip()
+    gd = toques.git(root, "rev-parse", "--absolute-git-dir").stdout.decode().strip()
     return os.path.join(gd, "verificar.carimbo")
 
 
@@ -119,90 +111,72 @@ def read_stamp(root):
     return dict(l.rsplit("\t", 1) for l in lines[1:] if "\t" in l)
 
 
-def runtime_dir():
-    base = os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
-    return os.path.join(base, "claude-travas")
-
-
-def safe(value):
-    return re.sub(r"[^A-Za-z0-9_-]", "_", value)
-
-
-def list_path(session_id, root):
-    # O prefixo `verif-` e a raiz na primeira linha são o que a skill `fechar` lê.
-    key = hashlib.sha1(root.encode()).hexdigest()[:16]
-    return os.path.join(runtime_dir(), "verif-%s-%s" % (safe(session_id), key))
-
-
-def session_files(prefix, session_id):
-    start = "%s-%s-" % (prefix, safe(session_id))
-    try:
-        names = os.listdir(runtime_dir())
-    except OSError:
-        return []
-    return [os.path.join(runtime_dir(), n) for n in sorted(names) if n.startswith(start)]
-
-
-def snapshot_path(session_id, tool_use_id):
-    return os.path.join(runtime_dir(), "prebash-%s-%s" % (safe(session_id), safe(tool_use_id or "x")))
-
-
 def read(path):
     try:
-        # surrogateescape: a lista guarda nome de arquivo, que pode não ser UTF-8.
+        # surrogateescape: o carimbo guarda nome de arquivo, que pode não ser UTF-8.
         with open(path, encoding="utf-8", errors="surrogateescape") as fh:
             return fh.read().strip()
     except OSError:
         return None
 
 
-def read_list(path):
-    lines = (read(path) or "").split("\n")
-    if len(lines) < 2 or lines[1] != LIST_TAG:
-        return lines[0], set()
-    return lines[0], {l for l in lines[2:] if l}
+def named_paths(command, cwd):
+    """`(pastas, worktrees)` que o comando nomeia: a pasta em que roda cada comando simples (que
+    segue o `cd`), as do `git -C` e o caminho de cada `git worktree add`. Só o literal: o que sobra
+    com `$` ou crase só a execução sabe."""
+    comando = load_sibling("comando")
+    folders, worktrees = set(), set()
+    for cmd in comando.simple_commands(command, cwd):
+        folders.add(cmd.cwd)
+        words = cmd.words
+        if not words or os.path.basename(words[0]) != "git":
+            continue
+        here, i = cmd.cwd, 1
+        while i < len(words) and words[i].startswith("-"):
+            if words[i] == "-C" and i + 1 < len(words):
+                here = comando.resolve(words[i + 1], here)
+                folders.add(here)
+            i += 2 if words[i] in GIT_VALUE_OPTIONS else 1
+        if words[i:i + 2] != ["worktree", "add"]:
+            continue
+        args = iter(words[i + 2:])
+        for arg in args:
+            if arg in WORKTREE_VALUE_OPTIONS:
+                next(args, None)
+            elif not arg.startswith("-"):
+                worktrees.add(comando.resolve(arg, here))
+                break
+    return tuple({p for p in paths if "$" not in p and "`" not in p} for paths in (folders, worktrees))
 
 
-def write_list(path, root, rels):
-    tmp = os.path.join(os.path.dirname(path), "tmp-" + os.path.basename(path))
-    with open(tmp, "w", encoding="utf-8", errors="surrogateescape") as fh:
-        fh.write("\n".join([root, LIST_TAG] + sorted(rels)) + "\n")
-    os.replace(tmp, path)
+def named_repos(command, cwd):
+    """`(raízes, novas)`: os repos que optaram entre as pastas que o comando nomeia, e as worktrees
+    que ele ainda vai criar. Leitura que falhe não nomeia nada: a foto do cwd sai do mesmo jeito."""
+    try:
+        folders, worktrees = named_paths(command, cwd)
+        # A pasta do `worktree add` que já é worktree tem o que fotografar: ele falha, ou a recria.
+        there = {w for w in worktrees if toques.repo_root(w) == w}
+        roots = {r for r in map(toques.repo_root, folders | there) if toques.opted_in(r)}
+        return roots, sorted(worktrees - there)
+    except Exception:
+        return set(), []
 
 
-class session_lock:
-    """Chamadas paralelas da mesma sessão mexem na mesma lista."""
-
-    def __init__(self, session_id):
-        self.path = os.path.join(runtime_dir(), "lock-%s" % safe(session_id))
-
-    def __enter__(self):
-        os.makedirs(runtime_dir(), exist_ok=True)
-        self.fh = open(self.path, "a")
-        fcntl.flock(self.fh, fcntl.LOCK_EX)
-
-    def __exit__(self, *exc):
-        self.fh.close()
-
-
-def add(session_id, root, rels):
-    rels = {r for r in rels if r and r not in (".", os.pardir) and not r.startswith(os.pardir + os.sep)}
-    if not rels:
+def note_new_worktrees(data):
+    """Junta à foto deste Bash, na chave `novas`, as worktrees que ele vai criar (o `snapshot` as
+    deixa no pedido)."""
+    if not data.get("novas"):
         return
-    path = list_path(session_id, root)
-    with session_lock(session_id):
-        lines = (read(path) or "").split("\n")
-        have = read_list(path)[1] if lines[:2] == [root, LIST_TAG] else set()
-        if not rels <= have or lines[:2] != [root, LIST_TAG]:
-            write_list(path, root, have | rels)
+    path = snapshot_path(data["session_id"], data.get("tool_use_id"))
+    with open(path) as fh:
+        snap = json.load(fh)
+    snap["novas"] = data["novas"]
+    with open(path, "w") as fh:
+        json.dump(snap, fh)
 
 
-def note_root(session_id, root):
-    """Repo que não optou: a lista fica só com a raiz, que é o que a `fechar` lê."""
-    path = list_path(session_id, root)
-    with session_lock(session_id):
-        if (read(path) or "").split("\n")[:2] != [root, LIST_TAG]:
-            write_list(path, root, set())
+def snapshot_path(session_id, tool_use_id):
+    return toques.runtime_file("prebash", session_id, tool_use_id or "x")
 
 
 def mark(data):
@@ -212,32 +186,39 @@ def mark(data):
     if tool not in FILE_TOOLS:
         return
     target = tool_input.get("file_path") or tool_input.get("notebook_path")
-    root = repo_root(target) if target else None
-    if opted_in(root):
-        add(data["session_id"], root, {os.path.relpath(os.path.realpath(os.path.expanduser(target)), root)})
+    root = toques.repo_root(target) if target else None
+    if toques.opted_in(root):
+        toques.add(data["session_id"], root, {os.path.relpath(os.path.realpath(os.path.expanduser(target)), root)})
     elif root:
-        note_root(data["session_id"], root)
+        toques.note_root(data["session_id"], root)
 
 
 def snapshot(data):
     roots = set()
-    cwd_root = repo_root(data["cwd"]) if data.get("cwd") else None
-    if opted_in(cwd_root):
+    cwd_root = toques.repo_root(data["cwd"]) if data.get("cwd") else None
+    if toques.opted_in(cwd_root):
         roots.add(cwd_root)
-    for path in session_files("verif", data["session_id"]):
-        root = read_list(path)[0]
-        if opted_in(root):
+    for root, _ in toques.session_lists(data["session_id"]):
+        if toques.opted_in(root):
             roots.add(root)
+    named, data["novas"] = named_repos((data.get("tool_input") or {}).get("command"), data.get("cwd"))
+    roots |= named
     sujos = {}
     for root in roots:
-        now = dirty(root)
+        now = toques.dirty(root)
         if now is not None:
             sujos[root] = {rel: mtime(root, rel) for rel in now}
-    if not sujos:
+            # A worktree dentro do repo, não ignorada, é uma pasta suja nele: a foto a olha também.
+            inner = {os.path.join(root, rel[:-1]) for rel in now if rel.endswith("/")} - roots
+            for path in filter(toques.opted_in, inner):
+                files = toques.dirty(path)
+                if files is not None:
+                    sujos[path] = {rel: mtime(path, rel) for rel in files}
+    if not sujos and not data["novas"]:
         return
-    os.makedirs(runtime_dir(), exist_ok=True)
+    os.makedirs(toques.runtime_dir(), exist_ok=True)
     with open(snapshot_path(data["session_id"], data.get("tool_use_id")), "w") as fh:
-        json.dump({"sujos": sujos, "agente_pid": data.get("agente_pid")}, fh)
+        json.dump({"sujos": sujos, "agente_pid": data.get("agente_pid"), "agent_id": data.get("agent_id")}, fh)
 
 
 def mtime(root, rel):
@@ -260,24 +241,41 @@ def alive(pid):
     return True
 
 
-def settle(session_id, path, at_stop=False):
+def live_subagents(data):
+    """Os itens vivos de `background_tasks`: `type` subagent e `status` running. Lista ausente
+    ou torta não tem nenhum, e o Stop cobra."""
+    tasks = data.get("background_tasks")
+    if not isinstance(tasks, list):
+        return []
+    return [t for t in tasks if isinstance(t, dict) and t.get("type") == "subagent" and t.get("status") == "running"]
+
+
+def settle(session_id, path, at_stop=False, live=()):
     """Atribui à sessão o que um Bash mudou, a partir da foto tirada antes dele."""
     try:
         with open(path) as fh:
             snap = json.load(fh)
         # No Stop, a foto de um subagente vivo fica: o Bash dele pode não ter acabado.
-        if not (at_stop and alive(snap.get("agente_pid"))):
+        if not (at_stop and (alive(snap.get("agente_pid")) or snap.get("agent_id") in live)):
             os.remove(path)
     except (OSError, ValueError):
         return
+    for root in snap.get("novas", ()):
+        # A worktree que o Bash criou não tinha nada antes: tudo o que está sujo nela é dele.
+        if toques.repo_root(root) == root and toques.opted_in(root):
+            snap["sujos"].setdefault(root, {})
     for root, before in snap["sujos"].items():
-        now = dirty(root)
+        now = toques.dirty(root)
         if now is None:
             continue
         # Sujou durante o comando, ou já estava sujo e mudou de mtime ou de
         # existência: apagar e mover não deixam mtime, mas deixam de existir.
         touched = {rel for rel in now if rel not in before or mtime(root, rel) != before[rel]}
-        add(session_id, root, touched)
+        # A worktree dentro do repo, que a foto olha ou que este Bash cria, responde por si: a pasta dela não
+        # conta como arquivo sujo do repo de fora.
+        own = {*snap["sujos"], *snap.get("novas", ())}
+        touched -= {rel for rel in touched if rel.endswith("/") and os.path.join(root, rel[:-1]) in own}
+        toques.add(session_id, root, touched)
 
 
 def pos_bash(data):
@@ -289,7 +287,7 @@ def pos_bash(data):
 
 
 def git_root(path):
-    root = repo_root(path)
+    root = toques.repo_root(path)
     if root is None:
         sys.exit("verificacao-no-stop: não é um repo git")
     return root
@@ -302,7 +300,7 @@ def stamp_text(root, rels):
 
 def foto(root):
     root = git_root(root)
-    now = dirty(root)
+    now = toques.dirty(root)
     if now is None:
         # Foto vazia seria lida como "nada sujo".
         sys.exit("verificacao-no-stop: o git status falhou")
@@ -312,7 +310,7 @@ def foto(root):
 def carimba(root, photo=None):
     root = git_root(root)
     if photo is None:
-        photo = stamp_text(root, dirty(root) or set())
+        photo = stamp_text(root, toques.dirty(root) or set())
     elif photo.split(b"\n", 1)[0] != STAMP_TAG.encode():
         sys.exit("verificacao-no-stop: a entrada padrão não é uma foto")
     with open(stamp_path(root), "wb") as fh:
@@ -325,19 +323,17 @@ def unverified(session_id, tidy):
     Com `tidy` (o Stop), o que foi comitado ou desfeito sai da lista; sem, só lê.
     """
     pending = {}
-    for path in session_files("verif", session_id):
-        root, rels = read_list(path)
-        if not rels or not opted_in(root):
+    for root, rels in toques.session_lists(session_id):
+        if not rels or not toques.opted_in(root):
             continue
-        now = dirty(root)
+        now = toques.dirty(root)
         if now is None:
             continue
         still = rels & now
         if tidy and still != rels:
             # Comitado ou desfeito: sai da lista, e quem sujar o arquivo depois não
             # cai na conta desta sessão.
-            with session_lock(session_id):
-                write_list(path, root, still | (read_list(path)[1] - rels))
+            toques.discard(session_id, root, rels, still)
         stamp = read_stamp(root)
         left = sorted(rel for rel in still if stamp.get(rel) != fingerprint(root, rel))
         if left:
@@ -354,8 +350,14 @@ def stop(data):
     session_id = data["session_id"]
     # Bash em segundo plano, interrompido ou negado antes de rodar deixa a foto para
     # trás. Assentá-la aqui cobra desta sessão o que sujou até agora: erra para cobrar.
-    for path in session_files("prebash", session_id):
-        settle(session_id, path, at_stop=True)
+    live = live_subagents(data)
+    # Só id em texto: o `None` de um vivo sem id casaria com a foto da própria conversa.
+    ids = [t["id"] for t in live if isinstance(t.get("id"), str)]
+    for path in toques.session_files("prebash", session_id):
+        settle(session_id, path, at_stop=True, live=ids)
+    # O que um subagente vivo mudou ainda pode mudar: nem apara a lista nem cobra.
+    if live:
+        return
     pending = unverified(session_id, tidy=True)
     if not pending or data.get("stop_hook_active"):
         return
@@ -386,6 +388,7 @@ def main():
         return
     if sys.argv[1:] == ["marca"]:
         mark(data)
+        note_new_worktrees(data)
     elif sys.argv[1:] == ["pos-bash"]:
         pos_bash(data)
     else:
