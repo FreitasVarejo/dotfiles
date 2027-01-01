@@ -203,8 +203,8 @@ class Regras(unittest.TestCase):
                      "bash -O extglob --rcfile x -c 'git push'", "bash -c -- 'git push'", "sh -c -e 'git push'",
                      "bash -c - 'git push'")
         self.confere("barra", "git push && env", "env | sort", "X=1 env", 'echo "$(gh auth token)"',
-                     "printenv HOME", "timeout 5 gh pr merge 3", "# tudo\nenv", "ls # x\ngh pr merge 3",
-                     "time env", "nohup env", "exec env", "command env", "gh -R a/b pr merge 3",
+                     "printenv HOME", "timeout 5 gh auth token", "# tudo\nenv", "ls # x\ngh auth token",
+                     "time env", "nohup env", "exec env", "command env", "gh -R a/b auth token",
                      "bash -o pipefail -c 'gh auth token'")
 
     def test_a_conta_nao_esconde_o_que_o_shell_executa(self):
@@ -346,8 +346,8 @@ class Regras(unittest.TestCase):
                      "scp a maquina:", "perl -e 'print 1'", "split -l 10 a", "pr a")
 
     def test_o_repo_do_gh_no_meio_dos_subcomandos(self):
-        self.confere("barra", "gh pr -R a/b merge 3", "gh pr --repo a/b merge 3", "gh pr --repo=a/b merge 3",
-                     "gh pr -Ra/b merge 3", "gh -R a/b pr merge 3")
+        self.confere("barra", "gh auth -R a/b token", "gh auth --repo a/b token", "gh auth --repo=a/b token",
+                     "gh auth -Ra/b token", "gh -R a/b auth token")
         self.confere("pergunta", "gh pr -R a/b create --fill", "gh pr --repo=a/b create")
         self.confere("passa", "gh pr -R a/b view 3", "gh -R a/b pr list")
 

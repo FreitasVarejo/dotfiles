@@ -108,10 +108,15 @@ class DenyAgent(unittest.TestCase):
     def test_claude_mantem_a_gramatica_do_deny_json(self):
         self.assertIn("Bash(gh pr merge:*)", self.plan("claude"))
 
-    def test_o_deny_json_do_repo_nega_o_merge_em_claude_e_cursor(self):
+    def test_o_deny_json_do_repo_deixa_o_merge_para_a_trava(self):
+        """Quem julga o merge é `travas/merge-so-na-lista`: um deny aqui barraria a lista inteira."""
         self.deny.write_text(REAL_DENY.read_text(encoding="utf-8"), encoding="utf-8")
-        self.assertIn("Bash(gh pr merge:*)", self.plan("claude"))
-        self.assertIn("Shell(gh:pr merge*)", self.plan("cursor"))
+        for agent, token in (("claude", "Bash(gh auth token:*)"), ("cursor", "Shell(gh:auth token*)")):
+            plan = self.plan(agent)
+            self.assertIn(token, plan)
+            self.assertEqual([r for r in plan if "pr merge" in r], [], agent)
+        travas = (PKG / "travas" / "travas.json").read_text(encoding="utf-8")
+        self.assertIn("merge-so-na-lista", travas)
 
 
 if __name__ == "__main__":
