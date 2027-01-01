@@ -41,7 +41,7 @@
 ## Git
 
 - Push e PR: mostre os commits que vão (e o corpo da PR) e chame o comando na mesma resposta, sem perguntar antes; o prompt de permissão é o meu OK. Onde não há prompt (subagente, `claude -p`), não rode: deixe o comando pronto.
-- Merge só com o meu OK, inclusive em segundo plano (agent view, `claude --bg`); o merge local vai num pedido só, que lista o merge e o que vem depois (setup, push, limpeza), e aprovado roda até o fim.
+- Merge só com o meu OK, inclusive em segundo plano (agent view, `claude --bg`), salvo PR de repo listado em `~/dotfiles/agents/travas/merge-so-na-lista.json`, depois de rodar os testes do repo e mostrar o resultado; o merge local vai num pedido só, que lista o merge e o que vem depois (setup, push, limpeza), e aprovado roda até o fim.
 - Commit na branch da task pode.
 
 ## Escrever contrato (`AGENTS.md`, `CLAUDE.md`, `.claude/rules/`, `docs/agents/`)
