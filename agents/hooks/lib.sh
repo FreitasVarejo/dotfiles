@@ -261,7 +261,7 @@ GEMINI_DIR="${GEMINI_DIR:-$HOME/.gemini}"
 AGY_MACHINE_MD="$GEMINI_DIR/config/AGENTS.md"
 # A versão do agy em que o alvo é testado. Outra versão é aviso, nunca bloqueio.
 # shellcheck disable=SC2034  # consumido pelos hooks via source
-AGY_TESTED_VERSION="1.6.6"
+AGY_TESTED_VERSION="1.6.7"
 
 # agy_version — o X.Y.Z de `agy --version`; vazio sem agy ou sem X.Y.Z na saída.
 agy_version() {

@@ -19,7 +19,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 PKG = Path(__file__).resolve().parents[1]
 AGY = shutil.which("agy")
-TESTADA = "1.6.6"
+TESTADA = "1.6.7"
 MARCADOR = "<!-- gerado por agents/hooks/agent_config.py a partir de %s; não edite -->\n"
 MAQUINA = "maquina-de-teste"
 
@@ -222,11 +222,11 @@ class Aplicacao(Base):
     def test_outra_versao_avisa_no_setup_e_no_check_sem_travar(self):
         self.fake_agy("1.7.0")
         out = self.setup_ok()
-        self.assertIn("agy 1.7.0: o alvo agy foi testado na 1.6.6; aplicando assim mesmo", out.stdout)
+        self.assertIn("agy 1.7.0: o alvo agy foi testado na 1.6.7; aplicando assim mesmo", out.stdout)
         self.assertTrue((self.gemini / "GEMINI.md").is_symlink())
         check = self.hook("check.sh")
         self.assertEqual(check.returncode, 0, check.stdout)
-        self.assertIn("agy 1.7.0: o alvo agy foi testado na 1.6.6", check.stdout)
+        self.assertIn("agy 1.7.0: o alvo agy foi testado na 1.6.7", check.stdout)
 
 
 class Instrucoes(Base):
