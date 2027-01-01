@@ -10,8 +10,8 @@
 # de subagents/ no Claude Code, o `excalidraw` no PATH (aviso), o alvo opencode
 # (opencode.json, arquivos gerados, comandos e plugins linkados) onde há OpenCode 2.x, o
 # alvo pi (extensões linkadas, settings.json, mcp.json e a versão testada) onde há pi, e o
-# alvo agy (instruções linkadas, settings.json, skills.json, mcp_config.json, hooks.json e a
-# versão testada) onde há agy.
+# alvo agy (instruções linkadas, settings.json, skills.json, mcp_config.json, hooks.json, os
+# subagentes gerados e a versão testada) onde há agy.
 
 DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=../../lib/common.sh
@@ -478,8 +478,8 @@ else
 fi
 
 # 10. Antigravity CLI ---------------------------------------------------------------
-# Só onde há agy. Versão diferente da testada é aviso. Instrução, skills, deny, ask e hooks que
-# faltam são vermelhos. MCP é aviso, como o dos outros agentes, e o resto do settings.json
+# Só onde há agy. Versão diferente da testada é aviso. Instrução, skills, deny, ask, hooks e
+# subagentes gerados que faltam são vermelhos; arquivo seu no lugar de um gerado é aviso. MCP é aviso, como o dos outros agentes, e o resto do settings.json
 # também: é o arquivo em que o agy salva o que o dono muda na tela.
 echo ""
 log_info "--- Antigravity CLI (agents/agy/) ---"
@@ -511,6 +511,11 @@ else
       log_success "agy: config em dia (${GEMINI_DIR/#$HOME/\~})"
     else
       while IFS=$'\t' read -r key verdict; do
+        if [[ "$verdict" == skip ]]; then
+          log_warn "agy: ${GEMINI_DIR/#$HOME/\~}/config/$key é arquivo seu, sem o marcador de gerado; o do repo não chega ao agente"
+          echo "    -> Apagar ou mover o arquivo e rodar ./setup.sh"
+          continue
+        fi
         case "$key" in
           mcp_config.json:*)
             log_warn "agy: MCP '${key##*.}' fora do repo ($verdict). Execute ./setup.sh para registrar."

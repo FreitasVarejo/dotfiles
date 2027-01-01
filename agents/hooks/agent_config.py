@@ -34,7 +34,7 @@ Uso:
   agent_config.py opencode-apply <dir-de-config> <pacote-agents> <maquina>
   agent_config.py pi-plan  <dir-do-pi> <pacote-agents> <dir-do-opencode>    (arquivo:chave\tadd|update)
   agent_config.py pi-apply <dir-do-pi> <pacote-agents> <dir-do-opencode>
-  agent_config.py agy-plan  <dir-gemini> <pacote-agents>    (arquivo:chave\tadd|update|remove)
+  agent_config.py agy-plan  <dir-gemini> <pacote-agents>    (arquivo:chave ou gerado\tadd|update|remove|skip)
   agent_config.py agy-apply <dir-gemini> <pacote-agents>
 
 O deny.json tem as categorias read, shell, edit e agent. `agent` (nomes de subagente)
@@ -58,7 +58,9 @@ O alvo `agy` (Antigravity CLI) mescla no antigravity-cli/settings.json o fragmen
 deny.json e o permissions.ask de settings/claude.json traduzidos para a gramática dele; no
 config/skills.json o diretório das skills deste pacote; no config/mcp_config.json os servidores de
 mcp/; e no config/hooks.json os hooks nomeados de agy/hooks.json (os de nome `dotfiles-*` são do repo).
-Arquivo vazio conta como `{}`. Só age onde há agy: quem decide é o lib.sh.
+Arquivo vazio conta como `{}`. Em config/agents/ GERA um subagente nativo por subagents/*.md, menos os de
+`AGY_SKIP_SUBAGENTS`, e apaga de config/agents/ e config/rules/ o arquivo gerado cuja fonte saiu; o sem o
+marcador de gerado não se toca. Só age onde há agy: quem decide é o lib.sh.
 """
 
 import copy
@@ -1034,7 +1036,7 @@ def is_generated(path):
     return os.path.isfile(path) and not os.path.islink(path) and bool(OPENCODE_MARK_RE.search(read_text(path)))
 
 
-def generated_diffs(config_dir, wanted):
+def generated_diffs(config_dir, wanted, kinds=("agents", "commands")):
     """[(caminho, add|update|remove|skip)]. Só arquivo com o marcador é do setup."""
     diffs = []
     for path, content in wanted.items():
@@ -1044,7 +1046,7 @@ def generated_diffs(config_dir, wanted):
             diffs.append((path, "skip"))
         elif read_text(path) != content:
             diffs.append((path, "update"))
-    for kind in ("agents", "commands"):
+    for kind in kinds:
         for path in sorted(glob.glob(os.path.join(config_dir, kind, "*.md"))):
             if path not in wanted and is_generated(path):
                 diffs.append((path, "remove"))
@@ -1065,6 +1067,18 @@ def write_generated(path, content):
         raise
 
 
+def apply_generated(files, wanted):
+    for path, verdict in files:
+        if verdict == "remove":
+            os.unlink(path)
+        elif verdict in ("add", "update"):
+            write_generated(path, wanted[path])
+
+
+def generated_lines(config_dir, files):
+    return [(os.path.relpath(p, config_dir), v) for p, v in files]
+
+
 def opencode_state(config_dir, pkg_dir, machine):
     """Tudo o que plan e apply precisam, lido e validado antes de qualquer escrita."""
     want = repo_block(pkg_dir, machine)
@@ -1082,7 +1096,7 @@ def opencode_state(config_dir, pkg_dir, machine):
 def opencode_lines(config_dir, blocked, diffs, files, cli):
     lines = [("opencode.jsonc", "blocked")] if blocked else list(diffs)
     lines += cli[3] if cli else []
-    return lines + [(os.path.relpath(p, config_dir), v) for p, v in files]
+    return lines + generated_lines(config_dir, files)
 
 
 def opencode_plan(config_dir, pkg_dir, machine):
@@ -1100,11 +1114,7 @@ def opencode_apply(config_dir, pkg_dir, machine):
         cli_want, cli_path, cli_data, _ = cli
         opencode_cli_merge(cli_want, cli_data, cli_path)
         save(cli_path, cli_data)
-    for path, verdict in files:
-        if verdict == "remove":
-            os.unlink(path)
-        elif verdict in ("add", "update"):
-            write_generated(path, wanted[path])
+    apply_generated(files, wanted)
     for key, v in opencode_lines(config_dir, blocked, diffs, files, cli):
         print("%s\t%s" % (key, v))
 
@@ -1353,26 +1363,123 @@ def agy_hooks(path, repo_path):
     return data, diffs
 
 
+# Os subagentes. `ilustrador` e `perceptor` só chamam o próprio agy (`agy-imagem`, `agy-midia`), que
+# dentro dele é nativo; o `coletor-web` usa o Bash para o `agy-busca`, e lá a busca também é nativa.
+AGY_SKIP_SUBAGENTS = {"ilustrador", "perceptor"}
+AGY_DROP_BASH_SUBAGENTS = {"coletor-web"}
+# Ferramenta do Claude Code -> ferramenta do agy, ou None para a que ele não tem.
+CLAUDE_TO_AGY_TOOLS = {
+    "Read": "read_file",
+    "Grep": "run_command",
+    "Glob": "run_command",
+    "Bash": "run_command",
+    "Edit": "edit_file",
+    "Write": "write_file",
+    "NotebookEdit": "write_file",
+    "WebSearch": "search_web",
+    "WebFetch": "search_web",
+    "Agent": "invoke_subagent",
+    "Skill": None,
+    "TodoWrite": None,
+}
+# O que recebe o subagente sem `tools`.
+AGY_DEFAULT_TOOLS = (
+    "read_file", "write_file", "edit_file", "run_command", "search_web", "invoke_subagent", "send_message",
+)
+CLAUDE_TO_AGY_MODELS = {"opus": "pro", "sonnet": "flash", "haiku": "flash_lite", "inherit": "inherit"}
+
+
+def agy_tools(names, key, path):
+    mapped = []
+    for name in names:
+        if name not in CLAUDE_TO_AGY_TOOLS:
+            raise repo_error(
+                "%s: '%s' lista %r, sem tradução para o agy; acrescente-o em CLAUDE_TO_AGY_TOOLS de agent_config.py"
+                % (path, key, name)
+            )
+        tool = CLAUDE_TO_AGY_TOOLS[name]
+        if tool and tool not in mapped:
+            mapped.append(tool)
+    return mapped
+
+
+def agy_generated_agents(pkg_dir, config_dir):
+    """{caminho: conteúdo} do agents/<name>.md de cada subagents/<nome>.md."""
+    files = {}
+    for src in sorted(glob.glob(os.path.join(pkg_dir, "subagents", "*.md"))):
+        stem = os.path.splitext(os.path.basename(src))[0]
+        if stem in AGY_SKIP_SUBAGENTS:
+            continue
+        data, body = read_markdown(src)
+        rel = os.path.relpath(src, os.path.dirname(pkg_dir))
+        name = required_text(data, "name", src) if "name" in data else stem
+        target = os.path.join(config_dir, "agents", name + ".md")
+        if target in files:
+            raise repo_error("%s: o nome '%s' já vem de outro subagente" % (src, name))
+        tools = tool_names(data, "tools", src)
+        allowed = list(AGY_DEFAULT_TOOLS) if tools is None else agy_tools(tools, "tools", src)
+        denied = agy_tools(tool_names(data, "disallowedTools", src) or [], "disallowedTools", src)
+        if stem in AGY_DROP_BASH_SUBAGENTS:
+            denied.append("run_command")
+        allowed = [t for t in allowed if t not in denied]
+        # Sem `send_message` o subagente não devolve o relatório.
+        if "send_message" not in allowed:
+            allowed.append("send_message")
+        front = ["name: " + jline(name), "description: " + jline(required_text(data, "description", src))]
+        model = data.get("model")
+        if model is not None and not isinstance(model, str):
+            raise repo_error("%s: 'model' fora do formato de uma linha" % src)
+        if model:
+            if model not in CLAUDE_TO_AGY_MODELS:
+                raise repo_error(
+                    "%s: model %r sem tradução para o agy (%s)" % (src, model, ", ".join(CLAUDE_TO_AGY_MODELS))
+                )
+            front.append("model: " + jline(CLAUDE_TO_AGY_MODELS[model]))
+        front += ["subagent: true", "tools:"] + ["  - " + t for t in allowed]
+        files[target] = render(front, rel, body)
+    return files
+
+
 def agy_state(gemini_dir, pkg_dir):
-    """Como o pi_state: tudo é lido e validado antes de qualquer escrita."""
+    """Como o pi_state, e mais os arquivos gerados: tudo é lido e validado antes de qualquer escrita."""
     settings = os.path.join(gemini_dir, "antigravity-cli", "settings.json")
     skills = os.path.join(gemini_dir, "config", "skills.json")
     mcp = os.path.join(gemini_dir, "config", "mcp_config.json")
     hooks = os.path.join(gemini_dir, "config", "hooks.json")
-    return [
+    state = [
         (settings, *agy_settings(settings, pkg_dir)),
         (skills, *agy_skills(skills, pkg_dir)),
         (mcp, *agy_mcp(mcp, os.path.join(pkg_dir, "mcp"))),
         (hooks, *agy_hooks(hooks, os.path.join(pkg_dir, "agy", "hooks.json"))),
     ]
+    config = os.path.join(gemini_dir, "config")
+    wanted = agy_generated_agents(pkg_dir, config)
+    return config, state, wanted, generated_diffs(config, wanted, ("agents", "rules"))
+
+
+def print_agy(config, state, files):
+    print_state(state)
+    for key, v in generated_lines(config, files):
+        print("%s\t%s" % (key, v))
 
 
 def agy_plan(gemini_dir, pkg_dir):
-    print_state(agy_state(gemini_dir, pkg_dir))
+    config, state, _, files = agy_state(gemini_dir, pkg_dir)
+    print_agy(config, state, files)
 
 
 def agy_apply(gemini_dir, pkg_dir):
-    apply_state(agy_state(gemini_dir, pkg_dir))
+    config, state, wanted, files = agy_state(gemini_dir, pkg_dir)
+    for path, data, diffs in state:
+        if diffs:
+            save(path, data)
+    apply_generated(files, wanted)
+    # O setup não gera regra; a pasta que ficou vazia com a que saiu vai junto.
+    rules = os.path.join(config, "rules")
+    if any(v == "remove" and os.path.dirname(p) == rules for p, v in files):
+        if not os.path.islink(rules) and not os.listdir(rules):
+            os.rmdir(rules)
+    print_agy(config, state, files)
 
 
 def main(argv):

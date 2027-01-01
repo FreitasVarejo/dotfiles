@@ -1,6 +1,6 @@
 """O alvo `agy` (Antigravity CLI) no lib.sh, no setup.sh e no check.sh do pacote: sem agy não se faz nem se
-cobra nada; com ele o check acusa o que falta, o setup liga e mescla, e a segunda aplicação não reescreve
-nada. O que é da máquina fica, e o deny.json do repo chega traduzido para o que o agy casa. Versão
+cobra nada; com ele o check acusa o que falta, o setup liga, mescla e gera os subagentes, e a segunda aplicação
+não reescreve nada. O que é da máquina fica, e o deny.json do repo chega traduzido para o que o agy casa. Versão
 diferente da testada avisa e não trava.
 
 O `agy` é um falso no PATH que só responde a versão, o PATH não tem `claude`, `opencode` nem `pi`, e o HOME e
@@ -18,7 +18,9 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 PKG = Path(__file__).resolve().parents[1]
+AGY = shutil.which("agy")
 TESTADA = "1.6.6"
+MARCADOR = "<!-- gerado por agents/hooks/agent_config.py a partir de %s; não edite -->\n"
 MAQUINA = "maquina-de-teste"
 
 
@@ -40,6 +42,7 @@ class Base(unittest.TestCase):
         self.skills = self.gemini / "config" / "skills.json"
         self.mcp = self.gemini / "config" / "mcp_config.json"
         self.hooks = self.gemini / "config" / "hooks.json"
+        self.agentes = self.gemini / "config" / "agents"
         self.fake_agy()
 
     def fake_agy(self, version=TESTADA):
@@ -73,6 +76,13 @@ class Base(unittest.TestCase):
                          os.readlink(p) if p.is_symlink() else p.read_bytes() if p.is_file() else None)
                 for p in self.gemini.rglob("*")}
 
+    def config(self, expect=0, cmd="agy-apply"):
+        out = subprocess.run(
+            [sys.executable, "-I", str(self.agents / "hooks" / "agent_config.py"), cmd, str(self.gemini),
+             str(self.agents)], capture_output=True, text=True, env=self.env())
+        self.assertEqual(out.returncode, expect, out.stderr)
+        return out
+
     def grava(self, path, data):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(data if isinstance(data, str) else json.dumps(data))
@@ -100,7 +110,8 @@ class Aplicacao(Base):
         self.assertEqual(red.returncode, 1, red.stdout)
         for trecho in ("GEMINI.md não aponta", "agy: settings.json:permissions fora do repo (add)",
                        "agy: skills.json:entries fora do repo (add)", "agy: MCP 'playwright' fora do repo (add)",
-                       "agy: hooks.json:dotfiles-travas fora do repo (add)"):
+                       "agy: hooks.json:dotfiles-travas fora do repo (add)",
+                       "agy: agents/implementador.md fora do repo (add)"):
             self.assertIn(trecho, red.stdout)
         self.assertFalse(self.gemini.exists())  # o check só lê
 
@@ -155,7 +166,7 @@ class Aplicacao(Base):
                 out = self.setup_ok()
                 self.assertIn("config não mesclada", out.stdout)
                 self.assertEqual(path.read_text(), texto)
-                for outro in (self.settings, self.skills, self.mcp, self.hooks):
+                for outro in (self.settings, self.skills, self.mcp, self.hooks, self.agentes):
                     if outro != path:
                         self.assertFalse(outro.exists(), outro)
                 check = self.hook("check.sh")
@@ -295,12 +306,165 @@ class Permissoes(Base):
         for spec in ({"read": ["~/a/*.pem"]}, {"read": ["regex:x"]}, {"shell": ["rm * -rf"]}, {}):
             with self.subTest(spec=spec):
                 fonte.write_text(json.dumps(spec))
-                out = subprocess.run(
-                    [sys.executable, "-I", str(self.agents / "hooks" / "agent_config.py"), "agy-apply",
-                     str(self.gemini), str(self.agents)],
-                    capture_output=True, text=True, env=self.env())
-                self.assertEqual(out.returncode, 2, out.stderr)
+                self.config(expect=2)
                 self.assertFalse(self.gemini.exists())
+
+
+class Subagentes(Base):
+    def gerado(self, nome):
+        """(frontmatter como {chave: texto}, ferramentas, o arquivo inteiro)."""
+        text = (self.agentes / (nome + ".md")).read_text()
+        front = text.split("---\n")[1]
+        campos = dict(line.split(": ", 1) for line in front.splitlines() if ": " in line)
+        return campos, [line[4:] for line in front.splitlines() if line.startswith("  - ")], text
+
+    def fonte(self, nome, front, corpo="corpo"):
+        path = self.agents / "subagents" / (nome + ".md")
+        path.write_text("---\nname: %s\ndescription: d\n%s---\n\n%s\n" % (nome, front, corpo))
+        return path
+
+    def test_cada_subagente_vira_um_nativo_menos_os_que_so_chamam_o_agy(self):
+        self.setup_ok()
+        esperados = {p.stem for p in (self.agents / "subagents").glob("*.md")} - {"ilustrador", "perceptor"}
+        self.assertEqual({p.stem for p in self.agentes.glob("*.md")}, esperados)
+        for nome in esperados:
+            campos, ferramentas, texto = self.gerado(nome)
+            self.assertEqual(campos["name"], '"%s"' % nome)
+            self.assertEqual(campos["subagent"], "true")
+            self.assertIn(MARCADOR % ("agents/subagents/%s.md" % nome), texto)
+            self.assertIn("send_message", ferramentas)
+
+    def test_ferramentas_e_modelo_traduzidos(self):
+        self.fonte("a", "tools: Read, Grep, Glob, Bash, Write, Edit, Skill\nmodel: opus\n")
+        self.fonte("b", "disallowedTools: Agent, Edit, Write, NotebookEdit\nmodel: haiku\n")
+        self.fonte("c", "model: sonnet\n")
+        self.setup_ok()
+        campos, ferramentas, _ = self.gerado("a")
+        self.assertEqual(campos["model"], '"pro"')
+        self.assertEqual(ferramentas, ["read_file", "run_command", "write_file", "edit_file", "send_message"])
+        campos, ferramentas, _ = self.gerado("b")
+        self.assertEqual(campos["model"], '"flash_lite"')
+        self.assertEqual(ferramentas, ["read_file", "run_command", "search_web", "send_message"])
+        campos, ferramentas, _ = self.gerado("c")
+        self.assertEqual(campos["model"], '"flash"')
+        self.assertIn("invoke_subagent", ferramentas)
+
+    def test_o_coletor_web_fica_sem_o_shell(self):
+        self.setup_ok()
+        _, ferramentas, _ = self.gerado("coletor-web")
+        self.assertIn("search_web", ferramentas)
+        self.assertNotIn("run_command", ferramentas)
+
+    def test_o_arquivo_sem_marcador_nao_e_tocado_e_o_gerado_sem_fonte_sai(self):
+        self.grava(self.agentes / "auditor.md", "# meu auditor\n")
+        self.grava(self.agentes / "meu.md", "# meu\n")
+        efemero = self.fonte("efemero", "")
+        out = self.setup_ok()
+        self.assertIn("config/agents/auditor.md é arquivo seu", out.stdout)
+        check = self.hook("check.sh")
+        self.assertEqual(check.returncode, 0, check.stdout)
+        self.assertIn("config/agents/auditor.md é arquivo seu", check.stdout)
+
+        efemero.unlink()
+        red = self.hook("check.sh")
+        self.assertEqual(red.returncode, 1, red.stdout)
+        self.assertIn("agy: agents/efemero.md fora do repo (remove)", red.stdout)
+        self.assertIn("agy: agents/efemero.md (remove)", self.setup_ok().stdout)
+        self.assertFalse((self.agentes / "efemero.md").exists())
+        self.assertEqual((self.agentes / "auditor.md").read_text(), "# meu auditor\n")
+        self.assertEqual((self.agentes / "meu.md").read_text(), "# meu\n")
+
+    def test_o_que_nao_tem_traducao_e_erro_do_repo_e_nada_e_gravado(self):
+        for front in ("tools: Read, Inventada\n", "disallowedTools: Inventada\n", "model: fable\n"):
+            with self.subTest(front=front):
+                self.fonte("torto", front)
+                self.config(expect=2)
+                self.assertFalse(self.gemini.exists())
+
+    @unittest.skipUnless(AGY, "agy não instalado")
+    def test_o_agy_instalado_aceita_o_que_se_gera(self):
+        """`plugin validate` só lê os arquivos: não chama modelo, e roda num HOME vazio."""
+        self.setup_ok()
+        config = self.gemini / "config"
+        (config / "plugin.json").write_text(json.dumps({"name": "x", "version": "1.0.0"}))
+        out = subprocess.run([AGY, "plugin", "validate", str(config), "--json"], capture_output=True, text=True,
+                             env={"HOME": str(self.home), "PATH": os.environ["PATH"]}, timeout=60)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        componentes = json.loads(out.stdout)["components"]
+        self.assertEqual(componentes["agents"], len(list(self.agentes.glob("*.md"))))
+        self.assertEqual(componentes["mcpServers"], 1)
+
+
+class Migracao(Base):
+    """O que a outra versão do alvo deixou em config/: o setup chega ao mesmo de uma instalação limpa."""
+
+    def versao_anterior(self):
+        config = self.gemini / "config"
+        config.mkdir(parents=True)
+        (config / "AGENTS.md").symlink_to(self.agents / "instructions" / "user.md")
+        regra = "---\ntrigger: always_on\n---\n" + MARCADOR
+        self.grava(config / "rules" / "agy.md", regra % "agents/agy/instructions.md" + "\nvelho\n")
+        self.grava(config / "rules" / "maquina.md", regra % "agents/instructions/machines/x.md" + "\nvelho\n")
+        comando = "python3 -I '%s'" % (self.agents / "agy" / "adaptador.py")
+        grupo = [{"matcher": "run_command", "hooks": [{"type": "command", "command": comando, "timeout": 30}]}]
+        self.grava(self.hooks, {"dotfiles-travas": {
+            "enabled": True, "PreToolUse": grupo, "PostToolUse": grupo,
+            "Stop": [{"type": "command", "command": comando, "timeout": 60}]}})
+        velho = '---\nname: "%s"\n---\n' + MARCADOR + "\nvelho\n"
+        for nome in ("auditor", "saiu-do-repo"):
+            self.grava(self.agentes / (nome + ".md"), velho % (nome, "agents/subagents/%s.md" % nome))
+        self.grava(self.skills, {"entries": [{"path": str(self.agents / "skills")}]})
+        playwright = self.lido(self.agents / "mcp" / "playwright.json")
+        del playwright["type"]
+        self.grava(self.mcp, {"mcpServers": {"playwright": playwright}})
+
+    def retrato(self):
+        """{caminho relativo: pasta, destino do link, JSON ou texto} do GEMINI_DIR."""
+        found = {}
+        for path in sorted(self.gemini.rglob("*")):
+            if path.is_symlink():
+                value = ("link", os.readlink(path))
+            elif path.is_dir():
+                value = ("pasta",)
+            elif path.suffix == ".json":
+                value = self.lido(path)
+            else:
+                value = path.read_text()
+            found[str(path.relative_to(self.gemini))] = value
+        return found
+
+    def compara(self):
+        self.setup_ok()
+        limpa = self.retrato()
+        shutil.rmtree(self.gemini)
+        self.versao_anterior()
+        red = self.hook("check.sh")
+        self.assertEqual(red.returncode, 1, red.stdout)
+        self.assertIn("agy: rules/agy.md fora do repo (remove)", red.stdout)
+        self.setup_ok()
+        self.assertEqual(self.retrato(), limpa)
+        self.assertNotIn("adaptador.py'\"", self.hooks.read_text())
+        self.assertEqual(self.hook("check.sh").returncode, 0)
+        return limpa
+
+    def test_maquina_sem_arquivo_proprio(self):
+        limpa = self.compara()
+        self.assertNotIn("config/AGENTS.md", limpa)
+        self.assertNotIn("config/rules", limpa)
+
+    def test_maquina_com_arquivo_proprio(self):
+        host = self.agents / "instructions" / "machines" / (MAQUINA + ".md")
+        host.write_text("só aqui\n")
+        self.assertEqual(self.compara()["config/AGENTS.md"], ("link", str(host)))
+
+    def test_a_regra_e_o_subagente_do_dono_ficam(self):
+        self.versao_anterior()
+        self.grava(self.gemini / "config" / "rules" / "minha.md", "minha\n")
+        self.grava(self.agentes / "implementador.md", "meu\n")
+        self.setup_ok()
+        self.assertEqual([p.name for p in (self.gemini / "config" / "rules").iterdir()], ["minha.md"])
+        self.assertEqual((self.gemini / "config" / "rules" / "minha.md").read_text(), "minha\n")
+        self.assertEqual((self.agentes / "implementador.md").read_text(), "meu\n")
 
 
 if __name__ == "__main__":

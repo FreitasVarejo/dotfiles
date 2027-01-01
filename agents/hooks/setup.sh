@@ -13,7 +13,8 @@
 #     o settings.json (o diretório das skills do repo e os modelos do modelos.json da máquina)
 #     e o mcp.json (os servidores de mcp/);
 #   - onde há agy: linka as instruções em ~/.gemini e mescla o settings.json dele (agy/config.json,
-#     o deny e o ask), o skills.json, o mcp_config.json e o hooks.json (agy/hooks.json).
+#     o deny e o ask), o skills.json, o mcp_config.json e o hooks.json (agy/hooks.json), e gera
+#     config/agents/*.md (de subagents/).
 
 DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=../../lib/common.sh
@@ -379,7 +380,10 @@ apply_agy() {
     log_success "agy $version: instruções e config em dia (${GEMINI_DIR/#$HOME/\~})"
   else
     while IFS=$'\t' read -r key verdict; do
-      log_success "agy: $key ($verdict)"
+      case "$verdict" in
+        skip) log_warn "agy: ${GEMINI_DIR/#$HOME/\~}/config/$key é arquivo seu, sem o marcador de gerado; não mexo" ;;
+        *) log_success "agy: $key ($verdict)" ;;
+      esac
     done <<<"$out"
   fi
 }

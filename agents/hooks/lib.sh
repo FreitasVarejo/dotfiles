@@ -255,7 +255,7 @@ pi_extension_links() {
 
 # Antigravity CLI (`agy`): só onde está instalado. Ele lê a config em ~/.gemini; o GEMINI_DIR é
 # nosso, para teste (o agy não o lê). As skills não são linkadas: o config/skills.json dele
-# aponta para o diretório do repo.
+# aponta para o diretório do repo. Os subagentes são gerados em config/agents/.
 AGENTS_AGY_DIR="$AGENTS_PKG_DIR/agy"
 GEMINI_DIR="${GEMINI_DIR:-$HOME/.gemini}"
 AGY_MACHINE_MD="$GEMINI_DIR/config/AGENTS.md"

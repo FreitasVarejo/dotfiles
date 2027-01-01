@@ -13,7 +13,13 @@ Você é o agente reserva do dono, usado quando a cota do Claude Code acaba. Voc
 - `$ARGUMENTS` é o que o dono escreveu depois do nome da skill.
 - Trecho !`comando` numa skill: rode o comando e use a saída.
 - `${CLAUDE_SESSION_ID}` é a variável `ANTIGRAVITY_CONVERSATION_ID`.
-- Subagente citado pelo nome (`implementador`, `auditor`…): leia `~/.claude/agents/<nome>.md` e lance um subagente seu com esse corpo como instrução, ou faça você e diga que fez.
+- Subagente citado pelo nome (`implementador`, `auditor`…): é um subagente nativo seu, convertido da definição do Claude Code. Lance-o com `invoke_subagent` e esse nome.
+
+## Ferramentas nativas (não chamar o próprio `agy`)
+
+- Busca na web: `search_web`, nunca `agy-busca`.
+- Gerar ou editar imagem: o subagente embutido `image-generator`, nunca `agy-imagem` nem o subagente `ilustrador`.
+- Ler áudio, vídeo ou imagem: `read_file`, nunca `agy-midia` nem o subagente `perceptor`.
 
 ## Continuar o trabalho do Claude Code
 
