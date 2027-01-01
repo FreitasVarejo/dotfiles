@@ -265,7 +265,6 @@ class Permissoes(Base):
             "command(env)",
             "command(printenv)",
             "command(gh auth token)",
-            "command(gh pr merge)",
             "write_file(%s/ObsidianVault/daily)" % home,
             # `**/*.sync-conflict-*` não tem tradução: quem a segura é o hook das travas.
         ])
