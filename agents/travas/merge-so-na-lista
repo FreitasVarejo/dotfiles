@@ -1,0 +1,546 @@
+#!/usr/bin/env python3
+"""Trava PreToolUse (Bash): o agente só mergeia PR nos repos de `merge-so-na-lista.json`, ao lado dela.
+
+Só acrescenta restrição: num repo da lista ela fica calada e nunca devolve `allow`, e quem decide o
+resto são as permissões. Devolve `permissionDecision: "deny"` quando um comando simples é:
+
+- `gh pr merge` num repo fora da lista, ou que o texto e o disco não dizem com certeza qual é;
+- `gh pr merge --admin`, ou um merge dentro de `ssh host`, em qualquer repo;
+- `gh api` que mergeia, em qualquer repo: `pulls/<n>/merge` com PUT, `repos/<repo>/merges` com qualquer método
+  que escreve (o POST de `-f`, `-F` e `--input` sem `-X` entra) e graphql com `mergePullRequest`,
+  `enablePullRequestAutoMerge`, `enqueuePullRequest` ou `mergeBranch`.
+
+O repo se lê na precedência do `gh`: a URL da PR, `-R`/`--repo`, `GH_REPO` (prefixo do comando,
+`export` antes na linha, ambiente do hook) e os remotes da pasta em que o comando roda, com o
+`gh-resolved` e a ordem `upstream`, `github`, `origin`. Falha fechada: lista que não se lê, variável no
+lugar do repo ou da PR, remotes que empatam ou um erro da própria trava recusam.
+
+Não é muro técnico: passam um script em arquivo, um alias ou extensão do `gh`, `curl` na API, o que outro
+programa roda (`busybox sh -c`, `docker exec`, `uv run`, `chronic`, `systemd-run`, `tmux`, `python3 -c`,
+`source <(…)`), o nome do comando vindo de variável ou substituição, o que uma substituição solta em `--body`
+ainda abriria em opções, a consulta graphql que vem
+de `$(…)` ou de um `|`, o texto que chega a um shell por `|` ou `<<<`, e o que os limites do `comando.py`
+(ao lado desta trava) não leem. Depois de um `ssh … <<`, os comandos valem como remotos.
+
+Entrada: o JSON do hook no stdin. Saída: nada (deixa seguir) ou o JSON de `permissionDecision: deny`.
+"""
+
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.parse
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+MAX_DEPTH = 4
+MAX_FILE = 1 << 20
+
+# Quem roda outro comando e não está entre os prefixos do comando.py; os `FEEDERS` ainda entregam a ele
+# argumentos que o texto não mostra.
+FEEDERS = {"xargs", "find", "parallel"}
+WRAPPERS = FEEDERS | {"timeout", "stdbuf", "setsid", "ionice", "flock"}
+
+# As opções do `gh pr merge`; o `-R` e o `-h` valem em qualquer posição.
+SHORT_VALUES = {"R": "repo", "b": "body", "F": "body-file", "t": "subject", "A": "author-email"}
+SHORT_FLAGS = {"d": "delete-branch", "m": "merge", "r": "rebase", "s": "squash", "h": "help"}
+LONG_VALUES = set(SHORT_VALUES.values()) | {"match-head-commit"}
+LONG_FLAGS = set(SHORT_FLAGS.values()) | {"admin", "auto", "disable-auto"}
+# As opções do `gh api`.
+API_SHORT_VALUES = {"X": "method", "F": "field", "f": "raw-field", "H": "header", "q": "jq", "t": "template",
+                    "p": "preview"}
+API_SHORT_FLAGS = {"i": "include", "h": "help"}
+API_LONG_VALUES = set(API_SHORT_VALUES.values()) | {"input", "hostname", "cache"}
+
+MUTATIONS = re.compile(r"mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|mergeBranch", re.I)
+MERGE_PATH = re.compile(r"(?:^|/)pulls/[^/]+/merge$", re.I)
+MERGES_PATH = re.compile(r"(?:^|/)merges$", re.I)
+PULL_PATH = re.compile(r"/([^/]+)/([^/]+)/pull/\d+")
+NAME = re.compile(r"[A-Za-z0-9._-]+")
+# O que o shell ainda expandiria: a palavra que o `gh` recebe é outra.
+EXPANDS = "$`{}*?["
+# Formas em que um `cd` ou um `export` da linha pode não valer para o que vem depois: subshell, `if` e laço, `||`,
+# pipe, segundo plano, ou depois de um `&&` numa linha que segue sem ele.
+LOOSE = re.compile(
+    r"[()]"
+    r"|(?<![\w$-])(?:if|while|until|for|case)\s"
+    r"|(?:\|\|?|(?<![&<>|])&(?![&>])|\{)\s*(?:cd|export)\s"
+    r"|(?<![\w-])(?:cd|export)\s[^;&|\n]*(?:(?<![<>|])\|(?!\|)|(?<![<>&|])&(?![&>]))"
+    r"|&&\s*(?:cd|export)\s[\s\S]*(?:;|\n|\|\|)")
+# As opções do `watch` com o valor na palavra seguinte.
+WATCH_VALUE = re.compile(r"-[A-Za-z]*[nq]|--interval|--equexit")
+# O corpo de um heredoc que o `ssh` lê sai do comando.py como comando do nível de cima.
+SSH_HEREDOC = re.compile(r"\bssh\b[^\n;&|]*(?<!<)<<(?!<)")
+PROTOCOLS = ("ssh:", "git+ssh:", "git:", "http:", "git+https:", "https:")
+REMOTE_RANK = {"upstream": 3, "github": 2, "origin": 1}
+# Variáveis que mudam os remotes que o `gh` enxerga, além das `GIT_CONFIG*`.
+FOLDER_ENV = {"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GH_CONFIG_DIR", "HOME", "XDG_CONFIG_HOME"}
+
+
+def load_comando():
+    """O leitor de comando das travas (`comando.py`, ao lado deste script), por caminho: o
+    `python3 -I` com que o hook roda tira a pasta do script do `sys.path`."""
+    sys.dont_write_bytecode = True
+    path = os.path.join(HERE, "comando.py")
+    loader = importlib.machinery.SourceFileLoader("comando", path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("comando", loader))
+    loader.exec_module(module)
+    return module
+
+
+def commands(comando, text, cwd):
+    """Os comandos simples de `text`, como o `simple_commands`, mas com a substituição solta deixada no
+    lugar como `$()`: sem isso, em `gh pr merge $(…)` a PR pareceria ser a da branch atual."""
+    inners = []
+    cleaned = comando.clean(text, inners, lenient=True)
+    inners[:] = [inner.replace("\x03", "\x02") for inner in inners]
+    return comando.read(cleaned.replace("\x03", "\x02"), inners, comando.starting_at(cwd))
+
+
+class Where:
+    """Onde um comando simples roda: a pasta, o host do `ssh` e o que a linha fez antes com o ambiente."""
+
+    def __init__(self, cwd=None, host=None):
+        self.cwd, self.host = cwd, host
+        self.env = {}  # variáveis com valor conhecido, de prefixo ou de `export`
+        self.exported = set()
+        self.unsure = set()  # variáveis mexidas de um jeito que o texto não resolve
+        self.moved = False  # houve um `cd` antes
+        self.loose = False  # a linha tem uma forma de `LOOSE`: o `cd` e o `export` podem não valer
+        self.doubt = None  # por que a pasta ou os remotes não se sabem
+        self.scrubbed = False  # um prefixo pode tirar variáveis do ambiente do `gh`
+
+    def copy(self, **changes):
+        other = Where.__new__(Where)
+        other.__dict__.update(self.__dict__, env=dict(self.env), exported=set(self.exported), unsure=set(self.unsure))
+        other.__dict__.update(changes)
+        return other
+
+
+def watched(name):
+    return name in ("GH_REPO", "GH_HOST") or name in FOLDER_ENV or name.startswith("GIT_CONFIG")
+
+
+def assignments(words):
+    return [(name, value) for name, eq, value in (w.partition("=") for w in words) if eq and name.isidentifier()]
+
+
+def track(words, where):
+    """O que `export`, `unset` e parentes mudam para os comandos de depois."""
+    exports = words[0] == "export" and not any(w.startswith("-") for w in words[1:])
+    for word in words[1:]:
+        name, eq, value = word.partition("=")
+        if not watched(name):
+            continue
+        if exports and eq:
+            where.env[name] = value
+            where.exported.add(name)
+            where.unsure.discard(name)
+        else:
+            where.unsure.add(name)
+
+
+def parse(args, short_values, short_flags, long_values):
+    """`([(opção, valor ou None)], posicionais)`, como o pflag do `gh` separa: valor colado, com `=` ou na
+    palavra seguinte, e letras agrupadas."""
+    flags, positionals, i = [], [], 0
+    while i < len(args):
+        word = args[i]
+        i += 1
+        if word == "--":
+            positionals += args[i:]
+            break
+        if word.startswith("--"):
+            name, eq, value = word[2:].partition("=")
+            if not eq and name in long_values:
+                value = args[i] if i < len(args) else ""
+                i += 1
+            flags.append((name, value if eq or name in long_values else None))
+        elif word.startswith("-") and len(word) > 1:
+            for at in range(1, len(word)):
+                letter = word[at]
+                if letter == "=":
+                    break
+                if letter in short_values:
+                    value = word[at + 1:]
+                    if not value:
+                        value = args[i] if i < len(args) else ""
+                        i += 1
+                    flags.append((short_values[letter], value.removeprefix("=")))
+                    break
+                flags.append((short_flags.get(letter, "-" + letter), None))
+        else:
+            positionals.append(word)
+    return flags, positionals
+
+
+def asks_help(flags):
+    return any(name == "help" and value in (None, "true") for name, value in flags)
+
+
+def from_url(text):
+    """`(host, dono, nome)` de um URL de remote, como o `gh` o lê, ou None."""
+    if not text.startswith(PROTOCOLS + ("ftp:", "ftps:", "file:")) and ":" in text and "\\" not in text:
+        text = "ssh://" + text.replace(":", "/", 1)
+    try:
+        url = urllib.parse.urlsplit(text)
+    except ValueError:
+        return None
+    parts = urllib.parse.unquote(url.path).strip("/").split("/")
+    if not url.hostname or len(parts) != 2:
+        return None
+    return url.hostname, parts[0], parts[1].removesuffix(".git")
+
+
+def from_name(text):
+    """`(host, dono, nome)` do valor de `-R` ou de `GH_REPO`, ou None."""
+    if text.startswith(("git@",) + PROTOCOLS):
+        return from_url(text)
+    parts = text.split("/")
+    if len(parts) == 2:
+        return ("github.com", *parts)
+    return tuple(parts) if len(parts) == 3 else None
+
+
+def from_pull_url(text):
+    """`(host, dono, nome)` do URL de uma PR; False se o argumento não é um URL; None se é um que não se lê."""
+    try:
+        url = urllib.parse.urlsplit(text)
+    except ValueError:
+        return None
+    if url.scheme not in ("http", "https"):
+        return False
+    found = PULL_PATH.match(urllib.parse.unquote(url.path))
+    return (url.hostname or "", found[1], found[2]) if found else None
+
+
+def named(found):
+    """`(dono/nome, None)`, ou `(None, por quê)`."""
+    if not found or not all(NAME.fullmatch(part) for part in found[1:]):
+        return None, "o nome do repo não se lê"
+    host = found[0].lower().removeprefix("www.")
+    if host != "github.com":
+        return None, "o host `%s` não é o github.com" % host
+    return "%s/%s" % found[1:], None
+
+
+def git(folder, *args):
+    return subprocess.run(["git", "-C", folder, *args], capture_output=True, text=True, errors="replace", timeout=3,
+                          stdin=subprocess.DEVNULL)
+
+
+def from_remotes(folder):
+    """O repo que o `gh pr merge` escolhe pelos remotes de `folder`: o do `gh-resolved`; sem ele, o do remote
+    de nome mais forte. Mais de um candidato é ambíguo."""
+    listed = git(folder, "remote", "-v") if os.path.isdir(folder) else None
+    if listed is None or listed.returncode:
+        return None, "`%s` não é a pasta de um repo git" % folder
+    remotes = {}
+    for line in listed.stdout.splitlines():
+        found = re.match(r"(\S+)\s+(.+?)\s+\((fetch|push)\)", line)
+        if found:
+            remotes.setdefault(found[1], {})[found[3]] = found[2]
+    if not remotes:
+        return None, "a pasta `%s` não tem remote" % folder
+
+    def repo_of(name):
+        urls = remotes[name]
+        return from_url(urls.get("fetch", "")) or from_url(urls.get("push", ""))
+
+    resolved = git(folder, "config", "--get-regexp", r"^remote\..*\.gh-resolved$")
+    if resolved.returncode not in (0, 1):
+        return None, "o git não leu o `gh-resolved`"
+    candidates = []
+    for line in resolved.stdout.splitlines():
+        key, _, value = line.partition(" ")
+        name = key[len("remote."):-len(".gh-resolved")]
+        if name not in remotes or "." in name or not value:
+            return None, "há um `gh-resolved` que não se lê"
+        base = repo_of(name)
+        if value != "base":
+            other = from_name(value)
+            base = (base[0], *other[1:]) if base and other else None
+        candidates.append(base)
+    if not candidates:
+        top = max(REMOTE_RANK.get(name.lower(), 0) for name in remotes)
+        candidates = [repo_of(name) for name in remotes if REMOTE_RANK.get(name.lower(), 0) == top]
+    repos = [named(found) for found in candidates]
+    bad = next((why for _, why in repos if why), None)
+    if bad:
+        return None, bad
+    if len({repo.lower() for repo, _ in repos}) > 1:
+        return None, "os remotes da pasta apontam para mais de um repo"
+    return repos[0]
+
+
+def target(flags, selector, where):
+    """`(dono/nome, None)` do repo em que o `gh pr merge` mergeia, ou `(None, por quê)`."""
+    if selector is not None:
+        if any(c in selector for c in EXPANDS):
+            return None, "a PR vem de variável ou substituição, que pode ser a URL de outro repo"
+        url = from_pull_url(selector)
+        if url is None:
+            return None, "o argumento é um URL que não é de PR"
+        if url:
+            return named(url)
+    flag = next((value for name, value in reversed(flags) if name == "repo"), "")
+    if where.host and not flag:
+        return None, "o repo é o que o host `%s` disser" % where.host
+    if "GH_HOST" in where.unsure or (where.env.get("GH_HOST", os.environ.get("GH_HOST")) or "github.com").lower() != \
+            "github.com":
+        return None, "o `GH_HOST` pode não ser o github.com"
+    if flag:
+        return named(from_name(flag))
+    if "GH_REPO" in where.unsure:
+        return None, "a linha mexe no `GH_REPO` de um jeito que o texto não resolve"
+    value = where.env.get("GH_REPO", os.environ.get("GH_REPO"))
+    if where.doubt:
+        return None, where.doubt
+    if value and where.scrubbed:
+        return None, "o prefixo (`sudo`, `env -…`) pode tirar o `GH_REPO` do `gh`; use `-R`"
+    if value:
+        if where.loose and "GH_REPO" in where.exported:
+            return None, "o `export` está num `( )`, `|`, `&`, `if` ou condicional e pode não valer; use `-R`"
+        return named(from_name(value))
+    if where.loose and where.moved:
+        return None, "o `cd` está num `( )`, `|`, `&`, `if` ou condicional e pode não valer; use `-R`"
+    if any(watched(name) and name not in ("GH_REPO", "GH_HOST") for name in where.unsure | set(where.env)):
+        return None, "a linha troca o ambiente de que o `gh` tira os remotes"
+    return from_remotes(where.cwd)
+
+
+def refusal(repo, why):
+    if why:
+        return "Merge: não dá para saber em que repo o comando mergeia (%s); o merge ali é do dono." % why
+    return "Merge: %s não está na lista dos repos em que o agente mergeia; o merge ali é do dono." % repo
+
+
+def allowed():
+    """Os repos da lista, em minúsculas, ou None se ela não se lê."""
+    try:
+        with open(os.path.join(HERE, "merge-so-na-lista.json"), encoding="utf-8") as fh:
+            repos = json.load(fh)["repos"]
+        return {repo.lower() for repo in repos} if isinstance(repos, list) else None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def pr_merge(flags, selectors, where, fed):
+    """O motivo de recusar este `gh pr merge`, ou None."""
+    unknown = next((name for name, _ in flags if name not in LONG_VALUES | LONG_FLAGS), None)
+    if fed:
+        repo, why = None, "os argumentos do `gh` chegam de `xargs`, `find` ou `parallel`"
+    elif unknown:
+        repo, why = None, "a opção `%s` não se lê" % unknown
+    elif len(selectors) > 1:
+        repo, why = None, "há mais de um argumento de PR"
+    else:
+        repo, why = target(flags, selectors[0] if selectors else None, where)
+    shown = repo or "o repo que o comando mergeia"
+    if where.host:
+        return "Merge: merge dentro de `ssh %s`, em %s; o merge ali é do dono." % (where.host, shown)
+    if any(name == "admin" for name, _ in flags):
+        return "Merge: `--admin` passa por cima da proteção da branch; em %s, esse merge é do dono." % shown
+    if why:
+        return refusal(repo, why)
+    listed = allowed()
+    if listed is None:
+        return "Merge: a lista de repos da trava não se lê; em %s, o merge é do dono." % repo
+    return None if repo.lower() in listed else refusal(repo, None)
+
+
+def mentions_mutation(flags, args, command, where):
+    """A consulta graphql mergeia: pelo texto do comando, ou pelo arquivo de `@<caminho>` e de `--input`.
+    None quando o arquivo não se lê."""
+    if MUTATIONS.search(command) or any(MUTATIONS.search(word) for word in args):
+        return True
+    files = [value.split("=@", 1)[1] for name, value in flags if name == "field" and "=@" in value]
+    files += [value for name, value in flags if name == "input"]
+    for file in files:
+        if file == "-":
+            continue
+        path = os.path.join(where.cwd or os.sep, os.path.expanduser(file))
+        try:
+            if where.host or not os.path.isfile(path) or os.path.getsize(path) > MAX_FILE:
+                return None
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                if MUTATIONS.search(fh.read()):
+                    return True
+        except OSError:
+            return None
+    return False
+
+
+def api(args, where, command):
+    """O motivo de recusar este `gh api`, ou None; `args` são os de depois do `api`."""
+    flags, positionals = parse(args, API_SHORT_VALUES, API_SHORT_FLAGS, API_LONG_VALUES)
+    if asks_help(flags) or not positionals:
+        return None
+    path = positionals[0]
+    if re.match(r"https?://", path, re.I):
+        path = urllib.parse.urlsplit(path).path
+    path = re.split(r"[?#]", path)[0].strip("/")
+    method = next((value for name, value in reversed(flags) if name == "method"), None)
+    if method is None:  # o `gh` manda POST quando há campo ou corpo
+        method = "POST" if any(name in ("field", "raw-field", "input") for name, _ in flags) else "GET"
+    writes = method.upper() == "PUT" or "$" in method
+    found = re.match(r"repos/([^/]+)/([^/]+)/", path)
+    repo = "%s/%s" % found.groups() if found else "o repo do endpoint"
+    if path.lower().split("/")[-1] == "graphql":
+        merges = mentions_mutation(flags, args, command, where)
+        if merges is None:
+            return "Merge: a consulta graphql vem de um arquivo que a trava não lê; se ela mergeia, o merge é do dono."
+        if not merges:
+            return None
+    elif not (writes and (MERGE_PATH.search(path) or path.startswith("$"))
+              or MERGES_PATH.search(path) and method.upper() not in ("GET", "HEAD")):
+        return None
+    return "Merge: `gh api` que mergeia em %s; o merge ali é do dono." % repo
+
+
+def moves_remotes(words):
+    """O comando muda o que o `gh` leria dos remotes da pasta."""
+    name = os.path.basename(words[0])
+    if name == "gh":
+        return words[1:3] == ["repo", "set-default"]
+    if name != "git":
+        return False
+    if "remote" in words:
+        return any(verb in words for verb in ("add", "set-url", "rename", "remove", "rm"))
+    return "config" in words and any(word.startswith(("remote.", "url.")) for word in words)
+
+
+def inner_text(comando, words):
+    """O texto que `words` roda em outro shell: o do `comando.py` (`ssh`, `bash -c`) e o de `eval`, `trap`,
+    `watch`, `su -c` e `script -c`."""
+    name, args = os.path.basename(words[0]), words[1:]
+    if name == "eval":
+        return " ".join(args)
+    if name == "trap":
+        args = args[1:] if args[:1] == ["--"] else args
+        return args[0] if args and not args[0].startswith("-") else None
+    if name == "watch":
+        while args and args[0].startswith("-"):
+            args = args[2 if WATCH_VALUE.fullmatch(args[0]) else 1:]
+        return " ".join(args)
+    if name in ("su", "script"):
+        for i, word in enumerate(args):
+            if word.startswith("--command="):
+                return word.partition("=")[2]
+            if word == "--command" or re.fullmatch(r"-[A-Za-z]*c", word):
+                return args[i + 1] if i + 1 < len(args) else None
+        return None
+    return comando.inner_script(words)
+
+
+def judge(comando, words, where, command, reasons, depth):
+    """Acrescenta a `reasons` o motivo de recusar o comando simples `words` e o que ele roda em outro shell."""
+    name, fed = os.path.basename(words[0]), False
+    if name in WRAPPERS:
+        fed = name in FEEDERS
+        starts = comando.SHELLS | {"gh", "ssh", "eval", "trap", "watch", "su", "script"}
+        at = next((i for i, w in enumerate(words) if i and os.path.basename(w) in starts), None)
+        if at is None:
+            return
+        words = words[at:]
+        name = os.path.basename(words[0])
+    if name == "gh":
+        flags, positionals = parse(words[1:], SHORT_VALUES, SHORT_FLAGS, LONG_VALUES)
+        reason = None
+        if positionals[:1] == ["api"]:
+            reason = api(words[words.index("api") + 1:], where, command)
+        elif positionals[:2] == ["pr", "merge"] and not asks_help(flags):
+            reason = pr_merge(flags, positionals[2:], where, fed)
+        if reason:
+            reasons.append(reason)
+        return
+    inner = inner_text(comando, words)
+    if not inner:
+        return
+    if depth >= MAX_DEPTH:
+        if "merge" in inner.lower():
+            reasons.append(refusal(None, "há shells demais um dentro do outro"))
+        return
+    if name == "ssh":
+        remote = comando.ssh_remote(words[1:])
+        where = Where(host=remote[0])
+    elif name == "su":
+        where = where.copy(doubt="o `su` troca de usuário, e a pasta e o ambiente podem ser outros")
+    elif name == "trap":
+        where = where.copy(doubt="o `trap` roda depois, na pasta em que o shell estiver")
+    scan(comando, inner, where, command, reasons, depth + 1)
+
+
+def scan(comando, text, where, command, reasons, depth=0):
+    """Julga cada comando simples de `text`, levando para os de depois o que os de antes mudam."""
+    bare = comando.QUOTED.sub("''", comando.clean(text, [], lenient=True))
+    where = where.copy(loose=where.loose or bool(LOOSE.search(bare.strip())))
+    for cmd in commands(comando, text, where.cwd):
+        prefixed = assignments(cmd.prefixes)
+        if not cmd.words:
+            where.unsure.update(name for name, _ in prefixed if watched(name))
+            continue
+        name = os.path.basename(cmd.words[0])
+        if name in ("export", "unset", "declare", "typeset", "readonly"):
+            track(cmd.words, where)
+            continue
+        if name in ("pushd", "popd"):
+            where.doubt = "com `%s` na linha, a pasta não se sabe" % name
+            continue
+        here = where.copy(cwd=cmd.cwd)
+        here.env.update((n, v) for n, v in prefixed)
+        here.unsure.difference_update(n for n, _ in prefixed)
+        programs = {os.path.basename(p) for p in cmd.prefixes}
+        options = [p for p in cmd.prefixes if p.startswith("-")]
+        here.scrubbed = bool(programs & {"sudo", "doas"} or ("env" in programs and options))
+        if programs & {"sudo", "env"} and any(re.match(r"--chdir|-[A-Za-z]*[CDi]", p) for p in options):
+            here.doubt = "o prefixo (`sudo`, `env -…`) pode trocar a pasta"
+        judge(comando, cmd.words, here, command, reasons, depth)
+        ssh = next((i for i, w in enumerate(cmd.words) if os.path.basename(w) == "ssh"), None)
+        if ssh is not None and (ssh == 0 or name in WRAPPERS) and SSH_HEREDOC.search(text):
+            # Os de depois podem ser o corpo do heredoc: valem como de dentro do `ssh`.
+            where.host = comando.ssh_remote(cmd.words[ssh + 1:] + ["x", "x"])[0]
+        if name == "cd":
+            where.moved = True
+        elif moves_remotes(cmd.words):
+            where.doubt = "a linha muda os remotes antes do merge"
+
+
+def main():
+    try:
+        data = json.load(sys.stdin)
+    except ValueError:
+        return
+    if not isinstance(data, dict) or data.get("tool_name") != "Bash":
+        return
+    tool_input = data.get("tool_input")
+    command = tool_input.get("command") if isinstance(tool_input, dict) else None
+    if not isinstance(command, str):
+        return
+    cwd = data.get("cwd")
+    reasons = []
+    try:
+        comando = load_comando()
+        scan(comando, command, Where(comando.starting_at(cwd if isinstance(cwd, str) else None)), command, reasons)
+    except Exception as error:  # a trava que quebra sai calada para o harness: aqui ela recusa
+        if re.search(r"\bgh\b", command) and re.search("merge", command, re.I):
+            reasons.append("Merge: a trava falhou ao ler o comando (%s); se ele mergeia, o merge é do dono."
+                           % type(error).__name__)
+    if reasons:
+        json.dump(
+            {
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": " ".join(dict.fromkeys(reasons)),
+                }
+            },
+            sys.stdout,
+            ensure_ascii=False,
+        )
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,8 @@
+[Unit]
+Description=Remove worktrees já mergeadas e redes vazias do docker compose
+
+[Service]
+Type=oneshot
+ExecStart=%h/dotfiles/agents/skills/fechar/scripts/faxina
+# Chama vault-vinculos em ~/.local/bin e git/docker no sistema.
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin

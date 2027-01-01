@@ -16,10 +16,12 @@ e bloquear de novo viraria laço. Sem `freitask` na máquina, não faz nada (ADR
 
 O marcador some a cada Stop limpo. O que a sessão escreveu fica à parte, em
 `toques-vault-<sessão>`, que só cresce e é o que a skill `fechar` lê (ADR 0039):
-o caminho de cada Edit/Write no vault e o id de cada `freitask` que escreve.
+o caminho de cada Edit/Write no vault e o id de cada `freitask` que escreve. O
+formato é do `toques.py`, ao lado deste script.
 Quem escreve e onde estão os ids vem do `freitask help --json`, lido na hora e só
 quando o comando tem `freitask`: o subcomando com `writes`, e os posicionais
-`ref`, `id` e `novo-id`. Se o `help --json` falhar, nada se anota. Subcomando sem id
+`ref`, `id` e `novo-id`. Id com `$` ou crase (`freitask archive $t`) só a execução
+sabe, e não se anota. Se o `help --json` falhar, nada se anota. Subcomando sem id
 de task (`encerrar`, `reabrir`, `rebuild`) não entra. Leitura não entra, e escrita
 por outro comando escapa: na dúvida, a `fechar` deixa passar em vez de tomar a task
 de outra sessão.
@@ -33,34 +35,30 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 
 
-def load_comando():
-    """O leitor de comando das travas (`comando.py`, ao lado deste script), por caminho: o
-    `python3 -I` com que o hook roda tira a pasta do script do `sys.path`."""
+def load_sibling(name):
+    """O módulo `<name>.py` ao lado deste script (`comando`, o leitor de comando das travas, e
+    `toques`, o dono dos toques), por caminho: o `python3 -I` com que o hook roda tira a pasta do
+    script do `sys.path`."""
     sys.dont_write_bytecode = True
-    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "comando.py")
-    loader = importlib.machinery.SourceFileLoader("comando", path)
-    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("comando", loader))
+    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), name + ".py")
+    loader = importlib.machinery.SourceFileLoader(name, path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
     loader.exec_module(module)
     return module
 
 
-comando = load_comando()
+comando = load_sibling("comando")
+toques = load_sibling("toques")
 VAULT = os.path.realpath(os.path.expanduser(os.environ.get("TRAVAS_VAULT", "~/ObsidianVault")))
 FILE_TOOLS = {"Edit", "Write", "NotebookEdit", "MultiEdit"}
 # Os posicionais do `freitask help --json` que são id de task.
 ID_POSITIONALS = {"ref", "id", "novo-id"}
 
 
-def runtime_file(prefix, session_id):
-    base = os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
-    return os.path.join(base, "claude-travas", prefix + re.sub(r"[^A-Za-z0-9_-]", "_", session_id))
-
-
 def marker(session_id):
-    return runtime_file("vault-", session_id)
+    return toques.runtime_file("vault", session_id)
 
 
 def inside_vault(path):
@@ -84,6 +82,11 @@ def task_id(arg):
     """`<id|caminho>` do freitask vira o id."""
     name = os.path.basename(arg.rstrip("/"))
     return name[:-3] if name.endswith(".md") else name
+
+
+def literal(task):
+    """O id está escrito no comando: o que sobra com `$` ou crase só a execução sabe."""
+    return "$" not in task and "`" not in task
 
 
 def freitask_grammar():
@@ -136,7 +139,8 @@ def written(data):
             continue
         args = positionals(words[2:], set(spec.get("value_flags") or []))
         names = spec.get("positionals") or []
-        lines += ["task " + task_id(args[i]) for i, name in enumerate(names) if name in ID_POSITIONALS and i < len(args)]
+        ids = [task_id(args[i]) for i, name in enumerate(names) if name in ID_POSITIONALS and i < len(args)]
+        lines += ["task " + t for t in ids if literal(t)]
     return lines
 
 
@@ -148,9 +152,7 @@ def mark(data):
     open(path, "w").close()
     lines = written(data)
     if lines:
-        # Uma escrita só, em modo append: chamadas paralelas não se misturam.
-        with open(runtime_file("toques-vault-", data["session_id"]), "a", encoding="utf-8") as fh:
-            fh.write("".join(l + "\n" for l in lines))
+        toques.add_vault_toques(data["session_id"], lines)
 
 
 def stop(data):

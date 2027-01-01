@@ -7,7 +7,8 @@ Nada aqui é lista fixa (ADR 0017):
 - o que é desta sessão: os repos das listas `verif-<sessão>-*` (a raiz na
   primeira linha), o cwd e os de --repo; o que ela escreveu no vault, de
   `toques-vault-<sessão>`. Quem grava os dois são as travas `verificacao-no-stop`
-  e `doctor-no-stop`, em $XDG_RUNTIME_DIR/claude-travas/;
+  e `doctor-no-stop`, em $XDG_RUNTIME_DIR/claude-travas/, e quem lê e grava o
+  formato é o `agents/travas/toques.py`;
 - o que é de outra sessão sai resumido; item enterrado e sync-conflict, sempre;
 - outras máquinas, os projetos que um contrato alimenta e o clone principal de
   um worktree: o `vault-vinculos` (as regras estão no `vault-vinculos --help`);
@@ -21,9 +22,12 @@ Nada aqui é lista fixa (ADR 0017):
 Só lê. A exceção é o `git fetch`, que atualiza as refs remotas para "atrás do
 origin" não mentir; --sem-rede pula fetch, GitHub e ssh.
 
+O critério da worktree que sai sem pergunta mora aqui (`motivo_de_ficar`, `ignorados`,
+`redes_vazias`), e a `faxina`, ao lado, o carrega deste arquivo (as regras estão no
+`faxina --help`).
+
 --plano acrescenta, no fim da saída (que não muda), a seção `## plano`: os
-comandos que a saída já deixa ver, mais o das redes do docker, um por linha,
-`P<n>. <comando> — <motivo>`. O script só os imprime; quem roda é a skill, e só
+comandos que a saída já deixa ver, um por linha, `P<n>. <comando> — <motivo>`. O script só os imprime; quem roda é a skill, e só
 o que o dono aprovar. O conjunto é fechado e nunca força:
 - push de cada repo e worktree desta sessão que está à frente do upstream, sem
   estar atrás, e cujo upstream tem o nome da própria branch: `git push <remote>
@@ -34,29 +38,31 @@ o que o dono aprovar. O conjunto é fechado e nunca força:
 - o clone principal na branch padrão, atrás do upstream (o origin/HEAD), sem
   commit à frente e sem arquivo rastreado modificado: `merge --ff-only
   <upstream>`. Com --sem-rede também, até onde o último fetch viu;
-- worktree local que pode sair, está limpa e não está trancada, desta sessão ou
-  de outra (o motivo diz de qual): `worktree remove` e `branch -d` da branch
-  dela, num item só. O motivo nomeia cada arquivo que o git ignora ali, que o
-  remove apaga junto, e resume as pastas ignoradas;
+- worktree local que pode sair e que só o que o git ignora segura (arquivo
+  avulso, ou pasta que não se recria), desta sessão ou de outra (o motivo diz de
+  qual): `worktree remove` e `branch -d` da branch dela, num item só. O motivo
+  nomeia cada um, que o remove apaga junto, e resume as pastas que se recriam;
 - branch local fora de worktree que pode sair: `branch -d`. Este item e o de
   cima, quando o `branch -d` só aceitaria depois do fast-forward, dependem dele;
-- as redes que o compose criou com o nome padrão (`<projeto>_<chave>`), sem
-  container nenhum, nem parado: `docker network rm <nomes>`, num item só. A
-  rede feita à mão ou com `name:` próprio nunca entra: é a que um compose usa
-  como `external: true`, e o `up` dele não a recria;
 - o ~/dotfiles de outro host, limpo e sem commit à frente, que está atrás do
   origin ou ficará atrás depois de um item de push (o pull então depende do
   push): `pull --ff-only` por ssh e, se o diff pede (`setup_reason`), o
   `./setup.sh` num item à parte;
-- o que podia sair e não cabe num item (sujo, trancado, `branch -d` que
-  recusaria, push que o git recusaria, fast-forward com arquivo modificado, host
-  à frente, ssh mudo, docker mudo, --sem-rede) sai depois dos itens, em `- fora
-  do plano: ...`. A worktree desta sessão vai por último.
+- a worktree que a `faxina` remove sozinha não vira item: sai depois deles, em
+  `- faxina: ...`, que diz quando (a que depende do fast-forward, e a da sessão
+  com item por rodar, ficam para uma rodada seguinte). As redes são só dela;
+- o que podia sair e não cabe num item (sujo, trancado, recente, com processo ou
+  container, `branch -d` que recusaria, push que o git recusaria, fast-forward
+  com arquivo modificado, host à frente, ssh mudo, docker mudo, --sem-rede) sai
+  por último, em `- fora do plano: ...`. A worktree desta sessão vai por último
+  entre os itens.
 """
 
 import argparse
 import fnmatch
 import glob
+import importlib.machinery
+import importlib.util
 import json
 import os
 import re
@@ -69,9 +75,28 @@ import time
 VAULT = os.path.realpath(os.path.expanduser(os.environ.get("FECHAR_VAULT", "~/ObsidianVault")))
 OPEN_ITEM = re.compile(r"^\s*- \[ \]", re.M)
 TASK_PATH = re.compile(r"^projects/([^/]+)/tasks/(?:archived/[^/]+/)?([^/]+)\.md$")
-COLETOR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))),
-                       "current-project-state", "scripts", "coletar-estado.sh")
+SKILLS = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+COLETOR = os.path.join(SKILLS, "current-project-state", "scripts", "coletar-estado.sh")
 HOME = os.path.expanduser("~")
+# Pastas ignoradas que se recriam: saem com a worktree sem pergunta. O conjunto é fechado.
+RECRIAVEIS = frozenset((
+    "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache", "dist", "build",
+    "target", ".next", ".turbo", "coverage"))
+# A worktree de outra sessão que se mexeu há menos que isto fica.
+RECENTE_S = 24 * 3600
+
+
+def load_toques():
+    """O dono dos toques (`agents/travas/toques.py`), por caminho."""
+    sys.dont_write_bytecode = True
+    path = os.path.join(os.path.dirname(SKILLS), "travas", "toques.py")
+    loader = importlib.machinery.SourceFileLoader("toques", path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("toques", loader))
+    loader.exec_module(module)
+    return module
+
+
+dono_dos_toques = load_toques()
 
 
 def run(args, cwd=None, timeout=30):
@@ -93,64 +118,26 @@ def tilde(path):
     return "~" + path[len(HOME):] if path == HOME or path.startswith(HOME + os.sep) else path
 
 
-def runtime_file(name):
-    import tempfile
-
-    base = os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
-    return os.path.join(base, "claude-travas", name)
-
-
-def safe(sid):
-    return re.sub(r"[^A-Za-z0-9_-]", "_", sid)
-
-
 def session_lists(sid):
-    """Raiz → caminhos sujos que a trava da verificação atribui a esta sessão.
-
-    Comitado sai da lista, e repo que não optou guarda só a raiz: ali a lista
-    não diz de quem é o arquivo sujo (`touched_files` devolve None).
-    """
-    if not sid:
-        return {}
-    lists = {}
-    for path in glob.glob(runtime_file("verif-%s-*" % safe(sid))):
-        with open(path, encoding="utf-8", errors="surrogateescape") as fh:
-            lines = fh.read().split("\n")
-        lists[lines[0].strip()] = {l for l in lines[2:] if l} if lines[1:2] == ["# toques v2"] else set()
-    return lists
-
-
-def touched_files(root, lists, sid):
-    if not sid or not os.path.isfile(os.path.join(root, "docs", "agents", "verificacao.md")):
-        return None
-    return lists.get(root, set())
+    """Raiz → caminhos sujos que a trava da verificação atribui a esta sessão. Comitado sai da lista."""
+    return dict(dono_dos_toques.session_lists(sid))
 
 
 def dirty_entries(root):
-    """`XY caminho` de cada arquivo sujo, como a trava da verificação os vê.
+    """`XY caminho` de cada arquivo sujo, como a trava da verificação os vê; [] se o git falha.
 
-    Com -z o caminho vem cru (sem aspas nem escape octal), e com
-    --untracked-files=all a pasta nova sai arquivo por arquivo, como na lista.
     Bytes e `fsdecode`, como a trava: nome que não é UTF-8 não derruba o script.
-    `--no-optional-locks` não disputa o index.lock com o `git add` de outra sessão.
     """
     try:
-        r = subprocess.run(["git", "-C", root, "--no-optional-locks", "status", "--porcelain=v1", "-z",
-                            "--no-renames", "--untracked-files=all"], capture_output=True, timeout=30)
+        entries = dono_dos_toques.status(root, timeout=30)
     except (OSError, subprocess.TimeoutExpired):
         return []
-    return [os.fsdecode(e) for e in r.stdout.split(b"\0") if len(e) > 3]
+    return [os.fsdecode(e) for e in entries or []]
 
 
 def vault_toques(sid):
     """Linhas `arquivo <rel>` e `task <id>` do que a sessão escreveu; None sem sessão."""
-    if not sid:
-        return None
-    try:
-        with open(runtime_file("toques-vault-" + safe(sid)), encoding="utf-8") as fh:
-            return list(dict.fromkeys(l.strip() for l in fh if l.strip()))
-    except OSError:
-        return []
+    return dono_dos_toques.vault_toques(sid)
 
 
 def repo_root(path):
@@ -218,7 +205,7 @@ def worktrees(main):
     for block in out.split("\n\n"):
         path = re.search(r"^worktree (.+)$", block, re.M)
         branch = re.search(r"^branch refs/heads/(.+)$", block, re.M)
-        if path and path.group(1) != main:
+        if path and os.path.realpath(path.group(1)) != os.path.realpath(main):
             found.append((path.group(1), branch.group(1) if branch else None))
     return found
 
@@ -404,8 +391,8 @@ def report_hosts(slugs, net, facts=None):
     return lines or ["nenhuma outra máquina em hosts/"]
 
 
-# --plano: só texto. Nada abaixo roda comando; o conjunto é fechado (push, fast-forward do clone
-# principal, worktree/branch que pode sair, redes vazias do docker, pull e setup do ~/dotfiles de outro host).
+# --plano: só texto. Nada daqui muda nada; o conjunto é fechado (push, fast-forward do clone
+# principal, worktree/branch que pode sair, pull e setup do ~/dotfiles de outro host).
 
 
 def item(cmd, why, last=False, dep=None, push=None, ff=None):
@@ -437,35 +424,138 @@ def is_clean_tracked(root):
     return rc == 0 and not out
 
 
-def ignored(root):
-    """(arquivos, pastas) que o git ignora na worktree: o `worktree remove` sem --force apaga junto, sem recusar.
+def ignorados(root):
+    """(arquivos, pastas, recriáveis) do que o git ignora na worktree, ou None se o git falhar: o `worktree remove`
+    sem --force apaga tudo junto, sem recusar. `recriáveis` são as pastas de `RECRIAVEIS` sem nada rastreado; o que
+    está dentro delas conta como elas, e o resto é avulso.
 
     O modo `matching` dá pelo nome o arquivo ignorado numa pasta que não é ignorada, mesmo que tudo nela seja (o
     `.impeccable/hook.cache.json`); o modo padrão o esconderia atrás de `.impeccable/`. Com -z o caminho vem cru."""
-    _, out = git(root, "--no-optional-locks", "status", "--porcelain", "-z", "--ignored=matching",
-                 "--untracked-files=normal")
-    found = [e[3:] for e in out.split("\0") if e.startswith("!! ")]
-    return [f for f in found if not f.endswith("/")], [f for f in found if f.endswith("/")]
+    rc, out = git(root, "--no-optional-locks", "status", "--porcelain", "-z", "--ignored=matching",
+                  "--untracked-files=normal")
+    if rc != 0:
+        return None
+    arquivos, pastas, recriaveis, rastreadas = [], [], [], {}
+    for entry in out.split("\0"):
+        if not entry.startswith("!! "):
+            continue
+        path = entry[3:]
+        # As pastas do caminho: a ignorada vem com `/` no fim, e o nome do arquivo não é pasta.
+        dirs = path.split("/")[:-1]
+        for n, name in enumerate(dirs):
+            if name not in RECRIAVEIS:
+                continue
+            pasta = "/".join(dirs[:n + 1])
+            if pasta not in rastreadas:
+                rc, tracked = git(root, "ls-files", "-z", "--", ":(literal)" + pasta)
+                if rc != 0:
+                    return None
+                rastreadas[pasta] = bool(tracked)
+            if not rastreadas[pasta]:
+                recriaveis.append(pasta + "/")
+                break
+        else:
+            (pastas if path.endswith("/") else arquivos).append(path)
+    return arquivos, pastas, list(dict.fromkeys(recriaveis))
 
 
-def apaga_junto(root, limit=4):
-    """O trecho do motivo com o que o remove apaga junto: todo arquivo ignorado avulso pelo nome, as pastas resumidas."""
-    arquivos, pastas = ignored(root)
+def apaga_junto(arquivos, pastas, recriaveis, limit=4):
+    """O trecho do motivo com o que o remove apaga junto, do que o `ignorados` deu: todo avulso pelo nome, as
+    pastas que se recriam resumidas."""
     trechos = []
     if arquivos:
         trechos.append("%s %s" % ("o arquivo ignorado" if len(arquivos) == 1 else "os arquivos ignorados",
                                   ", ".join(arquivos)))
     if pastas:
         trechos.append("%s %s" % ("a pasta ignorada" if len(pastas) == 1 else "as pastas ignoradas",
-                                  ", ".join(pastas[:limit]) + (", …" if len(pastas) > limit else "")))
+                                  ", ".join(pastas)))
+    if recriaveis:
+        trechos.append("%s %s" % ("a pasta que se recria" if len(recriaveis) == 1 else "as pastas que se recriam",
+                                  ", ".join(recriaveis[:limit]) + (", …" if len(recriaveis) > limit else "")))
     return "; apaga junto %s" % "; e ".join(trechos) if trechos else ""
 
 
 def locked(main):
-    """Caminhos das worktrees trancadas (`git worktree lock`): o remove sem --force as recusa."""
-    _, out = git(main, "worktree", "list", "--porcelain")
-    return {m.group(1) for block in out.split("\n\n") if re.search(r"^locked", block, re.M)
+    """Caminhos das worktrees trancadas (`git worktree lock`), ou None se o git falhar."""
+    rc, out = git(main, "worktree", "list", "--porcelain")
+    if rc != 0:
+        return None
+    return {os.path.realpath(m.group(1)) for block in out.split("\n\n") if re.search(r"^locked", block, re.M)
             for m in [re.search(r"^worktree (.+)$", block, re.M)] if m}
+
+
+def ultimo_movimento(path):
+    """Quando o HEAD da worktree se mexeu por último: o mais recente entre o commit dele e o último registro do
+    reflog dela. None se o git não disser; reflog já expirado deixa só o commit."""
+    rc, commit = git(path, "log", "-1", "--no-show-signature", "--format=%ct", "HEAD")
+    rc2, reflog = git(path, "log", "-g", "-1", "--no-show-signature", "--date=unix", "--format=%gd", "HEAD")
+    if rc or rc2 or not commit.isdigit():
+        return None
+    found = re.search(r"@\{(\d+)\}", reflog)
+    return max(int(commit), int(found[1]) if found else 0)
+
+
+def dentro(path, root):
+    return path == root or path.startswith(root + os.sep)
+
+
+def tem_processo(path):
+    """Algum processo tem o cwd dentro de `path`? None se o /proc não se lê."""
+    try:
+        pids = [p for p in os.listdir("/proc") if p.isdigit()]
+    except OSError:
+        return None
+    if not pids:
+        return None
+    root = os.path.realpath(path)
+    for pid in pids:
+        try:
+            cwd = os.readlink("/proc/%s/cwd" % pid)
+        except OSError:  # já saiu, ou é de outro usuário
+            continue
+        if dentro(cwd, root):
+            return True
+    return False
+
+
+def com_container():
+    """A pasta do projeto compose de cada container rodando; [] sem docker instalado, None se ele não responde."""
+    if not shutil.which("docker"):
+        return []
+    rc, out = run(["docker", "ps", "--format", '{{.Label "com.docker.compose.project.working_dir"}}'], timeout=15)
+    return None if rc else [os.path.realpath(line) for line in out.split("\n") if line]
+
+
+def motivo_de_ficar(main, path, branch, base, da_sessao):
+    """Por que a worktree que já está na base (`can_leave`) fica; '' se nada a segura. É o critério da `faxina` e do
+    `--plano`, fora o `branch -d` (`deletable`) e o que o git ignora ali (`ignorados`), que cada um trata à sua
+    maneira. `da_sessao`: a desta sessão dispensa a idade e o processo. Leitura que falha segura a worktree."""
+    trancadas = locked(main)
+    if trancadas is None:
+        return "mas não consegui ler as worktrees do clone"
+    if os.path.realpath(path) in trancadas:
+        return "mas está trancada (`git worktree lock`)"
+    if branch == base.split("/", 1)[-1]:
+        return "mas é a branch padrão"
+    if not is_clean(path):
+        return "mas tem arquivo sujo ou novo (ou o `git status` falhou)"
+    if not da_sessao:
+        ultimo = ultimo_movimento(path)
+        if ultimo is None:
+            return "mas não consegui ler quando o HEAD dela se mexeu"
+        if time.time() - ultimo < RECENTE_S:
+            return "mas é recente (commit ou movimento do HEAD há menos de 24 h)"
+        processo = tem_processo(path)
+        if processo is None:
+            return "mas não consegui ler os processos (/proc)"
+        if processo:
+            return "mas há processo com o cwd nela"
+    rodando = com_container()
+    if rodando is None:
+        return "mas o docker não respondeu, e não sei se há container rodando dela"
+    if any(dentro(d, os.path.realpath(path)) for d in rodando):
+        return "mas há container rodando de um projeto compose dela"
+    return ""
 
 
 def can_leave(main, branch, base):
@@ -561,9 +651,13 @@ def plan_ff(main):
                  % (where, plural(behind, "commit", "commits"), upstream), ff=upstream)], []
 
 
-def plan_repo(main, roots, net=True):
+def plan_repo(main, roots, net=True, dela=(), faxina=None):
     """(itens, fora) do push, do fast-forward e da limpeza local de um clone; `roots` são as worktrees e clones desta
-    sessão. O `branch -d` que só aceitaria depois do fast-forward vira item que depende dele."""
+    sessão. O `branch -d` que só aceitaria depois do fast-forward vira item que depende dele.
+
+    `dela`: as raízes que `--sessao` e `--repo` nomeiam, sem o cwd: só elas dispensam a idade e o processo, como na
+    `faxina`. `faxina`, se vier, recebe um dict por worktree que ela remove sozinha (para o `render_plan`)."""
+    faxina = [] if faxina is None else faxina
     items, fora = plan_pushes(main, roots, net)
     ffs, f = plan_ff(main)
     items += ffs
@@ -582,26 +676,35 @@ def plan_repo(main, roots, net=True):
                       "principal antes" % where)
 
     mine = {os.path.realpath(r) for r in roots}
+    nomeadas = {os.path.realpath(r) for r in dela}
     wts = worktrees(main)
-    trancadas = locked(main)
     for path, branch in wts:
         if not branch or not can_leave(main, branch, base) or not os.path.isdir(path):
             continue
-        # Nunca força: suja, trancada ou com `branch -d` recusando, a worktree fica e o motivo sai.
-        if path in trancadas:
-            fora.append("%s: [%s] já está em %s, mas está trancada (`git worktree lock`); não removo" % (tilde(path), branch, base))
-            continue
-        if not is_clean(path):
-            fora.append("%s: [%s] já está em %s, mas tem arquivo sujo ou novo; não removo" % (tilde(path), branch, base))
+        # Nunca força: o que segura a worktree sai em "fora do plano", com o motivo.
+        esta = "%s: [%s] já está em %s, " % (tilde(path), branch, base)
+        da_sessao = os.path.realpath(path) in nomeadas
+        motivo = motivo_de_ficar(main, path, branch, base, da_sessao)
+        if motivo:
+            fora.append(esta + motivo + "; não removo")
             continue
         dep, nao = after_ff(branch)
         if nao:
-            fora.append("%s: [%s] já está em %s, %s" % (tilde(path), branch, base, nao))
+            fora.append(esta + nao)
+            continue
+        ignorado = ignorados(path)
+        if ignorado is None:
+            fora.append(esta + "mas não consegui ler o que o git ignora ali; não removo")
+            continue
+        arquivos, pastas, _ = ignorado
+        if not (arquivos or pastas):
+            faxina.append({"where": "%s [%s] já está em %s" % (tilde(path), branch, base), "dep": dep,
+                           "sessao": da_sessao})
             continue
         cmd = "git -C %s worktree remove %s && git -C %s branch -d %s" % (
             shpath(main), shpath(path), shpath(main), shlex.quote(branch))
         antes = "depende do fast-forward (\0), sem o qual o `branch -d` recusaria: " if dep else ""
-        junto = apaga_junto(path)
+        junto = apaga_junto(*ignorado)
         if os.path.realpath(path) in mine:
             items.append(item(cmd, "%sworktree [%s] desta sessão já está em %s e está limpa%s; vai por último "
                               "porque removê-la tira o cwd do Bash" % (antes, branch, base, junto), last=True, dep=dep))
@@ -625,19 +728,19 @@ def plan_repo(main, roots, net=True):
     return items, fora
 
 
-def plan_docker():
-    """(itens, fora) das redes que o compose criou com o nome padrão, sem container nenhum, nem parado:
-    `docker network rm`, sem prune nem --force. Só essas o `compose up` recria. A rede feita à mão, ou com
-    `name:` próprio, é a que um compose declara `external: true`: removida, o `up` dele não sobe mais, e por
-    isso nunca entra. O container parado conta: removida a rede, ele não sobe mais. Sem o docker, nada."""
+def redes_vazias():
+    """As redes que o compose criou com o nome padrão (`<projeto>_<chave>`), sem container nenhum, nem parado; []
+    sem docker instalado, None se ele não responde. Só essas o `compose up` recria. A rede feita à mão, ou com
+    `name:` próprio, é a que um compose declara `external: true`: removida, o `up` dele não sobe mais, e por isso
+    nunca entra. O container parado conta: removida a rede, ele não sobe mais. Quem as remove é a `faxina`."""
     if not shutil.which("docker"):
-        return [], []
+        return []
     rc, redes = run(["docker", "network", "ls", "--filter", "label=com.docker.compose.network", "--format",
                      '{{.Name}}\t{{.Label "com.docker.compose.project"}}\t{{.Label "com.docker.compose.network"}}'],
                     timeout=15)
     rc2, usadas = run(["docker", "ps", "--all", "--no-trunc", "--format", "{{.Networks}}"], timeout=15)
     if rc or rc2:
-        return [], ["docker: não consultei as redes (o docker não respondeu)"]
+        return None
     usadas = {n for l in usadas.split("\n") for n in l.split(",") if n}
     vazias = []
     for linha in redes.split("\n"):
@@ -645,10 +748,7 @@ def plan_docker():
         projeto, _, chave = resto.partition("\t")
         if nome and nome == "%s_%s" % (projeto, chave) and nome not in usadas:
             vazias.append(nome)
-    if not vazias:
-        return [], []
-    return [item("docker network rm %s" % " ".join(shlex.quote(n) for n in vazias),
-                 "%s sem container nenhum, nem parado" % plural(len(vazias), "rede do compose", "redes do compose"))], []
+    return vazias
 
 
 # Sob agents/, por exclusão: o que o pull atualiza sozinho é o que o setup liga por symlink; o resto ele
@@ -780,15 +880,27 @@ def plan_hosts(net, slugs, facts, slug_root, pushes=()):
     return items, fora
 
 
-def render_plan(items, fora):
-    """Linhas da seção: a worktree da sessão por último, o resto na ordem em que veio."""
+def render_plan(items, fora, faxina=()):
+    """Linhas da seção: a worktree da sessão por último, o resto na ordem em que veio. Depois, o que a `faxina`
+    remove sozinha (com item por rodar, ela não leva a da sessão) e o que ficou de fora."""
     ordered = [i for i in items if not i["last"]] + [i for i in items if i["last"]]
     number = {id(it): n for n, it in enumerate(ordered, 1)}
     lines = []
     for n, it in enumerate(ordered, 1):
         why = it["why"].replace("\0", "P%d" % number[id(it["dep"])]) if it["dep"] else it["why"]
         lines.append("P%d. %s — %s" % (n, it["cmd"], why))
-    return (lines or ["(nada a propor)"]) + ["- fora do plano: %s" % f for f in fora]
+    lines = lines or ["(nada a propor)"]
+    for entry in faxina:
+        if entry["dep"]:
+            quando = "a faxina a remove depois de P%d, numa rodada seguinte" % number[id(entry["dep"])]
+        elif not entry["sessao"]:
+            quando = "a faxina a remove"
+        elif ordered:
+            quando = "com o plano por rodar, quem a remove é uma rodada seguinte da faxina"
+        else:
+            quando = "a faxina a remove neste fechamento"
+        lines.append("- faxina: %s; %s" % (entry["where"], quando))
+    return lines + ["- fora do plano: %s" % f for f in fora]
 
 
 def task_info(path):
@@ -975,16 +1087,18 @@ def main():
     sem_clone = None in clones.values()
     if sem_clone:
         print(falta_vinculos("o clone principal de cada worktree"))
-    slugs, slug_root, itens, fora = [], {}, [], []
+    slugs, slug_root, itens, fora, faxina = [], {}, [], [], []
+    # O que `--sessao` e `--repo` nomeiam, sem o cwd: é o que a `faxina` trata como da sessão.
+    dela = list(lists) + [r for r in (repo_root(os.path.expanduser(d)) for d in a.repo) if r]
     for main_root, rs in groups.items():
-        lines, s = report_repo(main_root, rs, {r: touched_files(r, lists, a.sessao) for r in rs}, net)
+        lines, s = report_repo(main_root, rs, {r: dono_dos_toques.touched_files(a.sessao, r, lists) for r in rs}, net)
         print("\n".join(lines))
         if s and s not in slugs:
             slugs.append(s)
         if s:
             slug_root.setdefault(s, main_root)
         if a.plano and not sem_clone:
-            i, f = plan_repo(main_root, rs, net)
+            i, f = plan_repo(main_root, rs, net, dela, faxina)
             itens += i
             fora += f
     if not groups:
@@ -1012,9 +1126,8 @@ def main():
         if sem_clone:
             print(falta_vinculos("o clone principal de cada worktree, e sem ele não proponho nada"))
             return
-        d, g = plan_docker()
         i, f = plan_hosts(net, slugs, facts, slug_root, [it for it in itens if it["push"]])
-        print("\n".join(render_plan(itens + d + i, fora + g + f)))
+        print("\n".join(render_plan(itens + i, fora + f, faxina)))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,10 @@
+[Unit]
+Description=Faxina diária de worktrees mergeadas e redes vazias do docker compose
+
+[Timer]
+OnCalendar=daily
+# A rodada perdida com a máquina desligada roda quando a sessão volta.
+Persistent=true
+
+[Install]
+WantedBy=timers.target
