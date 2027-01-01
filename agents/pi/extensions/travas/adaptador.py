@@ -34,6 +34,8 @@ recebe): quem decide o que fazer com uma pergunta é a extensão. Aqui o evento 
 do Claude Code: `bash` é Bash, `edit` é Edit, `write` é Write, com o caminho absoluto como o pi o abre.
 
 Uma trava que falha não muda a resposta (ADR 0027), e um pedido torto responde `{}`.
+
+O `agents/agy/travas/adaptador.py` carrega daqui o `commands`, o `absolute` e o `comando`.
 """
 
 import glob

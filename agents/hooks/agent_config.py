@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compara e mescla a config dos agentes (Claude Code, Cursor, OpenCode, pi) com o repo.
+"""Compara e mescla a config dos agentes (Claude Code, Cursor, OpenCode, pi, agy) com o repo.
 
 Chamado pelos hooks do pacote 'agents' (lib.sh). Regras que valem para tudo:
 
@@ -15,8 +15,8 @@ Chamado pelos hooks do pacote 'agents' (lib.sh). Regras que valem para tudo:
 
 Saída 2 = arquivo do REPO inválido (mcp/*.json, deny.json, settings/*.json,
 travas/travas.json, opencode/config.json, opencode/cli.json, subagents/*.md,
-skills/*/SKILL.md, pi/keybindings.json);
-saída 3 = arquivo do AGENTE ilegível (opencode.json, cli.json, modelos.json, arquivo gerado).
+skills/*/SKILL.md, pi/keybindings.json, agy/config.json, agy/hooks.json);
+saída 3 = arquivo do AGENTE ilegível (opencode.json, cli.json, modelos.json, arquivo gerado, os JSON do agy).
 A mensagem vai para stderr.
 
 Uso:
@@ -34,6 +34,8 @@ Uso:
   agent_config.py opencode-apply <dir-de-config> <pacote-agents> <maquina>
   agent_config.py pi-plan  <dir-do-pi> <pacote-agents> <dir-do-opencode>    (arquivo:chave\tadd|update)
   agent_config.py pi-apply <dir-do-pi> <pacote-agents> <dir-do-opencode>
+  agent_config.py agy-plan  <dir-gemini> <pacote-agents>    (arquivo:chave ou gerado\tadd|update|remove|skip)
+  agent_config.py agy-apply <dir-gemini> <pacote-agents>
 
 O deny.json tem as categorias read, shell, edit e agent. `agent` (nomes de subagente)
 só existe no Claude Code, onde vira `Agent(<nome>)`; no Cursor e no OpenCode é pulada. O
@@ -51,6 +53,14 @@ O alvo `pi` (ADR 0054) mescla no settings.json do diretório de config dele o di
 pacote, o modelo padrão (o apelido `opus`) e os modelos do ciclo (`opus`, `sonnet`, `haiku`), tirados do
 modelos.json da máquina, o mesmo do OpenCode; no mcp.json dele os servidores de mcp/; e no keybindings.json
 dele as teclas de pi/keybindings.json. Só age onde há pi: quem decide é o lib.sh.
+
+O alvo `agy` (Antigravity CLI) mescla no antigravity-cli/settings.json o fragmento agy/config.json e o
+deny.json e o permissions.ask de settings/claude.json traduzidos para a gramática dele; no
+config/skills.json o diretório das skills deste pacote; no config/mcp_config.json os servidores de
+mcp/; e no config/hooks.json os hooks nomeados de agy/hooks.json (os de nome `dotfiles-*` são do repo).
+Arquivo vazio conta como `{}`. Em config/agents/ GERA um subagente nativo por subagents/*.md, menos os de
+`AGY_SKIP_SUBAGENTS`, e apaga de config/agents/ e config/rules/ o arquivo gerado cuja fonte saiu; o sem o
+marcador de gerado não se toca. Só age onde há agy: quem decide é o lib.sh.
 """
 
 import copy
@@ -158,7 +168,7 @@ def mcp_for(agent, spec):
         return spec
     if CLAUDE_ONLY_KEYS & spec.keys():
         return None
-    # O Cursor deduz o transporte de `command` (stdio) ou `url` (http); o `type`
+    # O Cursor e o agy deduzem o transporte de `command` (stdio) ou `url` (http); o `type`
     # é vocabulário do Claude Code e fica de fora.
     return {k: v for k, v in spec.items() if k != "type"}
 
@@ -259,7 +269,7 @@ def edit_rule(agent, path):
     return "Edit(%s)" % path
 
 
-def deny_rules(agent, deny_path):
+def repo_deny(deny_path):
     # O deny do repo é a lista que protege os segredos: ausente ou quebrado é
     # erro, nunca "nada a negar" — senão o check diria "em dia" sobre o vazio.
     try:
@@ -271,6 +281,11 @@ def deny_rules(agent, deny_path):
         isinstance(spec.get(k, []), list) for k in ("read", "shell", "edit", "agent")
     ):
         raise repo_error('%s: esperado {"read": [...], "shell": [...], "edit": [...], "agent": [...]}' % deny_path)
+    return spec
+
+
+def deny_rules(agent, deny_path):
+    spec = repo_deny(deny_path)
     rules = [read_rule(agent, p) for p in spec.get("read", [])]
     rules += [shell_rule(agent, c) for c in spec.get("shell", [])]
     rules += [edit_rule(agent, p) for p in spec.get("edit", [])]
@@ -334,6 +349,11 @@ def deny_apply(agent, path, deny_path):
 def repo_settings(agent, fragment_path):
     if agent != "claude":
         raise repo_error("settings/ declara chaves só do Claude Code; o Cursor não tem par.")
+    return repo_object(fragment_path)
+
+
+def repo_object(fragment_path):
+    """Objeto JSON não vazio do repo, com ${HOME} trocado pelo $HOME."""
     try:
         with open(fragment_path, encoding="utf-8") as fh:
             spec = json.loads(fh.read().replace("${HOME}", os.environ["HOME"]))
@@ -683,15 +703,7 @@ def path_patterns(entry):
 
 def deny_policies(deny_path):
     """As `policies` do deny.json (tool.use, deny), na ordem do arquivo."""
-    try:
-        with open(deny_path, encoding="utf-8") as fh:
-            spec = json.load(fh)
-    except (OSError, ValueError) as exc:
-        raise repo_error("%s inválido (%s)" % (deny_path, exc))
-    if not isinstance(spec, dict) or not all(
-        isinstance(spec.get(k, []), list) for k in ("read", "shell", "edit", "agent")
-    ):
-        raise repo_error('%s: esperado {"read": [...], "shell": [...], "edit": [...], "agent": [...]}' % deny_path)
+    spec = repo_deny(deny_path)
     # A categoria "agent" fica de fora de propósito: bloquear subagente por nome é
     # pedido do Claude Code, e a `policies` não cobre despacho de subagente. O embutido
     # do OpenCode (`General`) é fechado pela chave `agent` do fragmento opencode/config.json.
@@ -1024,7 +1036,7 @@ def is_generated(path):
     return os.path.isfile(path) and not os.path.islink(path) and bool(OPENCODE_MARK_RE.search(read_text(path)))
 
 
-def generated_diffs(config_dir, wanted):
+def generated_diffs(config_dir, wanted, kinds=("agents", "commands")):
     """[(caminho, add|update|remove|skip)]. Só arquivo com o marcador é do setup."""
     diffs = []
     for path, content in wanted.items():
@@ -1034,7 +1046,7 @@ def generated_diffs(config_dir, wanted):
             diffs.append((path, "skip"))
         elif read_text(path) != content:
             diffs.append((path, "update"))
-    for kind in ("agents", "commands"):
+    for kind in kinds:
         for path in sorted(glob.glob(os.path.join(config_dir, kind, "*.md"))):
             if path not in wanted and is_generated(path):
                 diffs.append((path, "remove"))
@@ -1055,6 +1067,18 @@ def write_generated(path, content):
         raise
 
 
+def apply_generated(files, wanted):
+    for path, verdict in files:
+        if verdict == "remove":
+            os.unlink(path)
+        elif verdict in ("add", "update"):
+            write_generated(path, wanted[path])
+
+
+def generated_lines(config_dir, files):
+    return [(os.path.relpath(p, config_dir), v) for p, v in files]
+
+
 def opencode_state(config_dir, pkg_dir, machine):
     """Tudo o que plan e apply precisam, lido e validado antes de qualquer escrita."""
     want = repo_block(pkg_dir, machine)
@@ -1072,7 +1096,7 @@ def opencode_state(config_dir, pkg_dir, machine):
 def opencode_lines(config_dir, blocked, diffs, files, cli):
     lines = [("opencode.jsonc", "blocked")] if blocked else list(diffs)
     lines += cli[3] if cli else []
-    return lines + [(os.path.relpath(p, config_dir), v) for p, v in files]
+    return lines + generated_lines(config_dir, files)
 
 
 def opencode_plan(config_dir, pkg_dir, machine):
@@ -1090,11 +1114,7 @@ def opencode_apply(config_dir, pkg_dir, machine):
         cli_want, cli_path, cli_data, _ = cli
         opencode_cli_merge(cli_want, cli_data, cli_path)
         save(cli_path, cli_data)
-    for path, verdict in files:
-        if verdict == "remove":
-            os.unlink(path)
-        elif verdict in ("add", "update"):
-            write_generated(path, wanted[path])
+    apply_generated(files, wanted)
     for key, v in opencode_lines(config_dir, blocked, diffs, files, cli):
         print("%s\t%s" % (key, v))
 
@@ -1140,12 +1160,15 @@ def pi_mcp(path, mcp_dir):
     Só as chaves que o repo declara são comparadas e trocadas inteiras (os `args` não se somam): o
     `enabled` e o `exposure` que o /mcp do pi grava na entrada ficam.
     """
-    data = load_agent(path)
+    wanted = {name: spec for name, spec in repo_servers(mcp_dir).items() if not CLAUDE_ONLY_KEYS & spec.keys()}
+    return declared_servers(load_agent(path), wanted, path)
+
+
+def declared_servers(data, wanted, path):
+    """(dados já mesclados, diffs) do `mcpServers`: só as chaves de `wanted` são comparadas e trocadas."""
     servers = child(data, "mcpServers", dict, path)
     diffs = []
-    for name, spec in repo_servers(mcp_dir).items():
-        if CLAUDE_ONLY_KEYS & spec.keys():
-            continue
+    for name, spec in wanted.items():
         have = child(servers, name, dict, path)
         if any(have.get(key) != value for key, value in spec.items()):
             diffs.append(("mcpServers." + name, "update" if have else "add"))
@@ -1184,23 +1207,279 @@ def pi_state(pi_dir, pkg_dir, opencode_dir):
     ]
 
 
-def pi_lines(state):
+def state_lines(state):
     return ["%s:%s\t%s" % (os.path.basename(path), key, v) for path, _, diffs in state for key, v in diffs]
 
 
-def pi_plan(pi_dir, pkg_dir, opencode_dir):
-    for line in pi_lines(pi_state(pi_dir, pkg_dir, opencode_dir)):
+def print_state(state):
+    for line in state_lines(state):
         print(line)
 
 
-def pi_apply(pi_dir, pkg_dir, opencode_dir):
-    state = pi_state(pi_dir, pkg_dir, opencode_dir)
+def apply_state(state):
     for path, data, diffs in state:
         if diffs:
             save(path, data)
     # Grava antes de imprimir: quem lê a linha pode confiar que está no disco.
-    for line in pi_lines(state):
-        print(line)
+    print_state(state)
+
+
+def pi_plan(pi_dir, pkg_dir, opencode_dir):
+    print_state(pi_state(pi_dir, pkg_dir, opencode_dir))
+
+
+def pi_apply(pi_dir, pkg_dir, opencode_dir):
+    apply_state(pi_state(pi_dir, pkg_dir, opencode_dir))
+
+
+# --- Antigravity CLI (agy) -------------------------------------------------------
+# A gramática de permissão dele, medida no agy 1.6.6: regra de arquivo só casa caminho ABSOLUTO,
+# e pasta sem curinga vale como prefixo de tudo dentro. `~`, `/*`, `regex:` e curinga no meio são
+# aceitos e não barram nada, em silêncio: por isso nada disso é emitido. `write_file` vale também
+# para `edit_file`, e `command(x)` casa por prefixo de palavras.
+
+AGY_OURS = "dotfiles-"
+
+
+def agy_path(entry):
+    """O caminho absoluto de uma entrada do deny.json, ou None se ela tem curinga que o agy não casa."""
+    path = os.path.expanduser(entry)
+    if path.endswith("/**"):
+        path = path[: -len("/**")]
+    if any(c in path for c in "*?["):
+        return None
+    if not os.path.isabs(path):
+        raise repo_error("deny.json: %r não vira caminho absoluto, e o agy não barraria nada" % entry)
+    return path
+
+
+def agy_command(entry):
+    """"printenv:*" e "git push*" viram o prefixo de palavras."""
+    words = re.sub(r":?\*$", "", entry).strip()
+    if not words or "*" in words:
+        raise repo_error("%r não é um prefixo de comando, e o agy não casa curinga" % entry)
+    return "command(%s)" % words
+
+
+def agy_deny(deny_path):
+    spec = repo_deny(deny_path)
+    rules = []
+    for entry in spec.get("read", []):
+        path = agy_path(entry)
+        # O hook das travas só cobre escrita: leitura sem tradução ficaria aberta.
+        if path is None:
+            raise repo_error("%s: leitura %r tem curinga que o agy não casa" % (deny_path, entry))
+        rules.append("read_file(%s)" % path)
+    rules += [agy_command(entry) for entry in spec.get("shell", [])]
+    rules += ["write_file(%s)" % path for path in map(agy_path, spec.get("edit", [])) if path is not None]
+    # `agent` (nomes de subagente) só existe no Claude Code.
+    if not rules:
+        raise repo_error("%s não nega nada" % deny_path)
+    return rules
+
+
+def agy_ask(settings_path):
+    """As entradas `Bash(...)` do permissions.ask de settings/claude.json."""
+    permissions = repo_object(settings_path).get("permissions", {})
+    ask = permissions.get("ask", []) if isinstance(permissions, dict) else None
+    if not isinstance(ask, list) or not all(isinstance(e, str) for e in ask):
+        raise repo_error("%s: 'permissions.ask' não é lista de regras" % settings_path)
+    return [agy_command(e[len("Bash(") : -1]) for e in ask if e.startswith("Bash(") and e.endswith(")")]
+
+
+def load_agy(path):
+    """load_agent, mas o arquivo vazio que o agy cria conta como `{}`."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            if not fh.read().strip():
+                return {}
+    except (OSError, ValueError):
+        pass  # ausente ou ilegível: quem responde é o load_agent
+    return load_agent(path)
+
+
+def agy_settings(path, pkg_dir):
+    """(dados já mesclados, diffs) do settings.json dele."""
+    want = repo_object(os.path.join(pkg_dir, "agy", "config.json"))
+    want.setdefault("permissions", {}).update(
+        deny=agy_deny(os.path.join(pkg_dir, "permissions", "deny.json")),
+        ask=agy_ask(os.path.join(pkg_dir, "settings", "claude.json")),
+    )
+    data = load_agy(path)
+    # Só a conferência dos tipos (nas cópias): a mescla trocaria um valor de outro tipo.
+    permissions = child(dict(data), "permissions", dict, path)
+    for key in ("deny", "ask"):
+        child(dict(permissions), key, list, path)
+    diffs = settings_diff(want, data)
+    settings_merge(want, data)
+    return data, diffs
+
+
+def agy_skills(path, pkg_dir):
+    """O mesmo para o skills.json: a entrada do repo, e a que já existe fica como o dono a deixou."""
+    skills = os.path.join(pkg_dir, "skills")
+    data = load_agy(path)
+    entries = child(data, "entries", list, path)
+    if any(isinstance(e, dict) and e.get("path") == skills for e in entries):
+        return data, []
+    diffs = [("entries", "update" if entries else "add")]
+    entries.append({"path": skills})
+    return data, diffs
+
+
+def agy_mcp(path, mcp_dir):
+    wanted = {name: mcp_for("agy", spec) for name, spec in repo_servers(mcp_dir).items()}
+    wanted = {name: spec for name, spec in wanted.items() if spec is not None}
+    return declared_servers(load_agy(path), wanted, path)
+
+
+def agy_hooks(path, repo_path):
+    """O mesmo para o hooks.json: cada hook nomeado do repo é trocado inteiro.
+
+    O nome `dotfiles-*` marca o que é nosso: o que saiu do repo sai, e o `"enabled": false` do dono fica.
+    """
+    agy_dir = os.path.dirname(os.path.realpath(repo_path))
+    try:
+        with open(repo_path, encoding="utf-8") as fh:
+            want = json.loads(fh.read().replace("${AGY_DIR}", agy_dir))
+    except (OSError, ValueError) as exc:
+        raise repo_error("%s inválido (%s)" % (repo_path, exc))
+    if not isinstance(want, dict) or not want or not all(
+        name.startswith(AGY_OURS) and isinstance(spec, dict) for name, spec in want.items()
+    ):
+        raise repo_error('%s: esperado {"%s<nome>": {eventos}}' % (repo_path, AGY_OURS))
+    data = load_agy(path)
+    diffs = []
+    for name, spec in want.items():
+        have = data.get(name)
+        if isinstance(have, dict) and have.get("enabled") is False:
+            spec = dict(spec, enabled=False)
+        if have != spec:
+            diffs.append((name, "update" if name in data else "add"))
+            data[name] = spec
+    for name in [n for n in data if n.startswith(AGY_OURS) and n not in want]:
+        del data[name]
+        diffs.append((name, "remove"))
+    return data, diffs
+
+
+# Os subagentes. `ilustrador` e `perceptor` só chamam o próprio agy (`agy-imagem`, `agy-midia`), que
+# dentro dele é nativo; o `coletor-web` usa o Bash para o `agy-busca`, e lá a busca também é nativa.
+AGY_SKIP_SUBAGENTS = {"ilustrador", "perceptor"}
+AGY_DROP_BASH_SUBAGENTS = {"coletor-web"}
+# Ferramenta do Claude Code -> ferramenta do agy, ou None para a que ele não tem.
+CLAUDE_TO_AGY_TOOLS = {
+    "Read": "read_file",
+    "Grep": "run_command",
+    "Glob": "run_command",
+    "Bash": "run_command",
+    "Edit": "edit_file",
+    "Write": "write_file",
+    "NotebookEdit": "write_file",
+    "WebSearch": "search_web",
+    "WebFetch": "search_web",
+    "Agent": "invoke_subagent",
+    "Skill": None,
+    "TodoWrite": None,
+}
+# O que recebe o subagente sem `tools`.
+AGY_DEFAULT_TOOLS = (
+    "read_file", "write_file", "edit_file", "run_command", "search_web", "invoke_subagent", "send_message",
+)
+CLAUDE_TO_AGY_MODELS = {"opus": "pro", "sonnet": "flash", "haiku": "flash_lite", "inherit": "inherit"}
+
+
+def agy_tools(names, key, path):
+    mapped = []
+    for name in names:
+        if name not in CLAUDE_TO_AGY_TOOLS:
+            raise repo_error(
+                "%s: '%s' lista %r, sem tradução para o agy; acrescente-o em CLAUDE_TO_AGY_TOOLS de agent_config.py"
+                % (path, key, name)
+            )
+        tool = CLAUDE_TO_AGY_TOOLS[name]
+        if tool and tool not in mapped:
+            mapped.append(tool)
+    return mapped
+
+
+def agy_generated_agents(pkg_dir, config_dir):
+    """{caminho: conteúdo} do agents/<name>.md de cada subagents/<nome>.md."""
+    files = {}
+    for src in sorted(glob.glob(os.path.join(pkg_dir, "subagents", "*.md"))):
+        stem = os.path.splitext(os.path.basename(src))[0]
+        if stem in AGY_SKIP_SUBAGENTS:
+            continue
+        data, body = read_markdown(src)
+        rel = os.path.relpath(src, os.path.dirname(pkg_dir))
+        name = required_text(data, "name", src) if "name" in data else stem
+        target = os.path.join(config_dir, "agents", name + ".md")
+        if target in files:
+            raise repo_error("%s: o nome '%s' já vem de outro subagente" % (src, name))
+        tools = tool_names(data, "tools", src)
+        allowed = list(AGY_DEFAULT_TOOLS) if tools is None else agy_tools(tools, "tools", src)
+        denied = agy_tools(tool_names(data, "disallowedTools", src) or [], "disallowedTools", src)
+        if stem in AGY_DROP_BASH_SUBAGENTS:
+            denied.append("run_command")
+        allowed = [t for t in allowed if t not in denied]
+        # Sem `send_message` o subagente não devolve o relatório.
+        if "send_message" not in allowed:
+            allowed.append("send_message")
+        front = ["name: " + jline(name), "description: " + jline(required_text(data, "description", src))]
+        model = data.get("model")
+        if model is not None and not isinstance(model, str):
+            raise repo_error("%s: 'model' fora do formato de uma linha" % src)
+        if model:
+            if model not in CLAUDE_TO_AGY_MODELS:
+                raise repo_error(
+                    "%s: model %r sem tradução para o agy (%s)" % (src, model, ", ".join(CLAUDE_TO_AGY_MODELS))
+                )
+            front.append("model: " + jline(CLAUDE_TO_AGY_MODELS[model]))
+        front += ["subagent: true", "tools:"] + ["  - " + t for t in allowed]
+        files[target] = render(front, rel, body)
+    return files
+
+
+def agy_state(gemini_dir, pkg_dir):
+    """Como o pi_state, e mais os arquivos gerados: tudo é lido e validado antes de qualquer escrita."""
+    settings = os.path.join(gemini_dir, "antigravity-cli", "settings.json")
+    skills = os.path.join(gemini_dir, "config", "skills.json")
+    mcp = os.path.join(gemini_dir, "config", "mcp_config.json")
+    hooks = os.path.join(gemini_dir, "config", "hooks.json")
+    state = [
+        (settings, *agy_settings(settings, pkg_dir)),
+        (skills, *agy_skills(skills, pkg_dir)),
+        (mcp, *agy_mcp(mcp, os.path.join(pkg_dir, "mcp"))),
+        (hooks, *agy_hooks(hooks, os.path.join(pkg_dir, "agy", "hooks.json"))),
+    ]
+    config = os.path.join(gemini_dir, "config")
+    wanted = agy_generated_agents(pkg_dir, config)
+    return config, state, wanted, generated_diffs(config, wanted, ("agents", "rules"))
+
+
+def print_agy(config, state, files):
+    print_state(state)
+    for key, v in generated_lines(config, files):
+        print("%s\t%s" % (key, v))
+
+
+def agy_plan(gemini_dir, pkg_dir):
+    config, state, _, files = agy_state(gemini_dir, pkg_dir)
+    print_agy(config, state, files)
+
+
+def agy_apply(gemini_dir, pkg_dir):
+    config, state, wanted, files = agy_state(gemini_dir, pkg_dir)
+    for path, data, diffs in state:
+        if diffs:
+            save(path, data)
+    apply_generated(files, wanted)
+    # O setup não gera regra; a pasta que ficou vazia com a que saiu vai junto.
+    rules = os.path.join(config, "rules")
+    if any(v == "remove" and os.path.dirname(p) == rules for p, v in files):
+        if not os.path.islink(rules) and not os.listdir(rules):
+            os.rmdir(rules)
+    print_agy(config, state, files)
 
 
 def main(argv):
@@ -1211,6 +1490,10 @@ def main(argv):
         return pi_plan(*args)
     if cmd == "pi-apply" and len(args) == 3:
         return pi_apply(*args)
+    if cmd == "agy-plan" and len(args) == 2:
+        return agy_plan(*args)
+    if cmd == "agy-apply" and len(args) == 2:
+        return agy_apply(*args)
     if cmd == "mcp-registered" and len(args) == 1:
         return mcp_registered(*args)
     if len(args) == 3 and cmd in ("opencode-plan", "opencode-apply"):

@@ -11,7 +11,10 @@
 #     de config dele, linka os comandos de opencode/commands/ e os plugins de opencode/plugins/;
 #   - onde há pi: linka as extensões de pi/extensions/ no diretório de config dele e mescla
 #     o settings.json (o diretório das skills do repo e os modelos do modelos.json da máquina)
-#     e o mcp.json (os servidores de mcp/).
+#     e o mcp.json (os servidores de mcp/);
+#   - onde há agy: linka as instruções em ~/.gemini e mescla o settings.json dele (agy/config.json,
+#     o deny e o ask), o skills.json, o mcp_config.json e o hooks.json (agy/hooks.json), e gera
+#     config/agents/*.md (de subagents/).
 
 DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=../../lib/common.sh
@@ -347,6 +350,44 @@ apply_pi() {
   fi
 }
 
+# apply_agy — o alvo do Antigravity CLI, só onde o agy está instalado.
+apply_agy() {
+  local version src dest out key verdict
+  version=$(agy_version)
+  if [[ -z "$version" ]]; then
+    log_optional "agy não encontrado, pulando o alvo agy"
+    return
+  elif [[ "$version" != "$AGY_TESTED_VERSION" ]]; then
+    log_warn "agy $version: o alvo agy foi testado na $AGY_TESTED_VERSION; aplicando assim mesmo"
+  fi
+
+  while IFS=$'\t' read -r src dest; do
+    [[ -n "$src" ]] && link_file "$src" "$dest" points_into_agy_sources
+  done < <(agy_links)
+  # Como no link_instructions: máquina sem arquivo próprio perde o link de outra época.
+  if [[ -L "$AGY_MACHINE_MD" ]] &&
+    [[ ! -f "$AGENTS_INSTRUCTIONS_DIR/machines/$AGENTS_MACHINE.md" ]] &&
+    points_into_instructions "$AGY_MACHINE_MD"; then
+    rm "$AGY_MACHINE_MD"
+    log_info "Link removido: ${AGY_MACHINE_MD/#$HOME/\~} (sem machines/$AGENTS_MACHINE.md)"
+  fi
+
+  if ! out=$(agent_config agy-apply "$GEMINI_DIR" "$AGENTS_PKG_DIR"); then
+    log_warn "agy $version: config não mesclada em ${GEMINI_DIR/#$HOME/\~} (erro acima)"
+    return
+  fi
+  if [[ -z "$out" ]]; then
+    log_success "agy $version: instruções e config em dia (${GEMINI_DIR/#$HOME/\~})"
+  else
+    while IFS=$'\t' read -r key verdict; do
+      case "$verdict" in
+        skip) log_warn "agy: ${GEMINI_DIR/#$HOME/\~}/config/$key é arquivo seu, sem o marcador de gerado; não mexo" ;;
+        *) log_success "agy: $key ($verdict)" ;;
+      esac
+    done <<<"$out"
+  fi
+}
+
 log_info "Linkando as skills..."
 link_skills
 
@@ -397,3 +438,7 @@ apply_opencode
 echo ""
 log_info "Aplicando o alvo pi..."
 apply_pi
+
+echo ""
+log_info "Aplicando o alvo agy..."
+apply_agy

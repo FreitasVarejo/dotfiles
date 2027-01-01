@@ -4,8 +4,8 @@
 // daqui (`trustRules`) é a do arquivo da confiança, que só o pi tem.
 //
 // O comando de shell chega lido (o `adaptador.py` o quebra pelo `agents/travas/comando.py`). Não importa o pacote
-// do pi, para o teste de `agents/tests/` carregar este arquivo no Node: escreva só sintaxe que o Node apaga (sem
-// enum nem parameter property) e importe com `.ts`.
+// do pi, para o teste de `agents/tests/` e o `agents/agy/travas/permissoes.ts` carregarem este arquivo no Node:
+// escreva só sintaxe que o Node apaga (sem enum nem parameter property) e importe com `.ts`.
 //
 // O que o `Read(...)` e o `Edit(...)` alcançam num Bash é o que o Claude Code alcança: o alvo de um
 // redirecionamento e o argumento de um comando de arquivo conhecido (as listas abaixo). Passa, lá e aqui, o que
