@@ -6,11 +6,11 @@
   },
   "dotfiles-travas": {
     "PreToolUse": [
-      {"matcher": "run_command|write_file|edit_file", "hooks": [
-        {"type": "command", "command": "python3 -I '${AGY_DIR}/travas/adaptador.py' antes || echo '{\"decision\":\"deny\",\"reason\":\"o adaptador das travas falhou; avise o dono\"}'", "timeout": 60}]}
+      {"matcher": "run_command|read_file|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|notebook_edit|invoke_subagent", "hooks": [
+        {"type": "command", "command": "timeout -k 5 100 python3 -I '${AGY_DIR}/travas/adaptador.py' antes || echo '{\"decision\":\"deny\",\"reason\":\"o adaptador das travas falhou ou estourou o tempo, e a chamada foi recusada; avise o dono\"}'", "timeout": 120}]}
     ],
     "PostToolUse": [
-      {"matcher": "run_command|write_file|edit_file", "hooks": [
+      {"matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|notebook_edit", "hooks": [
         {"type": "command", "command": "python3 -I '${AGY_DIR}/travas/adaptador.py' depois || echo '{}'", "timeout": 60}]}
     ],
     "Stop": [

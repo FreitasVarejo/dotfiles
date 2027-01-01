@@ -5,47 +5,78 @@
 
 `antes` é o `PreToolUse`, `depois` o `PostToolUse` e `parar` o `Stop` do agy. A resposta sai no stdout:
 
-  {"decision": "deny", "reason"}       antes: uma trava, ou o `edit` do deny.json, recusou
-  {"decision": "force_ask", "reason"}  antes: uma trava pede a aprovação do dono
+  {"decision": "deny", "reason"}       antes: o deny.json ou uma trava recusou
+  {"decision": "force_ask", "reason"}  antes: o `permissions.ask` ou uma trava pede a aprovação do dono
   {"decision": "continue", "reason"}   parar: uma trava pede mais um turno
   {}                                   nada a dizer (antes: segue o fluxo normal de permissão)
 
 Nunca sai `"allow"`: isso aprovaria a ferramenta sem perguntar ao dono.
 
-Quem despacha para as travas do `travas.json` é o miolo comum aos harnesses, `agents/comum/travas.py`. Nome de
-ferramenta: `run_command` vira Bash, `write_file` vira Write, `edit_file` vira Edit; as outras não têm trava.
+Em `antes`, primeiro vêm as regras do pi (`permissoes.ts`, no Node), sobre o comando de shell lido pelo `commands`
+do `pi/extensions/travas/adaptador.py`, e o que elas não leem é o que o cabeçalho do `regras.ts` diz. Depois, as
+travas do `travas.json`, pelo miolo comum aos harnesses, `agents/comum/travas.py`. A recusa ganha da pergunta. As
+regras nativas do `settings.json` do agy são a segunda camada. `TOOLS` diz o nome que cada ferramenta do agy tem
+para as travas; a de fora dela passa.
 
-Além das travas, `antes` recusa a escrita no que o `edit` do `agents/permissions/deny.json` nega com curinga no meio
-do caminho: o agy ignora em silêncio regra com curinga, e este é o único lugar que a segura.
-
-Falha em `antes` (entrada que não se lê ou exceção) sai com código diferente de 0 e sem stdout: o agy deixa passar
-quando o hook falha, e o comando registrado troca essa saída por um deny. Em `depois` e em `parar`, a falha vira `{}`.
+Falha fechada em `antes`. Comando ilegível, ou veredito que não sai (deny.json torto, Node ausente), vira deny com
+o motivo. O resto (entrada que não se lê, ferramenta de arquivo sem caminho, exceção) sai com código diferente de
+0 e sem stdout: o agy deixa passar quando o hook falha, e o comando registrado troca essa saída por um deny. Em
+`depois` e em `parar`, a falha vira `{}`.
 """
 
 import importlib.machinery
 import importlib.util
 import json
 import os
-import re
+import shutil
+import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.realpath(__file__))
-DENY_FILE = os.path.join(HERE, "..", "..", "permissions", "deny.json")
-# Ferramenta do agy → (nome que as travas conhecem, argumento de onde sai o comando ou o caminho).
-TOOLS = {"run_command": ("Bash", "CommandLine"), "write_file": ("Write", "Path"), "edit_file": ("Edit", "Path")}
-CURINGA = re.compile(r"[*?\[{]")
-SEM_DENY = "Não deu para ler o agents/permissions/deny.json: sem ele, nenhuma escrita passa. Avise o dono."
-NEGADO = "O deny.json não deixa escrever neste caminho (%s). Deixe o arquivo como está e avise o dono."
+PERMISSOES = os.path.join(HERE, "permissoes.ts")
+# Somado ao tempo das travas do `PreToolUse`, cabe no `timeout` que o hooks.json dá ao adaptador.
+NODE_TIMEOUT = 15
+TOOLS = {
+    "run_command": "Bash",
+    "read_file": "Read",
+    "write_file": "Write",
+    "write_to_file": "Write",
+    "edit_file": "Edit",
+    "replace_file_content": "Edit",
+    "multi_replace_file_content": "Edit",
+    "notebook_edit": "NotebookEdit",
+    "invoke_subagent": "Agent",
+}
+# Ferramenta de arquivo: em qual argumento o caminho vem. Todos os presentes se conferem.
+PATH_KEYS = ("Path", "TargetFile", "AbsolutePath")
+REGRA = {"Read": "read", "Write": "write", "Edit": "edit", "NotebookEdit": "edit"}
+NEGADO = "Barrado pela regra %s. Não há aprovação para este uso, e não o faça por outro caminho."
+PERGUNTA = "Pede a aprovação do dono pela regra %s."
+ILEGIVEL = "Comando que não se lê (%s): sem a leitura não há como conferir o deny.json. Escreva-o mais simples."
+SEM_VEREDITO = "Não deu para conferir o agents/permissions/deny.json (%s): nada passa. Avise o dono."
+
+
+class SemVeredito(Exception):
+    """As regras do pi não responderam."""
+
+
+def load(name, *parts):
+    """Um módulo por caminho, a partir da pasta deste arquivo: o `python3 -I` a tira do `sys.path`."""
+    sys.dont_write_bytecode = True
+    path = os.path.join(HERE, *parts)
+    loader = importlib.machinery.SourceFileLoader(name, path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(module)
+    return module
 
 
 def load_miolo():
-    """`agents/comum/travas.py`, por caminho: o `python3 -I` tira a pasta do script do `sys.path`."""
-    sys.dont_write_bytecode = True
-    path = os.path.join(HERE, "..", "..", "comum", "travas.py")
-    loader = importlib.machinery.SourceFileLoader("travas_comum", path)
-    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("travas_comum", loader))
-    loader.exec_module(module)
-    return module
+    return load("travas_comum", "..", "..", "comum", "travas.py")
+
+
+def load_pi():
+    """O adaptador das travas do pi: daqui saem o leitor do comando de shell e o caminho absoluto."""
+    return load("travas_pi", "..", "..", "pi", "extensions", "travas", "adaptador.py")
 
 
 def texto(valor, nome):
@@ -64,133 +95,86 @@ def pasta_da_sessao(data):
     return cwd
 
 
-def absolute(path, cwd):
-    return os.path.normpath(os.path.join(cwd, os.path.expanduser(path)))
-
-
-def claude_call(data):
-    """(tool_name, tool_input, cwd) com que o Claude Code chamaria as travas, ou None para ferramenta sem trava.
-    Ferramenta com trava e argumento que não se lê é erro."""
+def calls_of(data, pi):
+    """(chamadas no formato do Claude Code para as travas, as mesmas para o `permissoes.ts`), vazias para a
+    ferramenta que não se confere. Ferramenta conferida com argumento que não se lê é erro."""
     call = data["toolCall"]
     name = texto(call["name"], "toolCall.name")
     if name not in TOOLS:
-        return None
-    tool, key = TOOLS[name]
-    args = call["args"]
-    value = texto(args[key], key)
-    cwd = pasta_da_sessao(data)
-    if tool != "Bash":
-        return tool, {"file_path": absolute(value, cwd)}, cwd
-    where = args.get("Cwd")
-    return tool, {"command": value}, absolute(where, cwd) if isinstance(where, str) and where else cwd
+        return [], []
+    tool, args, cwd = TOOLS[name], call["args"], pasta_da_sessao(data)
+    if tool == "Bash":
+        command = texto(args["CommandLine"], "CommandLine")
+        where = args.get("Cwd")
+        where = pi.absolute(where, cwd) if isinstance(where, str) and where else cwd
+        tool_input = {"command": command}
+        return [(tool, tool_input, where)], [{"tool": "bash", "input": tool_input, "cwd": where}]
+    if tool == "Agent":
+        kind = texto(args["TypeName"], "TypeName")
+        return [(tool, {"subagent_type": kind}, cwd)], [{"tool": "agent", "input": {"name": kind}, "cwd": cwd}]
+    paths = [texto(args[key], key) for key in PATH_KEYS if args.get(key) not in (None, "")]
+    if not paths:
+        raise ValueError("%s sem %s" % (name, ", ".join(PATH_KEYS)))
+    return ([(tool, {"file_path": pi.absolute(path, cwd)}, cwd) for path in paths],
+            [{"tool": REGRA[tool], "input": {"path": path}, "cwd": cwd} for path in paths])
 
 
-def glob_regex(pattern):
-    """Glob de caminho: `**/` casa zero ou mais pastas, `*` e `?` ficam dentro de um nome."""
-    out, i = [], 0
-    while i < len(pattern):
-        ch = pattern[i]
-        if pattern.startswith("**/", i):
-            out.append("(?:.*/)?")
-            i += 3
-            continue
-        if pattern.startswith("**", i):
-            out.append(".*")
-            i += 2
-            continue
-        end = pattern.find("}" if ch == "{" else "]", i + 2) if ch in "{[" else -1
-        if ch == "*":
-            out.append("[^/]*")
-        elif ch == "?":
-            out.append("[^/]")
-        elif ch == "{" and end > 0:
-            out.append("(?:%s)" % "|".join(re.escape(item) for item in pattern[i + 1:end].split(",")))
-            i = end
-        elif ch == "[" and end > 0:
-            body = pattern[i + 1:end]
-            body = "^" + body[1:] if body.startswith("!") else body
-            out.append("[%s]" % body.replace("\\", "\\\\"))
-            i = end
-        else:
-            out.append(re.escape(ch))
-        i += 1
-    return re.compile("".join(out) + r"\Z", re.S)
+def veredito(pedidos):
+    """(regra que barra ou None, regras que perguntam), pelo `permissoes.ts`."""
+    node = shutil.which("node")
+    if node is None:
+        raise SemVeredito("não há `node` no PATH")
+    try:
+        done = subprocess.run([node, "--no-warnings", PERMISSOES], input=json.dumps({"calls": pedidos}),
+                              capture_output=True, text=True, timeout=NODE_TIMEOUT)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise SemVeredito("o node não respondeu: %s" % type(error).__name__)
+    try:
+        answer = json.loads(done.stdout)
+    except ValueError:
+        answer = None
+    if done.returncode != 0 or not isinstance(answer, dict) or not isinstance(answer.get("ask"), list):
+        why = answer.get("erro") if isinstance(answer, dict) else None
+        raise SemVeredito(why or done.stderr.strip()[-300:] or "o node saiu %d" % done.returncode)
+    return answer.get("deny"), answer["ask"]
 
 
-def variants(entry):
-    """A entrada do deny como caminho absoluto, e com o trecho fixo do começo resolvido (o vault pode ser link)."""
-    if entry.startswith("~/"):
-        pattern = os.path.expanduser("~") + entry[1:]
-    elif entry.startswith("//"):
-        pattern = entry[1:]
-    elif entry.startswith("/"):
-        pattern = entry
-    else:
-        pattern = "/**/" + (entry[2:] if entry.startswith("./") else entry)
-    parts = pattern.split("/")
-    fixed = next((n for n, part in enumerate(parts) if CURINGA.search(part)), len(parts))
-    real = "/".join([os.path.realpath("/".join(parts[:fixed]) or "/")] + parts[fixed:])
-    return {pattern, real}
-
-
-def edit_entries(deny_file=None):
-    """O `edit` do deny.json. Levanta quando o arquivo não se lê ou não tem essa forma."""
-    with open(deny_file or DENY_FILE, encoding="utf-8") as fh:
-        data = json.load(fh)
-    entries = data.get("edit", []) if isinstance(data, dict) else None
-    if not isinstance(entries, list) or not all(isinstance(entry, str) for entry in entries):
-        raise ValueError("'edit' não é lista de textos")
-    return entries
-
-
-def denied_by_glob(path, entries):
-    """A entrada com curinga fora de um `/**` final que casa com `path`, ou None. O caminho vale como foi pedido e
-    como o destino do link, ele ou uma pasta acima."""
-    candidates = []
-    for current in (path, os.path.realpath(path)):
-        while current != os.path.dirname(current):
-            candidates.append(current)
-            current = os.path.dirname(current)
-    for entry in entries:
-        prefix = entry[:-3] if entry.endswith("/**") else entry
-        if not CURINGA.search(prefix):
-            continue
-        for pattern in variants(entry):
-            regexes = [glob_regex(pattern)]
-            if pattern.endswith("/**"):
-                regexes.append(glob_regex(pattern[:-3]))
-            if any(regex.match(candidate) for regex in regexes for candidate in candidates):
-                return entry
-    return None
+def deny(reason):
+    return {"decision": "deny", "reason": reason}
 
 
 def antes(data):
-    call = claude_call(data)
-    if call is None:
+    pi = load_pi()
+    calls, pedidos = calls_of(data, pi)
+    if not calls:
         return {}
     session = texto(data["conversationId"], "conversationId")
-    tool, tool_input, _ = call
-    if tool != "Bash":
-        try:
-            entries = edit_entries()
-        except (OSError, ValueError):
-            return {"decision": "deny", "reason": SEM_DENY}
-        entry = denied_by_glob(tool_input["file_path"], entries)
-        if entry:
-            return {"decision": "deny", "reason": NEGADO % entry}
-    answer = load_miolo().dispatch("PreToolUse", session, [call], call_id=str(data["toolCall"].get("id") or ""))
+    for pedido in pedidos:
+        if pedido["tool"] == "bash":
+            try:
+                pedido["commands"] = list(pi.commands(pedido["input"]["command"], pedido["cwd"]))
+            except pi.comando.Unreadable as error:
+                return deny(ILEGIVEL % error)
+    try:
+        negado, perguntas = veredito(pedidos)
+    except SemVeredito as error:
+        return deny(SEM_VEREDITO % error)
+    if negado:
+        return deny(NEGADO % negado)
+    answer = load_miolo().dispatch("PreToolUse", session, calls, call_id=str(data["toolCall"].get("id") or ""))
     if "barra" in answer:
-        return {"decision": "deny", "reason": answer["barra"]}
+        return deny(answer["barra"])
+    perguntas = [PERGUNTA % regra for regra in dict.fromkeys(perguntas)]
     if "pergunta" in answer:
-        return {"decision": "force_ask", "reason": answer["pergunta"]}
-    return {}
+        perguntas.append(answer["pergunta"])
+    return {"decision": "force_ask", "reason": "\n\n".join(perguntas)} if perguntas else {}
 
 
 def depois(data):
-    call = claude_call(data)
-    if call is not None:
+    calls, _ = calls_of(data, load_pi())
+    if calls:
         event = "PostToolUseFailure" if data.get("error") else "PostToolUse"
-        load_miolo().dispatch(event, texto(data["conversationId"], "conversationId"), [call],
+        load_miolo().dispatch(event, texto(data["conversationId"], "conversationId"), calls,
                               call_id=str(data["toolCall"].get("id") or ""))
     return {}
 
