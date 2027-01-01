@@ -2,7 +2,7 @@
 cobra nada; com ele o check acusa o que falta, o setup liga e mescla, e a segunda aplicação não
 reescreve nada. Versão diferente da testada avisa e não trava.
 
-O `pi` é um falso no PATH que só responde a versão, o PATH não tem `claude` nem `opencode`, e o HOME e o
+O `pi` é um falso no PATH que só responde a versão, o PATH não tem `claude`, `opencode` nem `agy`, e o HOME e o
 PI_CODING_AGENT_DIR são temporários: nada do $HOME real nem do ~/.pi entra na conta. O hook roda sobre uma
 cópia do pacote com uma extensão de teste, para não depender de quais extensões o repo tem hoje."""
 
@@ -47,10 +47,10 @@ class Base(unittest.TestCase):
 
     def env(self, with_pi=True, agent_dir=True):
         dirs = [d for d in os.environ["PATH"].split(":") if d
-                and not any(os.path.exists(os.path.join(d, n)) for n in ("claude", "opencode", "pi"))]
+                and not any(os.path.exists(os.path.join(d, n)) for n in ("claude", "opencode", "pi", "agy"))]
         path = ":".join(([str(self.fake)] if with_pi else []) + dirs)
         env = {k: v for k, v in os.environ.items()
-               if k not in ("XDG_CONFIG_HOME", "OPENCODE_CONFIG_DIR", "PI_CODING_AGENT_DIR")}
+               if k not in ("XDG_CONFIG_HOME", "OPENCODE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "GEMINI_DIR")}
         env.update(HOME=str(self.home), PATH=path, AGENTS_MACHINE="wsl-trabalho")
         if agent_dir:
             env["PI_CODING_AGENT_DIR"] = str(self.cfg)

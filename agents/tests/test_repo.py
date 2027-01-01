@@ -97,6 +97,9 @@ class JsonDoRepo(unittest.TestCase):
     def test_travas(self):
         self.run_cfg("hooks-plan", "claude", str(self.absent), str(PKG / "travas" / "travas.json"))
 
+    def test_agy(self):
+        self.run_cfg("agy-plan", str(self.tmp / "gemini"), str(PKG))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3,7 +3,7 @@
 nunca falha. O que aponta para agents/skills/, o synced/, o que começa com ponto e o
 diretório real ficam de fora.
 
-O HOME é temporário e o PATH não tem `claude`, `opencode` nem `pi`: nada do $HOME real entra
+O HOME é temporário e o PATH não tem `claude`, `opencode`, `pi` nem `agy`: nada do $HOME real entra
 na conta, e o check só lê."""
 
 import os
@@ -29,8 +29,10 @@ class SkillsAlheias(unittest.TestCase):
     def check(self):
         dirs = [d for d in os.environ["PATH"].split(":") if d and not os.path.exists(os.path.join(d, "claude"))
                 and not os.path.exists(os.path.join(d, "pi"))
-                and not os.path.exists(os.path.join(d, "opencode"))]
-        env = {k: v for k, v in os.environ.items() if k not in ("XDG_CONFIG_HOME", "OPENCODE_CONFIG_DIR")}
+                and not os.path.exists(os.path.join(d, "opencode"))
+                and not os.path.exists(os.path.join(d, "agy"))]
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("XDG_CONFIG_HOME", "OPENCODE_CONFIG_DIR", "GEMINI_DIR")}
         env.update(HOME=str(self.home), PATH=":".join(dirs), AGENTS_MACHINE="wsl-trabalho")
         return subprocess.run(["bash", str(PKG / "hooks" / "check.sh")], capture_output=True, text=True, env=env)
 

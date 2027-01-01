@@ -38,10 +38,13 @@ class Base(unittest.TestCase):
     def env(self, with_opencode=True):
         # sem `claude` no PATH: o setup não registra MCP nem mexe no settings do HOME temporário.
         # Sem `pi`: o alvo dele é de test_pi_setup.py, e o `pi` de verdade mexe na própria instalação.
+        # Sem `agy` nem GEMINI_DIR: o alvo dele é de test_agy_setup.py.
         dirs = [d for d in os.environ["PATH"].split(":") if d and not os.path.exists(os.path.join(d, "claude"))
-                and not os.path.exists(os.path.join(d, "opencode")) and not os.path.exists(os.path.join(d, "pi"))]
+                and not os.path.exists(os.path.join(d, "opencode")) and not os.path.exists(os.path.join(d, "pi"))
+                and not os.path.exists(os.path.join(d, "agy"))]
         path = ":".join(([str(self.fake)] if with_opencode else []) + dirs)
-        env = {k: v for k, v in os.environ.items() if k not in ("XDG_CONFIG_HOME", "OPENCODE_CONFIG_DIR")}
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("XDG_CONFIG_HOME", "OPENCODE_CONFIG_DIR", "GEMINI_DIR")}
         env.update(HOME=str(self.home), PATH=path, OPENCODE_CONFIG_DIR=str(self.cfg), AGENTS_MACHINE="wsl-trabalho")
         return env
 
